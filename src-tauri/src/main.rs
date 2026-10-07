@@ -1,0 +1,98 @@
+// Prevents additional console window on Windows in release
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod files;
+mod runner;
+mod settings;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+use tauri::{Emitter, Manager, RunEvent, State, WindowEvent};
+
+use runner::RunSlot;
+use settings::Settings;
+
+/// الحالة المشتركة بين أوامر الواجهة.
+pub struct AppState {
+    pub settings: Mutex<Settings>,
+    pub run: RunSlot,
+    /// هل في الواجهة تعديلات غير محفوظة؟ (تحدّثها الواجهة؛ تُفحص عند طلب إغلاق النافذة)
+    pub dirty: AtomicBool,
+    pub allow_close: AtomicBool,
+}
+
+#[tauri::command]
+fn set_dirty(state: State<AppState>, dirty: bool) {
+    state.dirty.store(dirty, Ordering::SeqCst);
+}
+
+/// تستدعيه الواجهة بعد أن يؤكد المستخدم الإغلاق مع وجود تعديلات غير محفوظة.
+#[tauri::command]
+fn confirm_close(window: tauri::Window, state: State<AppState>) -> Result<(), String> {
+    state.allow_close.store(true, Ordering::SeqCst);
+    window.close().map_err(|e| format!("تعذّر إغلاق النافذة: {e}"))
+}
+
+/// سجل اختبارات التشغيل الآلي: لا يعمل إلا إذا حُدِّد ملف السجل بمتغير البيئة MCE_E2E_LOG.
+#[tauri::command]
+fn e2e_report(line: String) {
+    use std::io::Write;
+    if let Ok(path) = std::env::var("MCE_E2E_LOG") {
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(f, "{line}");
+        }
+    }
+}
+
+fn main() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let loaded = settings::load(app.handle());
+            app.manage(AppState {
+                settings: Mutex::new(loaded),
+                run: RunSlot::default(),
+                dirty: AtomicBool::new(false),
+                allow_close: AtomicBool::new(false),
+            });
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<AppState>();
+                if state.dirty.load(Ordering::SeqCst) && !state.allow_close.load(Ordering::SeqCst) {
+                    // لا نغلق بصمت: الواجهة تعرض التحذير ثم تستدعي confirm_close إن وافق المستخدم
+                    api.prevent_close();
+                    let _ = window.emit("close-requested", ());
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            settings::get_settings,
+            settings::set_settings,
+            settings::pick_project_dir,
+            settings::open_project,
+            settings::env_info,
+            files::list_files,
+            files::read_file,
+            files::save_file,
+            files::save_input,
+            runner::run_start,
+            runner::run_stop,
+            runner::run_input,
+            runner::run_close_stdin,
+            set_dirty,
+            confirm_close,
+            e2e_report,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::Exit = event {
+            // لا نترك برنامج المستخدم يتيماً بعد إغلاق المحرر
+            app_handle.state::<AppState>().run.kill_running("closed");
+        }
+    });
+}

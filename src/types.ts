@@ -1,0 +1,97 @@
+export const SOURCE_EXT = ".م";
+
+/** ملف في قائمة المشروع (الاسم فقط؛ المحتوى يُقرأ عند الفتح). */
+export interface FileEntry {
+  name: string;
+  has_input: boolean;
+}
+
+/** ملف مفتوح في المحرر. */
+export interface Doc {
+  name: string;
+  content: string;
+  /** المحتوى عند آخر تحميل أو حفظ؛ اختلافه عن content يعني «غير محفوظ». */
+  saved: string;
+  /** بصمة ما على القرص عند آخر تحميل/حفظ؛ null لملف جديد لم يُحفظ بعد. */
+  stamp: string | null;
+  /** المستخدم وافق على استبدال ملف موجود بهذا الاسم عند أول حفظ. */
+  replaceExisting: boolean;
+  /** «الإدخال الجاهز» الذي يُكتب إلى stdin عند بدء التشغيل (من ملف اسم.in إن وُجد). */
+  input: string;
+  savedInput: string;
+  /** يزداد عند إعادة تحميل المحتوى من القرص، فيُعاد إنشاء المحرر بسجل تراجع جديد. */
+  revision: number;
+}
+
+export interface Settings {
+  project_dir: string | null;
+  compiler_root: string | null;
+  interpreter: string | null;
+  timeout_secs: number;
+}
+
+export interface EnvInfo {
+  interpreter: string;
+  source: string;
+  python_version: string;
+  llvmlite_version: string;
+  compiler_found: boolean;
+  error: string | null;
+}
+
+export interface LoadedFile {
+  content: string;
+  stamp: string;
+  input: string | null;
+}
+
+export interface SaveResult {
+  status: "saved" | "conflict" | "exists";
+  stamp: string;
+}
+
+export type SegmentKind = "stdout" | "stderr" | "stdin" | "system";
+
+export interface Segment {
+  kind: SegmentKind;
+  text: string;
+}
+
+export type RunKind =
+  | "idle" | "running" | "ok" | "warnings" | "compile" | "runtime"
+  | "internal" | "stopped" | "timeout" | "crashed" | "other";
+
+export interface RunStatus {
+  kind: RunKind;
+  label: string;
+  code: number | null;
+}
+
+export interface OutputEvent {
+  run_id: number;
+  stream: "stdout" | "stderr";
+  text: string;
+}
+
+export interface ExitEvent {
+  run_id: number;
+  code: number | null;
+  reason: "exited" | "stopped" | "timeout" | "closed";
+  duration_ms: number;
+}
+
+/** يطابق قواعد الخلفية (files.rs)؛ الخلفية هي المرجع والواجهة تعطي الرسالة مبكراً. */
+export function validateFileName(name: string): string | null {
+  if (!name.endsWith(SOURCE_EXT)) return "اسم الملف يجب أن ينتهي بالامتداد .م";
+  if (name.slice(0, -SOURCE_EXT.length).trim() === "") return "اكتب اسماً للملف قبل الامتداد .م";
+  if (name.includes("/") || name.includes("\\") || name.includes("..")) {
+    return "اسم الملف لا يجوز أن يحتوي مساراً ('/' أو '\\') ولا '..'";
+  }
+  if (name.startsWith("-") || name.startsWith(".")) return "اسم الملف لا يجوز أن يبدأ بـ '-' أو '.'";
+  if (/[\u0000-\u001f:*?"<>|]/.test(name)) return "اسم الملف يحتوي رمزاً غير مسموح";
+  return null;
+}
+
+export function isDirty(doc: Doc): boolean {
+  return doc.stamp === null || doc.content !== doc.saved;
+}

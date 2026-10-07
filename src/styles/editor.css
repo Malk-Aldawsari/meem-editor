@@ -1,0 +1,360 @@
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap');
+
+body, #root {
+  margin: 0;
+  padding: 0;
+  font-family: 'Cairo', sans-serif;
+  background-color: #1e1e1e;
+  color: #ffffff;
+  overflow: hidden;
+  direction: rtl;
+}
+
+/* الهيكل الرئيسي للتطبيق */
+.app-root {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.app-container {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: row; 
+  overflow: hidden;
+}
+
+.main-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: #1e1e1e;
+}
+
+.editor-area {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+}
+
+/* حالة عدم تحديد أي ملف */
+.no-file-selected {
+  display: flex;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  color: #666666;
+  font-size: 16px;
+  background-color: #1e1e1e;
+}
+
+/* تنسيقات الشريط الجانبي */
+.sidebar {
+  width: 260px;
+  background-color: #252526;
+  border-left: 1px solid #3c3c3c;
+  display: flex;
+  flex-direction: column;
+  color: #cccccc;
+}
+
+.sidebar-header {
+  padding: 12px 15px;
+  font-size: 13px;
+  font-weight: 700;
+  border-bottom: 1px solid #3c3c3c;
+  color: #cccccc;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.new-file-btn {
+  background: transparent;
+  border: none;
+  color: #cccccc;
+  cursor: pointer;
+  font-size: 14px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  transition: all 0.2s;
+}
+
+.new-file-btn:hover {
+  background-color: #3c3c3c;
+  color: #ffffff;
+}
+
+.sidebar-files {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.sidebar-file-item {
+  padding: 8px 15px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid #2d2d2d;
+  transition: background 0.2s;
+}
+
+.sidebar-file-item:hover {
+  background-color: #2a2d2e;
+}
+
+.sidebar-file-item.active {
+  background-color: #37373d;
+  border-right: 3px solid #007acc; 
+}
+
+.file-icon {
+  font-size: 16px;
+}
+
+.file-details {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.file-name {
+  font-size: 13px;
+  color: #e0e0e0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-empty {
+  padding: 30px 20px;
+  text-align: center;
+  font-size: 13px;
+  color: #666;
+}
+
+/* تنسيقات المحرر (CodeMirror) */
+.cm-editor {
+  direction: rtl !important;
+  height: 100% !important;
+  font-family: 'Cairo', monospace !important;
+  font-size: 15px;
+}
+
+.cm-gutters {
+  border-right: none !important;
+  border-left: 1px solid #333333 !important;
+  background-color: #1e1e1e !important;
+}
+
+.cm-content, .cm-line {
+  direction: rtl !important;
+  text-align: right !important;
+}
+
+/* شاشة المخرجات */
+.terminal-panel {
+  height: 280px;
+  background-color: #141414;
+  border-top: 1px solid #333333;
+  display: flex;
+  flex-direction: column;
+  direction: rtl;
+}
+
+.terminal-header {
+  height: 30px;
+  background-color: #252526;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #cccccc;
+  border-bottom: 1px solid #2d2d2d;
+}
+
+.terminal-close {
+  background: transparent;
+  border: none;
+  color: #888888;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.terminal-close:hover {
+  color: #ffffff;
+}
+
+.terminal-body {
+  flex: 1;
+  padding: 10px 15px;
+  margin: 0;
+  font-family: 'Cairo', monospace;
+  font-size: 13px;
+  color: #d4d4d4;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ترتيب عناصر الملف في القائمة */
+.sidebar-file-item .file-name { flex: 1; }
+.file-badge { font-size: 12px; opacity: 0.7; }
+.dirty-dot { color: #e2c08d; }
+.dirty-label { color: #e2c08d; font-size: 12px; }
+.new-file-btn:disabled { opacity: 0.4; cursor: default; }
+
+/* الشريط العلوي */
+.app-header {
+  height: 45px;
+  flex-shrink: 0;
+  background-color: #252526;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 15px;
+  border-bottom: 1px solid #3c3c3c;
+  direction: rtl;
+}
+.header-spacer { flex: 1; }
+.header-file { font-size: 13px; color: #cccccc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.btn {
+  background-color: #0e639c;
+  color: #ffffff;
+  border: none;
+  padding: 6px 14px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-family: 'Cairo', sans-serif;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.btn:disabled { opacity: 0.45; cursor: default; }
+.btn-run { background-color: #23d160; color: #000000; font-weight: bold; }
+.btn-stop { background-color: #e5484d; color: #ffffff; font-weight: bold; }
+.btn-quiet { background-color: #3c3c3c; }
+
+.notice {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 15px;
+  background-color: #5a1d1d;
+  color: #ffd7d7;
+  font-size: 13px;
+}
+
+/* لوحة المخرجات */
+.terminal-header { gap: 8px; flex-shrink: 0; }
+.terminal-tool {
+  background: #3c3c3c;
+  border: none;
+  color: #dddddd;
+  cursor: pointer;
+  font-family: 'Cairo', sans-serif;
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+.terminal-tool:disabled { opacity: 0.4; cursor: default; }
+
+.seg-stdout { color: #d4d4d4; }
+.seg-stderr { color: #f2a65a; }   /* تحذيرات وأخطاء المجمّع وأخطاء التشغيل */
+.seg-stdin { color: #6cb6ff; font-weight: 600; }   /* ما أرسله المستخدم */
+.seg-system { color: #8b949e; font-style: italic; }
+
+.stdin-row {
+  display: flex;
+  gap: 6px;
+  padding: 6px 10px;
+  background-color: #1b1b1b;
+  border-top: 1px solid #2d2d2d;
+  flex-shrink: 0;
+}
+.stdin-input, .field-input, .preset-text {
+  background-color: #2a2a2a;
+  color: #ffffff;
+  border: 1px solid #3c3c3c;
+  border-radius: 3px;
+  font-family: 'Cairo', monospace;
+  font-size: 13px;
+  padding: 4px 8px;
+}
+.stdin-input { flex: 1; min-width: 0; }
+.stdin-input:disabled { opacity: 0.5; }
+.stdin-input:focus, .field-input:focus, .preset-text:focus { outline: 1px solid #007acc; }
+
+.preset-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  background-color: #1b1b1b;
+  border-bottom: 1px solid #2d2d2d;
+  flex-shrink: 0;
+}
+.preset-panel .terminal-tool { align-self: flex-start; }
+.preset-hint { font-size: 12px; color: #8b949e; }
+.preset-text { height: 70px; resize: vertical; }
+
+/* شريط الحالة */
+.status-bar {
+  height: 26px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 12px;
+  background-color: #007acc;
+  color: #ffffff;
+  font-size: 12px;
+  direction: rtl;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.status-item { overflow: hidden; text-overflow: ellipsis; }
+.status-env-error { background-color: #b23b3b; padding: 0 8px; border-radius: 3px; }
+.status-chip { padding: 0 8px; border-radius: 3px; background-color: rgba(0, 0, 0, 0.25); font-weight: 600; }
+.status-ok { background-color: #1f883d; }
+.status-warnings { background-color: #9a6700; }
+.status-compile, .status-runtime, .status-internal, .status-crashed, .status-other { background-color: #b23b3b; }
+.status-stopped, .status-timeout { background-color: #6e40c9; }
+
+/* النوافذ الحوارية */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+.modal {
+  width: min(520px, 90vw);
+  background-color: #252526;
+  border: 1px solid #454545;
+  border-radius: 6px;
+  padding: 16px 20px;
+  direction: rtl;
+  color: #e0e0e0;
+  font-size: 14px;
+}
+.modal-title { margin: 0 0 10px; font-size: 16px; }
+.modal-body p { margin: 6px 0; line-height: 1.7; }
+.modal-body ul { margin: 6px 0; padding-inline-start: 22px; }
+.modal-actions { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+.field-label { display: block; margin: 10px 0 4px; font-size: 13px; color: #cccccc; }
+.field-input { width: 100%; box-sizing: border-box; }
+.field-row { display: flex; align-items: center; gap: 8px; }
+.field-static { flex: 1; font-size: 12px; color: #9cdcfe; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.field-error { color: #ff8f8f; font-size: 13px; }
+.field-hint { color: #8b949e; font-size: 12px; }
