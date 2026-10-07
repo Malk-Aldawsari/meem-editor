@@ -1,0 +1,91 @@
+// التشخيصات: تحويل خرج المجمّع (--check --json) إلى علامات داخل المحرر، مع تحليل نصي احتياطي.
+import { Diagnostic } from "@codemirror/lint";
+import { Text } from "@codemirror/state";
+
+/** تشخيص واحد بالشكل الذي يطبعه المجمّع (السطر والعمود من 1، والطول بعدد الأحرف). */
+export interface CompilerDiagnostic {
+  severity: "error" | "warning";
+  phase: string;
+  phase_label: string;
+  message: string;
+  line: number;
+  column: number;
+  length: number;
+  hint: string | null;
+  notes: string[];
+}
+
+export interface CheckResult {
+  ok: boolean;
+  summary: { errors: number; warnings: number };
+  diagnostics: CompilerDiagnostic[];
+}
+
+/** إزاحة UTF-16 داخل السطر لعمود معدود بالأحرف (نقاط الترميز)، كما يعدّها المجمّع. */
+function unitsForChars(text: string, chars: number): number {
+  let units = 0;
+  for (let i = 0; i < chars && units < text.length; i++) {
+    units += text.codePointAt(units)! > 0xffff ? 2 : 1;
+  }
+  return units;
+}
+
+/** موضع (سطر، عمود) من المجمّع ← موضع في مستند المحرر. */
+export function positionOf(doc: Text, line: number, column: number): number {
+  if (line < 1) return 0;
+  const l = doc.line(Math.min(line, doc.lines));
+  return l.from + unitsForChars(l.text, Math.max(0, column - 1));
+}
+
+export function toEditorDiagnostics(doc: Text, items: CompilerDiagnostic[]): Diagnostic[] {
+  return items.map((d) => {
+    const from = positionOf(doc, d.line, d.column);
+    let to = from;
+    if (d.line >= 1) {
+      const l = doc.line(Math.min(d.line, doc.lines));
+      const startUnits = from - l.from;
+      to = l.from + unitsForChars(l.text, Math.max(0, d.column - 1) + Math.max(1, d.length));
+      to = Math.min(Math.max(to, Math.min(from + 1, l.to)), l.to);
+      if (startUnits >= l.text.length) to = from;      // موضع بعد نهاية السطر (مثل ':' ناقصة)
+    }
+    const lines = [`[${d.severity === "warning" ? "تحذير" : "خطأ"} ${d.phase_label}] ${d.message}`];
+    for (const note of d.notes ?? []) lines.push(`ملاحظة: ${note}`);
+    if (d.hint) lines.push(`تلميح: ${d.hint}`);
+    return { from, to, severity: d.severity, message: lines.join("\n"), source: "المجمّع" };
+  });
+}
+
+const HEADER = /^\[(خطأ|تحذير) ([^\]]+)\] سطر (\d+):(\d+) - (.*)$/;
+
+/**
+ * تحليل احتياطي لنص رسائل المجمّع (حين لا يدعم --check --json، أو لمخرجات تشغيل سابق):
+ *   [خطأ دلالي] سطر 4:6 - الرسالة / سطر الكود / سهم ^~~~ / ملاحظة: / تلميح:
+ */
+export function parseTextDiagnostics(text: string): CompilerDiagnostic[] {
+  const out: CompilerDiagnostic[] = [];
+  let current: CompilerDiagnostic | null = null;
+  for (const raw of text.split("\n")) {
+    const header = HEADER.exec(raw.trim());
+    if (header) {
+      current = {
+        severity: header[1] === "تحذير" ? "warning" : "error",
+        phase: "", phase_label: header[2], message: header[5],
+        line: Number(header[3]), column: Number(header[4]), length: 1, hint: null, notes: [],
+      };
+      out.push(current);
+      continue;
+    }
+    if (!current) continue;
+    const pointer = /^\s*\|\s*(\^~*)\s*$/.exec(raw);
+    const hint = /^\s*تلميح: (.*)$/.exec(raw);
+    const note = /^\s*ملاحظة: (.*)$/.exec(raw);
+    if (pointer) current.length = pointer[1].length;
+    else if (hint) current.hint = hint[1];
+    else if (note) current.notes.push(note[1]);
+    else if (raw.trim() === "") current = null;
+  }
+  return out;
+}
+
+/** مواضع «سطر N:M» في نص المخرجات، لجعلها روابط تنقل المؤشر. */
+export const LOCATION = /سطر (\d+):(\d+)/g;

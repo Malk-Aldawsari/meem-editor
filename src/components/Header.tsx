@@ -39,7 +39,6 @@ export const Header: React.FC<HeaderProps> = ({
         "لا يوجد ملف محدد"
       )}
     </span>
-    <span className="header-spacer" />
-    <button className="btn btn-quiet" onClick={onSettings} data-testid="settings">⚙ الإعدادات</button>
+    <button className="btn btn-quiet" onClick={onSettings} title="الإعدادات" data-testid="settings">⚙</button>
   </header>
 );

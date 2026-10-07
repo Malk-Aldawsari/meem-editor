@@ -1,8 +1,50 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Segment } from "../types";
+import React, { memo, useEffect, useRef, useState } from "react";
+import { OutputBlock } from "../types";
+import { LOCATION } from "../language/diagnostics";
+
+type Jump = (line: number, column: number) => void;
+
+/** نص المخرجات مع جعل «سطر N:M» (في رسائل المجمّع وأخطاء التشغيل) رابطاً ينقل المؤشر إليه. */
+function withLocationLinks(text: string, onJump: Jump): React.ReactNode[] {
+  const parts: React.ReactNode[] = [];
+  let last = 0;
+  for (const m of text.matchAll(LOCATION)) {
+    const at = m.index ?? 0;
+    if (at > last) parts.push(text.slice(last, at));
+    const line = Number(m[1]);
+    const column = Number(m[2]);
+    parts.push(
+      <span
+        key={at}
+        className="out-link"
+        role="link"
+        title="انتقل إلى هذا الموضع في المحرر"
+        data-line={line}
+        data-column={column}
+        onClick={() => onJump(line, column)}
+      >
+        {m[0]}
+      </span>,
+    );
+    last = at + m[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
+/** كتلة أسطر؛ memo يمنع إعادة رسم الكتل التي لم تتغير عند وصول مخرجات جديدة. */
+const Block = memo(({ block, onJump }: { block: OutputBlock; onJump: Jump }) => (
+  <div className="out-block">
+    {block.segs.map((s, i) => (
+      <span key={i} className={`seg seg-${s.kind}`}>
+        {s.kind === "stdin" || s.kind === "system" ? s.text : withLocationLinks(s.text, onJump)}
+      </span>
+    ))}
+  </div>
+));
 
 interface TerminalProps {
-  segments: Segment[];
+  blocks: OutputBlock[];
   isRunning: boolean;
   stdinOpen: boolean;
   /** الإدخال الجاهز للملف الحالي (يُكتب كله إلى البرنامج عند بدء التشغيل). */
@@ -14,13 +56,19 @@ interface TerminalProps {
   onSendLine: (line: string) => void;
   onCloseStdin: () => void;
   onClear: () => void;
+  onJump: Jump;
 }
 
 export const Terminal: React.FC<TerminalProps> = ({
-  segments, isRunning, stdinOpen, presetInput, presetDirty, hasFile,
-  onPresetChange, onPresetSave, onSendLine, onCloseStdin, onClear,
+  blocks, isRunning, stdinOpen, presetInput, presetDirty, hasFile,
+  onPresetChange, onPresetSave, onSendLine, onCloseStdin, onClear, onJump,
 }) => {
-  const bodyRef = useRef<HTMLPreElement>(null);
+  // مرجع ثابت للدالة كي لا يُعاد رسم الكتل القديمة مع كل تحديث
+  const jumpRef = useRef(onJump);
+  jumpRef.current = onJump;
+  const stableJump = useRef<Jump>((line, column) => jumpRef.current(line, column)).current;
+
+  const bodyRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
   const [line, setLine] = useState("");
   const [presetOpen, setPresetOpen] = useState(false);
@@ -29,7 +77,7 @@ export const Terminal: React.FC<TerminalProps> = ({
   useEffect(() => {
     const el = bodyRef.current;
     if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
-  }, [segments]);
+  }, [blocks]);
 
   const onScroll = () => {
     const el = bodyRef.current;
@@ -74,13 +122,11 @@ export const Terminal: React.FC<TerminalProps> = ({
         </div>
       )}
 
-      <pre className="terminal-body" ref={bodyRef} onScroll={onScroll} data-testid="terminal-body">
-        {segments.length === 0
+      <div className="terminal-body" ref={bodyRef} onScroll={onScroll} data-testid="terminal-body">
+        {blocks.length === 0
           ? "اضغط على ▶ تشغيل لعرض النتيجة..."
-          : segments.map((s, i) => (
-              <span key={i} className={`seg seg-${s.kind}`}>{s.text}</span>
-            ))}
-      </pre>
+          : blocks.map((b) => <Block key={b.id} block={b} onJump={stableJump} />)}
+      </div>
 
       <div className="stdin-row">
         <input

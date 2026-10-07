@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod files;
+mod language;
 mod runner;
 mod settings;
 
@@ -74,6 +75,8 @@ fn main() {
             settings::pick_project_dir,
             settings::open_project,
             settings::env_info,
+            language::language_info,
+            language::check_code,
             files::list_files,
             files::read_file,
             files::save_file,

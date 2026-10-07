@@ -1,92 +1,14 @@
-import { forwardRef, useImperativeHandle, useRef } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import CodeMirror, { ReactCodeMirrorRef } from "@uiw/react-codemirror";
-import { historyField } from "@codemirror/commands";
-import { EditorView } from "@codemirror/view";
 import { vscodeDark } from "@uiw/codemirror-theme-vscode";
-import { StreamLanguage, HighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { Tag, tags as t } from "@lezer/highlight";
-import { Prec } from "@codemirror/state";
-
-// 1. إنشاء وسوم مخصصة لضمان عدم استبدال الألوان من قبل الثيم
-const arabicKeywordTag = Tag.define();
-const arabicFunctionTag = Tag.define();
-
-// قائمة الكلمات المفتاحية والدوال (تمت إضافة جميع الكلمات المطلوبة)
-const keywords = [
-  "اذا", "غير ذلك",
-  "داله", "ارجع",
-  "طالما",
-  "لكل", "في",
-  "صواب", "خطاء", "خطأ",
-  "نص", "رمز", "عدد", "كسر", "منطقي",
-  "هيكل"
-];
-
-const builtInFunctions = ["اطبع", "اضف"];
-
-// 2. قواعد التحليل اللغوي للغة م
-export const myArabicLanguage = StreamLanguage.define({
-  token(stream) {
-    if (stream.eatSpace()) return null;
-
-    // التعليقات (#)
-    if (stream.match("#")) {
-      stream.skipToEnd();
-      return "comment";
-    }
-
-    // النصوص ("...")
-    if (stream.match(/"(?:[^"\\]|\\.)*"/)) {
-      return "string";
-    }
-
-    // الأرقام
-    if (stream.match(/\d+/)) {
-      return "number";
-    }
-
-    // الكلمات والحروف العربية والإنجليزية
-    if (stream.match(/^[\u0600-\u06FFa-zA-Z_][\u0600-\u06FFa-zA-Z0-9_]*/)) {
-      const word = stream.current();
-
-      // الكلمات المفتاحية (تأخذ الوسم المخصص للكلمات)
-      if (keywords.includes(word)) {
-        return "arabicKeyword";
-      }
-
-      // الدوال المدمجة أو أي دالة متبوعة بـ "(" (تأخذ الوسم المخصص للدوال)
-      if (builtInFunctions.includes(word) || stream.peek() === "(") {
-        return "arabicFunction";
-      }
-
-      return "variableName";
-    }
-
-    stream.next();
-    return null;
-  },
-
-  // ربط أسماء التوكينات بالوسوم المخصصة
-  tokenTable: {
-    arabicKeyword: arabicKeywordTag,
-    arabicFunction: arabicFunctionTag,
-  },
-});
-
-// 3. تحديد الألوان المخصصة
-export const arabicHighlightStyle = HighlightStyle.define([
-  // الكلمات المفتاحية باللون الأحمر
-  { tag: arabicKeywordTag, color: "#ff4d4d", fontWeight: "bold" },
-
-  // الدوال المدمجة والاستدعاءات باللون الأصفر
-  { tag: arabicFunctionTag, color: "#ffeb3b", fontWeight: "bold" },
-
-  // بقية العناصر
-  { tag: t.comment, color: "#6a9955", fontStyle: "italic" },
-  { tag: t.string, color: "#ce9178" },
-  { tag: t.number, color: "#b5cea8" },
-  { tag: t.variableName, color: "#9cdcfe" },
-]);
+import { historyField } from "@codemirror/commands";
+import { lintGutter, linter, setDiagnostics } from "@codemirror/lint";
+import { EditorView } from "@codemirror/view";
+import { LanguageTables } from "../language/info";
+import { buildMode, highlighting } from "../language/mode";
+import { indentation } from "../language/indent";
+import { assistance, completionSource } from "../language/assist";
+import { CompilerDiagnostic, positionOf, toEditorDiagnostics } from "../language/diagnostics";
 
 // سجل التراجع يُحفظ مع حالة كل ملف ويُستعاد عند العودة إليه
 const stateFields = { history: historyField };
@@ -95,6 +17,8 @@ export interface CodeEditorHandle {
   /** لقطة من حالة المحرر (النص + سجل التراجع + موضع المؤشر) تُحفظ قبل تبديل الملف. */
   snapshot: () => unknown | null;
   view: () => EditorView | null;
+  /** ينقل المؤشر إلى (سطر، عمود) كما يعدّهما المجمّع، ويُظهر الموضع. */
+  jumpTo: (line: number, column: number) => void;
 }
 
 interface CodeEditorProps {
@@ -103,17 +27,54 @@ interface CodeEditorProps {
   value: string;
   /** لقطة سابقة لهذا الملف إن وُجدت. */
   savedState: unknown | null;
+  /** جداول اللغة المبنية من وصف المجمّع: منها التلوين والإكمال والتلميحات والإزاحة. */
+  tables: LanguageTables;
+  /** أخطاء وتحذيرات المجمّع للنص الحالي. */
+  diagnostics: CompilerDiagnostic[];
   onChange: (value: string) => void;
 }
 
 export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
-  ({ docKey, value, savedState, onChange }, ref) => {
+  ({ docKey, value, savedState, tables, diagnostics, onChange }, ref) => {
     const cm = useRef<ReactCodeMirrorRef>(null);
+    // دالة ثابتة الهوية: تغيّر onChange مع كل رسم يجعل المكوّن يعيد تهيئة كل الإضافات
+    const onChangeRef = useRef(onChange);
+    onChangeRef.current = onChange;
+    const handleChange = useCallback((text: string) => onChangeRef.current(text), []);
+    const [created, setCreated] = useState(0);
 
     useImperativeHandle(ref, () => ({
       snapshot: () => (cm.current?.view ? cm.current.view.state.toJSON(stateFields) : null),
       view: () => cm.current?.view ?? null,
+      jumpTo: (line, column) => {
+        const view = cm.current?.view;
+        if (!view) return;
+        const pos = positionOf(view.state.doc, line, column);
+        view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "center" }) });
+        view.focus();
+      },
     }));
+
+    const extensions = useMemo(() => {
+      const mode = buildMode(tables);
+      return [
+        mode,
+        mode.data.of({ autocomplete: completionSource(tables) }),
+        highlighting(),
+        indentation(tables),
+        assistance(tables),
+        // linter(null): حالة العلامات جزء ثابت من الإعداد، فلا تُمحى حين يعيد المكوّن تهيئة إضافاته
+        linter(null),
+        lintGutter(),
+      ];
+    }, [tables]);
+
+    // علامات الأخطاء تُحسب على النص الحالي؛ تُعاد عند وصول نتيجة فحص جديدة أو إنشاء المحرر
+    useEffect(() => {
+      const view = cm.current?.view;
+      if (!view) return;
+      view.dispatch(setDiagnostics(view.state, toEditorDiagnostics(view.state.doc, diagnostics)));
+    }, [diagnostics, created, docKey]);
 
     return (
       <CodeMirror
@@ -122,13 +83,11 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         value={value}
         height="100%"
         theme={vscodeDark}
+        indentWithTab={false}
         initialState={savedState ? { json: savedState, fields: stateFields } : undefined}
-        extensions={[
-          myArabicLanguage,
-          // إعطاء أولوية قصوى لنمط التظليل الخاص بنا
-          Prec.highest(syntaxHighlighting(arabicHighlightStyle)),
-        ]}
-        onChange={onChange}
+        extensions={extensions}
+        onCreateEditor={() => setCreated((n) => n + 1)}
+        onChange={handleChange}
         style={{
           fontSize: "16px",
           height: "100%",

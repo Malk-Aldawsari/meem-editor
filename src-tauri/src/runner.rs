@@ -71,6 +71,19 @@ fn kill_process_tree(pid: u32) {
         .status();
 }
 
+/// يقتل عملية واحدة بلا مجموعتها (لعمليات المجمّع القصيرة مثل الفحص).
+#[cfg(unix)]
+pub fn kill_pid(pid: u32) {
+    unsafe {
+        libc::kill(pid as libc::pid_t, libc::SIGKILL);
+    }
+}
+
+#[cfg(windows)]
+pub fn kill_pid(pid: u32) {
+    kill_process_tree(pid);
+}
+
 #[derive(Clone, Serialize)]
 struct OutputEvent<'a> {
     run_id: u64,
@@ -86,34 +99,127 @@ struct ExitEvent {
     duration_ms: u128,
 }
 
-/// يقرأ مجرى مخرجات ويبثّه على دفعات، دون قطع حرف UTF-8 متعدد البايتات بين دفعتين.
-fn pump<R: Read>(mut reader: R, app: AppHandle, run_id: u64, stream: &'static str) {
-    let mut buf = [0u8; 16 * 1024];
-    let mut pending: Vec<u8> = Vec::new();
-    loop {
-        let n = match reader.read(&mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => n,
-        };
-        pending.extend_from_slice(&buf[..n]);
-        let valid_up_to = match std::str::from_utf8(&pending) {
-            Ok(_) => pending.len(),
+/// مخزن مجرى واحد: يجمع البايتات ويبثّ ما اكتمل منها نصاً، دون قطع حرف UTF-8 بين دفعتين.
+struct StreamBuffer {
+    name: &'static str,
+    pending: Vec<u8>,
+}
+
+impl StreamBuffer {
+    fn new(name: &'static str) -> Self {
+        Self { name, pending: Vec::new() }
+    }
+
+    fn push(&mut self, bytes: &[u8], app: &AppHandle, run_id: u64) {
+        self.pending.extend_from_slice(bytes);
+        let valid_up_to = match std::str::from_utf8(&self.pending) {
+            Ok(_) => self.pending.len(),
             // بايتات ناقصة في آخر الدفعة تنتظر البقية؛ البايتات الفاسدة فعلاً تُستبدل
             Err(e) if e.error_len().is_none() => e.valid_up_to(),
-            Err(_) => pending.len(),
+            Err(_) => self.pending.len(),
         };
         if valid_up_to > 0 {
-            let text = String::from_utf8_lossy(&pending[..valid_up_to]).to_string();
-            pending.drain(..valid_up_to);
-            let _ = app.emit("run-output", OutputEvent { run_id, stream, text });
+            let text = String::from_utf8_lossy(&self.pending[..valid_up_to]).to_string();
+            self.pending.drain(..valid_up_to);
+            let _ = app.emit("run-output", OutputEvent { run_id, stream: self.name, text });
         }
-        // مهلة قصيرة تجمّع مخرجات البرامج الغزيرة في أحداث أقل (وتكبح البرنامج عبر الأنبوب)
-        thread::sleep(Duration::from_millis(8));
     }
-    if !pending.is_empty() {
-        let text = String::from_utf8_lossy(&pending).to_string();
-        let _ = app.emit("run-output", OutputEvent { run_id, stream, text });
+
+    fn finish(&mut self, app: &AppHandle, run_id: u64) {
+        if !self.pending.is_empty() {
+            let text = String::from_utf8_lossy(&self.pending).to_string();
+            self.pending.clear();
+            let _ = app.emit("run-output", OutputEvent { run_id, stream: self.name, text });
+        }
     }
+}
+
+const READ_CHUNK: usize = 16 * 1024;
+
+/// البرنامج الذي يملأ المخزن كاملاً يطبع أسرع مما يمكن عرضه، فنكبحه (عبر امتلاء الأنبوب)
+/// كي لا يُغرق الواجهة بالأحداث.
+fn throttle(read_len: usize) {
+    if read_len == READ_CHUNK {
+        thread::sleep(Duration::from_millis(120));
+    }
+}
+
+/// يبثّ stdout و stderr من خيط واحد بترتيبهما الزمني: ينتظر أيهما يجهز أولاً، وإن جهزا معاً
+/// يُقرأ stdout أولاً (المجمّع يفرّغ stdout قبل أن يكتب خطأ التشغيل على stderr).
+#[cfg(unix)]
+fn pump_outputs(
+    mut stdout: std::process::ChildStdout,
+    mut stderr: std::process::ChildStderr,
+    app: AppHandle,
+    run_id: u64,
+) {
+    use std::os::unix::io::AsRawFd;
+
+    let mut out = StreamBuffer::new("stdout");
+    let mut err = StreamBuffer::new("stderr");
+    let mut buf = vec![0u8; READ_CHUNK];
+    let (mut out_open, mut err_open) = (true, true);
+
+    while out_open || err_open {
+        let mut fds = [
+            libc::pollfd { fd: if out_open { stdout.as_raw_fd() } else { -1 }, events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: if err_open { stderr.as_raw_fd() } else { -1 }, events: libc::POLLIN, revents: 0 },
+        ];
+        let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
+        if ready < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            break;
+        }
+        // POLLHUP بلا بيانات = الطرف الآخر أُغلق؛ read ترجع 0 فنعلّم المجرى مغلقاً
+        if out_open && fds[0].revents != 0 {
+            match stdout.read(&mut buf) {
+                Ok(0) | Err(_) => out_open = false,
+                Ok(n) => {
+                    out.push(&buf[..n], &app, run_id);
+                    throttle(n);
+                    continue; // نستنفد stdout الجاهز قبل النظر في stderr
+                }
+            }
+        }
+        if err_open && fds[1].revents != 0 {
+            match stderr.read(&mut buf) {
+                Ok(0) | Err(_) => err_open = false,
+                Ok(n) => err.push(&buf[..n], &app, run_id),
+            }
+        }
+    }
+    out.finish(&app, run_id);
+    err.finish(&app, run_id);
+}
+
+/// على ويندوز لا يتوفر انتظار مشترك للأنابيب المجهولة: خيط لكل مجرى، والترتيب بينهما تقريبي.
+#[cfg(not(unix))]
+fn pump_outputs(
+    stdout: std::process::ChildStdout,
+    stderr: std::process::ChildStderr,
+    app: AppHandle,
+    run_id: u64,
+) {
+    fn pump<R: Read>(mut reader: R, app: AppHandle, run_id: u64, name: &'static str) {
+        let mut stream = StreamBuffer::new(name);
+        let mut buf = vec![0u8; READ_CHUNK];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    stream.push(&buf[..n], &app, run_id);
+                    throttle(n);
+                }
+            }
+        }
+        stream.finish(&app, run_id);
+    }
+    let err_app = app.clone();
+    let err_thread = thread::spawn(move || pump(stderr, err_app, run_id, "stderr"));
+    pump(stdout, app, run_id, "stdout");
+    let _ = err_thread.join();
 }
 
 /// يبدأ تشغيل ملف محفوظ من مجلد المشروع ويرجع رقم التشغيل فوراً؛ المخرجات والنهاية تصل كأحداث.
@@ -174,6 +280,11 @@ pub fn run_start(
     // الإدخال الجاهز يُكتب في خيط مستقل (قد يكون كبيراً والبرنامج لم يبدأ القراءة بعد)،
     // ويبقى stdin مفتوحاً بعده للإدخال اليدوي.
     if !preset_input.is_empty() {
+        // stdin يبقى مفتوحاً، فسطر أخير بلا نهاية سطر سيجعل اقرأ() تنتظر بقيته؛ نكمله
+        let mut preset_input = preset_input;
+        if !preset_input.ends_with('\n') {
+            preset_input.push('\n');
+        }
         let stdin = Arc::clone(&stdin);
         thread::spawn(move || {
             if let Some(pipe) = stdin.lock().unwrap().as_mut() {
@@ -185,13 +296,9 @@ pub fn run_start(
 
     let stdout = child.stdout.take().expect("stdout piped");
     let stderr = child.stderr.take().expect("stderr piped");
-    let out_thread = {
+    let output_thread = {
         let app = app.clone();
-        thread::spawn(move || pump(stdout, app, run_id, "stdout"))
-    };
-    let err_thread = {
-        let app = app.clone();
-        thread::spawn(move || pump(stderr, app, run_id, "stderr"))
+        thread::spawn(move || pump_outputs(stdout, stderr, app, run_id))
     };
 
     // المهلة الاختيارية
@@ -222,8 +329,7 @@ pub fn run_start(
     let active = Arc::clone(&state.run.active);
     thread::spawn(move || {
         let status = child.wait();
-        let _ = out_thread.join();
-        let _ = err_thread.join();
+        let _ = output_thread.join();
         stdin.lock().unwrap().take();
         {
             let mut guard = active.lock().unwrap();

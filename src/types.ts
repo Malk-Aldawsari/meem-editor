@@ -57,6 +57,14 @@ export interface Segment {
   text: string;
 }
 
+/** كتلة من أسطر المخرجات. الكتل المغلقة لا يُعاد رسمها، فتبقى الواجهة سريعة مع المخرجات الطويلة. */
+export interface OutputBlock {
+  id: number;
+  segs: Segment[];
+  chars: number;
+  closed: boolean;
+}
+
 export type RunKind =
   | "idle" | "running" | "ok" | "warnings" | "compile" | "runtime"
   | "internal" | "stopped" | "timeout" | "crashed" | "other";

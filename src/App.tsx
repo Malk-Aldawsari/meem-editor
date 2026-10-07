@@ -8,16 +8,25 @@ import { Terminal } from "./components/Terminal";
 import { StatusBar } from "./components/StatusBar";
 import { Modal } from "./components/Modal";
 import {
-  Doc, EnvInfo, ExitEvent, FileEntry, LoadedFile, OutputEvent, RunStatus, SaveResult, Segment,
+  Doc, EnvInfo, ExitEvent, FileEntry, LoadedFile, OutputBlock, OutputEvent, RunStatus, SaveResult, Segment,
   SegmentKind, Settings, isDirty, validateFileName,
 } from "./types";
+import { EMPTY_LANGUAGE, LanguageInfo, LanguageTables, buildTables } from "./language/info";
+import { CheckResult, CompilerDiagnostic, parseTextDiagnostics } from "./language/diagnostics";
 import "./styles/editor.css";
 
 const IDLE: RunStatus = { kind: "idle", label: "جاهز", code: null };
 const RUNNING: RunStatus = { kind: "running", label: "⏳ قيد التشغيل…", code: null };
 
 /** أقصى ما يُحتفظ به من نص المخرجات؛ الأقدم يُحذف كي لا تثقل الواجهة مع البرامج الغزيرة. */
-const MAX_OUTPUT_CHARS = 400_000;
+const MAX_OUTPUT_CHARS = 200_000;
+/** أقل فاصل بين تحديثين لعرض المخرجات (ms). */
+const FLUSH_INTERVAL_MS = 80;
+
+/** مدة التوقف عن الكتابة قبل الفحص التلقائي (ms). */
+const CHECK_DELAY_MS = 1000;
+const NO_DIAGNOSTICS: CompilerDiagnostic[] = [];
+const EMPTY_TABLES = buildTables(EMPTY_LANGUAGE);
 
 /** ما يُنفَّذ بعد نجاح الحفظ. */
 type AfterSave = "nothing" | "run";
@@ -30,23 +39,46 @@ type ModalState =
   | { type: "switch-project" }
   | { type: "settings" };
 
-function appendSegments(prev: Segment[], added: Segment[]): Segment[] {
+/** كتلة المخرجات تُغلق عند أول نهاية سطر بعد بلوغ هذا الحجم. */
+const BLOCK_CHARS = 2000;
+const BLOCK_HARD_LIMIT = 50_000;
+let nextBlockId = 1;
+
+/** يلحق مخرجات جديدة بقائمة الكتل؛ الكتل المغلقة تبقى بهويتها فلا يعيد React رسمها. */
+function appendOutput(prev: OutputBlock[], added: Segment[]): OutputBlock[] {
   const out = prev.slice();
   for (const seg of added) {
-    const last = out[out.length - 1];
-    if (last && last.kind === seg.kind) out[out.length - 1] = { kind: seg.kind, text: last.text + seg.text };
-    else out.push(seg);
-  }
-  let total = out.reduce((n, s) => n + s.text.length, 0);
-  while (total > MAX_OUTPUT_CHARS && out.length > 0) {
-    const excess = total - MAX_OUTPUT_CHARS;
-    if (out[0].text.length <= excess) {
-      total -= out[0].text.length;
-      out.shift();
-    } else {
-      out[0] = { kind: out[0].kind, text: out[0].text.slice(excess) };
-      total -= excess;
+    let text = seg.text;
+    while (text.length > 0) {
+      let last = out[out.length - 1];
+      if (!last || last.closed) {
+        last = { id: nextBlockId++, segs: [], chars: 0, closed: false };
+        out.push(last);
+      } else {
+        last = { ...last, segs: last.segs.slice() };
+        out[out.length - 1] = last;
+      }
+      let take = text;
+      if (last.chars + text.length >= BLOCK_CHARS) {
+        const newline = text.indexOf("\n", Math.max(0, BLOCK_CHARS - last.chars - 1));
+        if (newline >= 0) {
+          take = text.slice(0, newline + 1);
+          last.closed = true;
+        } else if (last.chars + text.length >= BLOCK_HARD_LIMIT) {
+          last.closed = true;       // سطر واحد طويل جداً
+        }
+      }
+      const tail = last.segs[last.segs.length - 1];
+      if (tail && tail.kind === seg.kind) last.segs[last.segs.length - 1] = { kind: seg.kind, text: tail.text + take };
+      else last.segs.push({ kind: seg.kind, text: take });
+      last.chars += take.length;
+      text = text.slice(take.length);
     }
+  }
+  let total = out.reduce((n, b) => n + b.chars, 0);
+  while (total > MAX_OUTPUT_CHARS && out.length > 1) {
+    total -= out[0].chars;
+    out.shift();
   }
   return out;
 }
@@ -78,11 +110,15 @@ export default function App() {
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [docs, setDocs] = useState<Record<string, Doc>>({});
   const [active, setActive] = useState<string | null>(null);
-  const [segments, setSegments] = useState<Segment[]>([]);
+  const [output, setOutput] = useState<OutputBlock[]>([]);
   const [status, setStatus] = useState<RunStatus>(IDLE);
   const [stdinOpen, setStdinOpen] = useState(false);
   const [modal, setModal] = useState<ModalState | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** جداول اللغة من المجمّع (فارغة إلى أن يصل الوصف). */
+  const [tables, setTables] = useState<LanguageTables>(EMPTY_TABLES);
+  /** نتيجة آخر فحص، مع الملف الذي تخصه. */
+  const [problems, setProblems] = useState<{ name: string; items: CompilerDiagnostic[] } | null>(null);
 
   // نسخ حديثة للقراءة داخل المعالجات غير المتزامنة
   const docsRef = useRef(docs);
@@ -93,7 +129,17 @@ export default function App() {
   const editorRef = useRef<CodeEditorHandle>(null);
   /** لقطة حالة المحرر (مع سجل التراجع) لكل ملف غير معروض حالياً. */
   const editorStates = useRef(new Map<string, unknown>());
-  const run = useRef({ lastDone: 0, sawWarning: false, pending: [] as Segment[], frame: 0 });
+  const run = useRef({
+    lastDone: 0, sawWarning: false, pending: [] as Segment[], pendingChars: 0, timer: 0,
+    /** الملف الذي شُغّل آخر مرة ونص مخرجاته (لروابط «سطر N:M» وللتحليل النصي الاحتياطي). */
+    file: null as string | null, text: "",
+  });
+  const checkSeq = useRef(0);
+  const supportsCheckRef = useRef(false);
+  /** موضع ينتظر فتح ملفه لينتقل إليه المؤشر. */
+  const pendingJump = useRef<{ name: string; line: number; column: number } | null>(null);
+  const supportsCheck = tables.info.features.includes("check") && tables.info.features.includes("stdin");
+  supportsCheckRef.current = supportsCheck;
 
   const isRunning = status.kind === "running";
   const activeDoc = active ? docs[active] : undefined;
@@ -107,27 +153,43 @@ export default function App() {
 
   // ------------------------------------------------------------- المخرجات
 
+  const flushOutput = useCallback(() => {
+    const r = run.current;
+    window.clearTimeout(r.timer);
+    r.timer = 0;
+    if (r.pending.length === 0) return;
+    const added = r.pending;
+    r.pending = [];
+    r.pendingChars = 0;
+    setOutput((prev) => appendOutput(prev, added));
+  }, []);
+
   const pushOutput = useCallback((kind: SegmentKind, text: string) => {
     const r = run.current;
     r.pending.push({ kind, text });
-    if (!r.frame) {
-      r.frame = requestAnimationFrame(() => {
-        const added = r.pending;
-        r.pending = [];
-        r.frame = 0;
-        setSegments((prev) => appendSegments(prev, added));
-      });
+    r.pendingChars += text.length;
+    // برنامج يطبع أسرع مما يُعرض: لا فائدة من رسم ما سيُحذف فوراً، نُبقي آخر ما وصل فقط
+    while (r.pendingChars > MAX_OUTPUT_CHARS && r.pending.length > 1) {
+      r.pendingChars -= r.pending.shift()!.text.length;
     }
-  }, []);
+    if (!r.timer) r.timer = window.setTimeout(flushOutput, FLUSH_INTERVAL_MS);
+  }, [flushOutput]);
 
   // ------------------------------------------------------- المشروع والبيئة
 
+  // وصف اللغة يُطلب من المجمّع مع معلومات البيئة: عند الإقلاع وعند تغيير المشروع أو المفسّر
   const refreshEnv = useCallback(async () => {
     setEnv(null);
     try {
       setEnv(await invoke<EnvInfo>("env_info"));
     } catch (err) {
       fail(err);
+    }
+    try {
+      setTables(buildTables(await invoke<LanguageInfo>("language_info")));
+    } catch (err) {
+      setTables(EMPTY_TABLES);
+      fail(`تعذّر جلب وصف اللغة من المجمّع، فالتلوين والإكمال محدودان: ${err}`);
     }
   }, []);
 
@@ -151,7 +213,9 @@ export default function App() {
     } else {
       setFiles([]);
       setEnv(null);
+      setTables(EMPTY_TABLES);
     }
+    setProblems(null);
   }, [refreshFiles, refreshEnv]);
 
   const openProjectDir = useCallback(async (dir: string) => {
@@ -249,7 +313,10 @@ export default function App() {
     const preset = doc?.input ?? "";
     run.current.sawWarning = false;
     run.current.pending = [];
-    setSegments([{ kind: "system", text: `▶ تشغيل ${name}\n` }]);
+    run.current.pendingChars = 0;
+    run.current.file = name;
+    run.current.text = "";
+    setOutput(appendOutput([], [{ kind: "system", text: `▶ تشغيل ${name}\n` }]));
     setStatus(RUNNING);
     setStdinOpen(true);
     try {
@@ -351,6 +418,44 @@ export default function App() {
     invoke("set_dirty", { dirty: anyDirty }).catch(() => {});
   }, [anyDirty]);
 
+  // الفحص أثناء الكتابة: بعد توقف ثانية يُفحص محتوى المحرر (دون حفظ ولا تنفيذ) وتُحدَّث العلامات
+  const checkName = activeDoc?.name ?? null;
+  const checkContent = activeDoc?.content ?? "";
+  useEffect(() => {
+    if (!checkName || !supportsCheck) return;
+    const seq = ++checkSeq.current;
+    const timer = window.setTimeout(async () => {
+      try {
+        const result = await invoke<CheckResult>("check_code", { name: checkName, content: checkContent });
+        if (seq === checkSeq.current) setProblems({ name: checkName, items: result.diagnostics });
+      } catch (err) {
+        if (seq === checkSeq.current) setProblems(null);
+        console.warn("تعذّر الفحص:", err);
+      }
+    }, CHECK_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [checkName, checkContent, supportsCheck]);
+
+  /** النقر على «سطر N:M» في المخرجات: يفتح ملف التشغيل إن لزم وينقل المؤشر إلى الموضع. */
+  const jumpToLocation = (line: number, column: number) => {
+    const name = run.current.file;
+    if (!name) return;
+    if (name === activeRef.current) {
+      editorRef.current?.jumpTo(line, column);
+    } else {
+      pendingJump.current = { name, line, column };
+      void selectFile(name);
+    }
+  };
+
+  useEffect(() => {
+    const jump = pendingJump.current;
+    if (jump && jump.name === active) {
+      pendingJump.current = null;
+      window.setTimeout(() => editorRef.current?.jumpTo(jump.line, jump.column), 80);
+    }
+  }, [active]);
+
   useEffect(() => {
     let disposed = false;
     const unlisteners: Array<() => void> = [];
@@ -360,6 +465,7 @@ export default function App() {
     track(listen<OutputEvent>("run-output", ({ payload }) => {
       if (payload.run_id <= run.current.lastDone) return;
       if (payload.stream === "stderr" && payload.text.includes("[تحذير")) run.current.sawWarning = true;
+      if (run.current.text.length < 200_000) run.current.text += payload.text;
       pushOutput(payload.stream, payload.text);
     }));
     track(listen<ExitEvent>("run-exit", ({ payload }) => {
@@ -369,8 +475,13 @@ export default function App() {
       const seconds = (payload.duration_ms / 1000).toFixed(2);
       const code = result.code !== null ? `، رمز الخروج ${result.code}` : "";
       pushOutput("system", `\n── ${result.label}${code} · ${seconds} ث ──\n`);
+      flushOutput();      // آخر المخرجات تظهر مع الحالة النهائية لا بعدها
       setStatus(result);
       setStdinOpen(false);
+      // احتياط: مجمّع لا يدعم --check ← علامات الأخطاء تُستخرج من نص مخرجات التشغيل
+      if (!supportsCheckRef.current && run.current.file) {
+        setProblems({ name: run.current.file, items: parseTextDiagnostics(run.current.text) });
+      }
     }));
     track(listen("close-requested", () => setModal({ type: "close" })));
 
@@ -378,7 +489,7 @@ export default function App() {
       disposed = true;
       unlisteners.forEach((un) => un());
     };
-  }, [pushOutput]);
+  }, [pushOutput, flushOutput]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -398,9 +509,11 @@ export default function App() {
       (window as unknown as Record<string, unknown>).__mce = {
         openProject: openProjectDir,
         view: () => editorRef.current?.view() ?? null,
+        tables: () => tables,
+        problems: () => problems,
       };
     }
-  }, [openProjectDir]);
+  }, [openProjectDir, tables, problems]);
 
   // ---------------------------------------------------------------- العرض
 
@@ -456,6 +569,8 @@ export default function App() {
                 docKey={`${activeDoc.name}#${activeDoc.revision}`}
                 value={activeDoc.content}
                 savedState={editorStates.current.get(activeDoc.name) ?? null}
+                tables={tables}
+                diagnostics={problems?.name === activeDoc.name ? problems.items : NO_DIAGNOSTICS}
                 onChange={(text) => updateDoc(activeDoc.name, { content: text })}
               />
             ) : (
@@ -470,7 +585,7 @@ export default function App() {
           </div>
 
           <Terminal
-            segments={segments}
+            blocks={output}
             isRunning={isRunning}
             stdinOpen={stdinOpen}
             presetInput={activeDoc?.input ?? ""}
@@ -480,12 +595,18 @@ export default function App() {
             onPresetSave={() => void savePreset()}
             onSendLine={(line) => void sendLine(line)}
             onCloseStdin={() => void closeStdin()}
-            onClear={() => setSegments([])}
+            onClear={() => setOutput([])}
+            onJump={jumpToLocation}
           />
         </div>
       </div>
 
-      <StatusBar projectDir={settings?.project_dir ?? null} env={env} status={status} />
+      <StatusBar
+        projectDir={settings?.project_dir ?? null}
+        env={env}
+        status={status}
+        problems={activeDoc && problems?.name === activeDoc.name ? problems.items : null}
+      />
 
       {modal?.type === "new-file" && (
         <NewFileModal

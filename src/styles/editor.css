@@ -216,24 +216,33 @@ body, #root {
   background-color: #252526;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 15px;
+  gap: 8px;
+  padding: 0 10px;
   border-bottom: 1px solid #3c3c3c;
   direction: rtl;
 }
 .header-spacer { flex: 1; }
-.header-file { font-size: 13px; color: #cccccc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.header-file {
+  flex: 1;
+  min-width: 60px;
+  font-size: 13px;
+  color: #cccccc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 .btn {
   background-color: #0e639c;
   color: #ffffff;
   border: none;
-  padding: 6px 14px;
+  padding: 6px 10px;
   border-radius: 4px;
   cursor: pointer;
   font-family: 'Cairo', sans-serif;
   font-size: 13px;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .btn:disabled { opacity: 0.45; cursor: default; }
 .btn-run { background-color: #23d160; color: #000000; font-weight: bold; }
@@ -320,7 +329,15 @@ body, #root {
   white-space: nowrap;
   overflow: hidden;
 }
-.status-item { overflow: hidden; text-overflow: ellipsis; }
+.status-item { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.status-chip { flex-shrink: 0; }
+.out-block {
+  white-space: pre-wrap;
+  word-break: break-word;
+  /* الكتل خارج مجال الرؤية لا تُحسب تخطيطاتها (حيث يدعمه المتصفح) */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 300px;
+}
 .status-env-error { background-color: #b23b3b; padding: 0 8px; border-radius: 3px; }
 .status-chip { padding: 0 8px; border-radius: 3px; background-color: rgba(0, 0, 0, 0.25); font-weight: 600; }
 .status-ok { background-color: #1f883d; }
@@ -358,3 +375,29 @@ body, #root {
 .field-static { flex: 1; font-size: 12px; color: #9cdcfe; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .field-error { color: #ff8f8f; font-size: 13px; }
 .field-hint { color: #8b949e; font-size: 12px; }
+
+/* روابط مواضع الأخطاء في المخرجات، وملخص الفحص في شريط الحالة */
+.out-link { text-decoration: underline dotted; cursor: pointer; }
+.out-link:hover { color: #ffffff; text-decoration: underline; }
+.problems-clean { background-color: rgba(0, 0, 0, 0.25); }
+.problems-warnings { background-color: #9a6700; }
+.problems-errors { background-color: #b23b3b; }
+/* تلميحات المحرر (أخطاء، إكمال، صيغ الدوال) بالاتجاه العربي */
+.cm-tooltip { direction: rtl; font-family: 'Cairo', sans-serif; }
+.cm-diagnostic { white-space: pre-wrap; text-align: right; }
+.cm-tooltip-autocomplete ul li { direction: rtl; text-align: right; }
+
+/* أشرطة التمرير بلون الواجهة الداكن (كانت تظهر شريطاً أبيض بجانب المحرر) */
+.cm-scroller::-webkit-scrollbar,
+.terminal-body::-webkit-scrollbar,
+.sidebar-files::-webkit-scrollbar,
+.preset-text::-webkit-scrollbar { width: 10px; height: 10px; }
+.cm-scroller::-webkit-scrollbar-track,
+.terminal-body::-webkit-scrollbar-track,
+.sidebar-files::-webkit-scrollbar-track,
+.preset-text::-webkit-scrollbar-track { background: #1e1e1e; }
+.cm-scroller::-webkit-scrollbar-thumb,
+.terminal-body::-webkit-scrollbar-thumb,
+.sidebar-files::-webkit-scrollbar-thumb,
+.preset-text::-webkit-scrollbar-thumb { background: #4a4a4a; border-radius: 5px; }
+.cm-scroller::-webkit-scrollbar-corner { background: #1e1e1e; }

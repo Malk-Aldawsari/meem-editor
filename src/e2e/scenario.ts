@@ -7,11 +7,18 @@
 // تنتظر تعديلاً خارجياً على الملف المذكور يجريه سكربت الاختبار من خارج التطبيق.
 import { invoke } from "@tauri-apps/api/core";
 import { undo } from "@codemirror/commands";
-import type { EditorView } from "@codemirror/view";
+import { completionStatus, currentCompletions, startCompletion } from "@codemirror/autocomplete";
+import { ensureSyntaxTree } from "@codemirror/language";
+import { forEachDiagnostic } from "@codemirror/lint";
+import { EditorView } from "@codemirror/view";
+import type { LanguageTables } from "../language/info";
+import { CompilerDiagnostic, parseTextDiagnostics } from "../language/diagnostics";
 
 interface Hooks {
   openProject: (dir: string) => Promise<void>;
   view: () => EditorView | null;
+  tables: () => LanguageTables;
+  problems: () => { name: string; items: CompilerDiagnostic[] } | null;
 }
 
 const hooks = () => (window as unknown as { __mce: Hooks }).__mce;
@@ -85,6 +92,12 @@ async function runAndWaitStart() {
 const waitExit = (timeoutMs = 30000) =>
   waitFor("انتهاء التشغيل", () => statusKind() !== "running" && statusKind() !== "idle" && statusKind(), timeoutMs);
 
+/** يعلن نقطة فحص ويمهل سكربت الاختبار الخارجي ليفحص العمليات قبل المتابعة. */
+async function checkpoint(name: string) {
+  await report(`CHECKPOINT ${name}`);
+  await sleep(1500);
+}
+
 /** أقصى تأخر لحلقة أحداث الواجهة خلال مدة معينة (ms): صغير = الواجهة تتفاعل. */
 async function maxUiLag(durationMs: number): Promise<number> {
   let worst = 0;
@@ -117,6 +130,355 @@ function check(cond: unknown, message: string): asserts cond {
 
 type Test = [name: string, body: () => Promise<string | void>];
 
+// ---------------------------------------------------------------- أدوات اختبار دعم اللغة
+
+/** (نص الرمز، فئته) لكل رموز الملف المعروض، من شجرة الصيغة التي يبني عليها المحرر التلوين. */
+function tokens(): Array<[string, string]> {
+  const view = hooks().view()!;
+  const tree = ensureSyntaxTree(view.state, view.state.doc.length, 5000);
+  if (!tree) throw new Error("لم يكتمل تحليل الملف");
+  const out: Array<[string, string]> = [];
+  tree.iterate({
+    enter(node) {
+      if (node.node.firstChild === null && node.name !== "Document") {
+        out.push([view.state.sliceDoc(node.from, node.to), node.name]);
+      }
+    },
+  });
+  return out;
+}
+
+/** لون الحرف المرسوم فعلاً عند موضع في المحرر (للتأكد أن الفئة تُلوَّن لا أنها مصنّفة فقط). */
+async function colorAt(pos: number): Promise<string> {
+  const view = hooks().view()!;
+  view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: "center" }) });
+  await sleep(120);
+  const start = view.coordsAtPos(pos, 1)!;
+  const end = view.coordsAtPos(pos + 1, -1)!;
+  const el = document.elementFromPoint((start.left + end.left) / 2, (start.top + start.bottom) / 2);
+  if (!el) throw new Error(`لا عنصر مرسوم عند الموضع ${pos}`);
+  return getComputedStyle(el).color;
+}
+
+/** يطلب التقاط صورة للنافذة من سكربت الاختبار الخارجي. */
+async function shot(name: string) {
+  await report(`SHOT ${name}`);
+  await sleep(1300);
+}
+
+async function pressKey(key: string, keyCode: number, shiftKey = false) {
+  hooks().view()!.contentDOM.dispatchEvent(
+    new KeyboardEvent("keydown", { key, keyCode, which: keyCode, shiftKey, bubbles: true, cancelable: true }),
+  );
+  await sleep(50);
+}
+
+/** يكتب نصاً حرفاً حرفاً عند المؤشر كإدخال مستخدم. */
+async function typeText(text: string) {
+  const view = hooks().view()!;
+  for (const ch of text) {
+    const head = view.state.selection.main.head;
+    view.dispatch({ changes: { from: head, insert: ch }, selection: { anchor: head + ch.length }, userEvent: "input.type" });
+    await sleep(15);
+  }
+  await sleep(60);
+}
+
+function cursorToEnd() {
+  const view = hooks().view()!;
+  view.dispatch({ selection: { anchor: view.state.doc.length } });
+  view.focus();
+}
+
+const cursorLineCol = () => {
+  const view = hooks().view()!;
+  const head = view.state.selection.main.head;
+  const line = view.state.doc.lineAt(head);
+  return [line.number, head - line.from + 1];
+};
+
+async function completionLabels(): Promise<string[]> {
+  const view = hooks().view()!;
+  startCompletion(view);
+  await waitFor("ظهور الإكمال", () => completionStatus(view.state) === "active", 4000);
+  return currentCompletions(view.state).map((c) => c.label);
+}
+
+function editorDiagnostics() {
+  const view = hooks().view()!;
+  const out: Array<{ from: number; to: number; severity: string; message: string; text: string }> = [];
+  forEachDiagnostic(view.state, (d, from, to) => {
+    out.push({ from, to, severity: d.severity, message: d.message, text: view.state.sliceDoc(from, to) });
+  });
+  return out;
+}
+
+const problemsCount = () => {
+  const chip = q("problems");
+  return chip ? [Number(chip.getAttribute("data-errors")), Number(chip.getAttribute("data-warnings"))] : null;
+};
+
+async function waitProblems(errors: number, warnings: number, timeoutMs = 6000) {
+  await waitFor(`نتيجة الفحص ${errors}/${warnings}`, () => {
+    const c = problemsCount();
+    return c && c[0] === errors && c[1] === warnings;
+  }, timeoutMs);
+}
+
+const languageTests: Test[] = [
+  ["وصف اللغة يُجلب من المجمّع عند الإقلاع", async () => {
+    const info = (await waitFor("جداول اللغة", () => (hooks().tables().info.version > 0 ? hooks().tables() : null))).info;
+    check(info.features.includes("check") && info.features.includes("list-keywords"), `الميزات: ${info.features}`);
+    check(info.keywords.length >= 16 && info.builtins.length >= 17 && info.types.length >= 10, "الوصف ناقص");
+    return `${info.keywords.length} كلمة مفتاحية، ${info.compound_keywords.length} مركبة، ${info.types.length} نوع، ` +
+      `${info.constants.length} ثابت، ${info.builtins.length} مدمجة، ${info.operators.length} معامل`;
+  }],
+
+  ["التلوين: كل كلمات اللغة وصيغها في كل_اللغة.م تُصنَّف وتُلوَّن", async () => {
+    await openFile("كل_اللغة.م");
+    const { info } = hooks().tables();
+    const all = tokens();
+    const kindsOf = new Map<string, Set<string>>();
+    for (const [text, kind] of all) {
+      const key = text.replace(/\s+/g, " ");
+      if (!kindsOf.has(key)) kindsOf.set(key, new Set());
+      kindsOf.get(key)!.add(kind);
+    }
+    const missing: string[] = [];
+    const expect = (text: string, shortKind: string) => {
+      const kind = "lang" + shortKind[0].toUpperCase() + shortKind.slice(1);
+      if (!kindsOf.get(text)?.has(kind)) missing.push(`${text}→${kind} (وُجد: ${[...(kindsOf.get(text) ?? [])].join("/") || "لا شيء"})`);
+    };
+    for (const kw of info.keywords) {
+      for (const w of [kw.word, ...kw.aliases]) expect(w, kw.kind === "logic" ? "logicOperator" : "keyword");
+    }
+    expect("غير ذلك", "keyword");
+    const constantWords = new Set(info.constants.map((c) => c.word));
+    for (const t of info.types) if (!constantWords.has(t.word)) expect(t.word, "type");   // لاشيء: ثابت ونوع
+    for (const c of info.constants) expect(c.word, "constant");
+    for (const b of info.builtins) for (const n of [b.name, ...b.aliases]) expect(n, "builtin");
+    for (const op of info.operators) if (!/^[\u0600-\u06FF]+$/.test(op.symbol)) expect(op.symbol, "operator");
+    for (const p of info.punctuation) expect(p, "punctuation");
+    // صيغ بعينها
+    expect("1.75", "number"); expect("3.14", "number"); expect("0.5", "number"); expect("25", "number");
+    expect("٤٢", "number"); expect("۷", "number");
+    expect("'م'", "character"); expect("'\\n'", "character"); expect("'\\''", "character");
+    // رموز الهروب المتجاورة تُدمج في عقدة واحدة، فنبحث عن كل واحد داخل عقد الهروب
+    const escapes = all.filter(([, k]) => k === "langEscape").map(([t]) => t).join(" ");
+    for (const esc of ["\\n", "\\t", '\\"', "\\\\"]) if (!escapes.includes(esc)) missing.push(`${esc}→escape`);
+    expect("جمع", "definition"); expect("نقطة", "definition"); expect("جمع", "call"); expect("نقطة", "call");
+    expect("عداد", "variable");
+    check(missing.length === 0, `غير مصنّف كما يجب: ${missing.join(" ؛ ")}`);
+
+    // كلمات ليست من اللغة أو خارج صيغتها لا تُلوَّن كمفتاحية
+    check([...kindsOf.get("خطأ")!].join() === "langVariable", `خطأ لُوّنت ككلمة من اللغة: ${[...kindsOf.get("خطأ")!]}`);
+    check(kindsOf.get("عام")?.has("langVariable") && kindsOf.get("عام")?.has("langKeyword"), "عام: يجب أن تكون مفتاحية في التصريح ومتغيراً خارجه");
+    check(kindsOf.get("عدد")?.has("langBuiltin") && kindsOf.get("عدد")?.has("langType"), "عدد: نوع في التصريح ودالة عند الاستدعاء");
+    const invalid = all.filter(([, k]) => k === "langInvalid").map(([t]) => t);
+    check(invalid.length === 0, `رموز عُدّت غير صالحة: ${invalid.join(" ")}`);
+    check(all.some(([t, k]) => k === "langComment" && t.startsWith("# ----")), "التعليقات غير مصنّفة");
+    check(all.some(([t, k]) => k === "langString" && t.includes("العمر")), "النصوص غير مصنّفة");
+    const unknownKinds = [...new Set(all.map(([, k]) => k))].filter((k) => !k.startsWith("lang"));
+    check(unknownKinds.length === 0, `فئات خارج جدول المحرر: ${unknownKinds}`);
+    // لا رمز غير مصنّف من النص غير الفراغ
+    const view = hooks().view()!;
+    const covered = all.reduce((n, [t]) => n + t.length, 0);
+    const nonSpace = view.state.doc.toString().replace(/\s/g, "").length;
+    const coveredNonSpace = all.reduce((n, [t]) => n + t.replace(/\s/g, "").length, 0);
+    check(coveredNonSpace === nonSpace, `أحرف بلا تصنيف: ${nonSpace - coveredNonSpace} من ${nonSpace}`);
+    void covered;
+
+    // الألوان المرسومة فعلاً: فئات مختلفة ← ألوان مختلفة
+    const doc = view.state.doc.toString();
+    const at = (needle: string) => {
+      const i = doc.indexOf(needle);
+      if (i < 0) throw new Error(`لا يوجد ${needle}`);
+      return i;
+    };
+    const probes: Record<string, number> = {
+      comment: at("# ملف"), variable: at("اسم نص"), type: at("نص = "), string: at('"علي"') + 1,
+      character: at("'م'"), number: at("25"), constant: at("صواب"), keyword: at("ثابت ط"),
+      operator: at("= \"علي\""), escape: at("\\n"), builtin: at("نسخ("), punctuation: at("[1, 2"),
+      logicOperator: at("و عمر"), definition: at("جمع(ا عدد"), call: at("جمع(ن.س"),
+    };
+    const colors: Record<string, string> = {};
+    for (const [kind, pos] of Object.entries(probes)) colors[kind] = await colorAt(pos);
+    const distinct = new Set(Object.values(colors));
+    check(distinct.size === Object.keys(colors).length, `ألوان متطابقة بين فئات: ${JSON.stringify(colors)}`);
+
+    // لقطات للتحقق البصري، مقطعاً مقطعاً
+    const total = view.state.doc.lines;
+    const perShot = 15;
+    for (let first = 1, n = 1; first <= total; first += perShot, n++) {
+      view.dispatch({ effects: EditorView.scrollIntoView(view.state.doc.line(first).from, { y: "start" }) });
+      await sleep(250);
+      await shot(`lang-${n}`);
+    }
+    return `${all.length} رمزاً، ${kindsOf.size} نصاً مختلفاً، كلها مصنّفة`;
+  }],
+
+  ["الإزاحة: تلقائية بعد ':'، وعكسية عند «غير ذلك»، و Tab = 4 مسافات", async () => {
+    await newFile("ازاحة.م");
+    cursorToEnd();
+    await typeText("داله ف(س عدد) عدد:");
+    await pressKey("Enter", 13);
+    await typeText("اذا س > 1:   # تعليق بعد النقطتين");
+    await pressKey("Enter", 13);
+    await typeText("ارجع 1");
+    await pressKey("Enter", 13);
+    check(editorText() === "داله ف(س عدد) عدد:\n    اذا س > 1:   # تعليق بعد النقطتين\n        ارجع 1\n        ", JSON.stringify(editorText()));
+    await typeText("غير ذلك");
+    check(editorText().endsWith("\n    غير ذلك"), `لم تُزَح عكسياً: ${JSON.stringify(editorText().split("\n").pop())}`);
+    await typeText(":");
+    await pressKey("Enter", 13);
+    check(editorText().endsWith("    غير ذلك:\n        "), "لا إزاحة بعد «غير ذلك:»");
+    await typeText('ارجع "نص فيه : نقطتان"');
+    await pressKey("Enter", 13);
+    check(editorText().endsWith("\"\n        "), "أُزيح بسبب ':' داخل نص");
+    // Tab: إلى مضاعف 4 التالي، و Shift+Tab يعيد مستوى
+    await typeText("س");
+    await pressKey("Tab", 9);
+    check(editorText().endsWith("        س   "), `Tab: ${JSON.stringify(editorText().split("\n").pop())}`);
+    await pressKey("Tab", 9);
+    check(editorText().endsWith("        س       "), "Tab ثانية لم تضف 4");
+    await pressKey("Tab", 9, true);
+    check(editorText().endsWith("    س       "), `Shift+Tab: ${JSON.stringify(editorText().split("\n").pop())}`);
+    // «غير ذلك» في المستوى الأعلى
+    await setEditorText("اذا صواب:\n    اطبع(1)\n    ");
+    cursorToEnd();
+    await typeText("غير ذلك");
+    check(editorText() === "اذا صواب:\n    اطبع(1)\nغير ذلك", JSON.stringify(editorText()));
+  }],
+
+  ["الإكمال التلقائي: كلمات اللغة + أسماء الملف، وتلميح صيغة الدالة المدمجة", async () => {
+    await setEditorText("داله مساحة_المربع(ضلع عدد) عدد:\n    ارجع ضلع * ضلع\nهيكل مستطيل:\n    عرض\nمسافة_كلية = 5\n");
+    cursorToEnd();
+    await typeText("مس");
+    let labels = await completionLabels();
+    check(labels.includes("مساحة_المربع") && labels.includes("مسافة_كلية") && labels.includes("مستطيل"), `أسماء الملف: ${labels.slice(0, 12)}`);
+    await setEditorText("س = 1\n");
+    cursorToEnd();
+    await typeText("ا");
+    labels = await completionLabels();
+    for (const w of ["اطبع", "اذا", "اقرأ", "استبدال", "ارجع", "او"]) check(labels.includes(w), `ناقص في الإكمال: ${w} (${labels})`);
+    check(!labels.includes("خطأ"), "اقتُرحت كلمة ليست من اللغة");
+    const view = hooks().view()!;
+    const print = currentCompletions(view.state).find((c) => c.label === "اطبع")!;
+    check(String(print.info).includes("اطبع(") , "لا صيغة في معلومات الإكمال");
+    // داخل نص: لا إكمال
+    await setEditorText('س = "ا');
+    cursorToEnd();
+    startCompletion(view);
+    await sleep(500);
+    check(completionStatus(view.state) !== "active", "ظهر الإكمال داخل نص");
+    // تلميح الصيغة داخل قوسي دالة مدمجة
+    await setEditorText("س = قص(");
+    cursorToEnd();
+    const tip = await waitFor("تلميح الصيغة", () => document.querySelector(".lang-tooltip")?.textContent, 3000);
+    check(tip.includes("قص(النص, البداية, النهاية)"), `التلميح: ${tip}`);
+    await shot("signature");
+    await setEditorText("س = جمع(");
+    cursorToEnd();
+    await sleep(300);
+    check(!document.querySelector(".lang-tooltip"), "تلميح لدالة غير مدمجة");
+    await setEditorText("# ملف الإزاحة\n");
+  }],
+
+  ["تلميح عند المرور بالمؤشر فوق دالة مدمجة", async () => {
+    await setEditorText('اطبع(طول("نص"))\n');
+    const view = hooks().view()!;
+    const pos = view.state.doc.toString().indexOf("طول") + 1;
+    const coords = view.coordsAtPos(pos)!;
+    const init = { clientX: (coords.left + coords.right) / 2, clientY: (coords.top + coords.bottom) / 2, bubbles: true };
+    view.contentDOM.dispatchEvent(new MouseEvent("mousemove", init));
+    const tip = await waitFor("تلميح المرور", () => document.querySelector(".cm-tooltip-hover .lang-tooltip")?.textContent, 3000);
+    check(tip.includes("طول(المجموعة)") && tip.includes("عدد"), `التلميح: ${tip}`);
+    view.contentDOM.dispatchEvent(new MouseEvent("mouseleave", { bubbles: true }));
+    await setEditorText("# ملف الإزاحة\n");
+  }],
+
+  ["الفحص أثناء الكتابة: علامات الأخطاء والتحذيرات مع التلميح، بلا حفظ ولا تنفيذ", async () => {
+    await openFile("خطأ_كود.م");
+    await waitProblems(1, 0);
+    let diags = await waitFor("علامات المحرر", () => (editorDiagnostics().length ? editorDiagnostics() : null), 3000);
+    check(diags.length === 1 && diags[0].severity === "error" && diags[0].text === "غير_معرف", JSON.stringify(diags));
+    // العلامات تبقى بعد إعادة رسم الواجهة (فتح وإغلاق لوحة مثلاً)
+    await click("preset-toggle");
+    await click("preset-toggle");
+    await sleep(200);
+    check(editorDiagnostics().length === 1, "اختفت العلامات بعد إعادة رسم الواجهة");
+    check(diags[0].message.includes("غير معرف") && diags[0].message.includes("تلميح:"), diags[0].message);
+    check(document.querySelector(".cm-lintRange-error") && document.querySelector(".cm-lint-marker-error"), "لا علامة خطأ مرسومة");
+    const before = await diskContent("خطأ_كود.م");
+
+    const t0 = Date.now();
+    await setEditorText('اطبع("لا يُنفَّذ")\nعداد = 5\nعداد + 1\nاطبع(عدد + 1)\n');
+    await sleep(500);
+    check(problemsCount()![0] === 1 && problemsCount()![1] === 0, "فُحص قبل مرور ثانية من التوقف عن الكتابة");
+    await waitProblems(1, 1);
+    const waited = Date.now() - t0;
+    diags = await waitFor("علامات المحرر", () => (editorDiagnostics().length === 2 ? editorDiagnostics() : null), 3000);
+    const error = diags.find((d) => d.severity === "error")!;
+    const warning = diags.find((d) => d.severity === "warning")!;
+    check(error.text === "عدد" && error.message.includes("هل تقصد 'عداد'؟"), JSON.stringify(error));
+    check(warning && document.querySelector(".cm-lintRange-warning"), "لا علامة تحذير");
+    check((await diskContent("خطأ_كود.م")) === before, "الفحص كتب على القرص");
+    check(!terminal().includes("لا يُنفَّذ"), "الفحص نفّذ البرنامج");
+
+    await setEditorText("س = 5\nاطبع(س)\n");
+    await waitProblems(0, 0);
+    await sleep(200);
+    check(editorDiagnostics().length === 0 && !document.querySelector(".cm-lintRange-error"), "بقيت علامات بعد التصحيح");
+    // خطأ نحوي بعد نهاية السطر، وخطأ لفظي
+    await setEditorText("اذا صواب\n    اطبع(1)\n");
+    await waitProblems(1, 0);
+    await waitFor("علامة الخطأ النحوي", () => editorDiagnostics()[0]?.message.includes("نحوي"));
+    await setEditorText('س = "نص غير مغلق\n');
+    await waitFor("علامة الخطأ اللفظي", () => editorDiagnostics()[0]?.message.includes("لفظي"));
+    check(editorDiagnostics()[0].text.startsWith('"نص'), JSON.stringify(editorDiagnostics()[0]));
+    await shot("diagnostics-source");
+    await setEditorText(before);
+    await waitProblems(1, 0);
+    return `ظهرت النتيجة بعد ${waited}ms من آخر تعديل`;
+  }],
+
+  ["النقر على الخطأ في المخرجات ينقل المؤشر (خطأ كود، خطأ تشغيل، ومن ملف آخر)", async () => {
+    await openFile("خطأ_كود.م");
+    await setEditorText("س = 1\nص = 2\nاطبع(س + مجهول)\n");
+    await click("run");
+    check((await waitExit()) === "compile", "لم يُبلَّغ عن خطأ الكود");
+    const link = await waitFor("رابط الموضع", () => document.querySelector<HTMLElement>('[data-testid="terminal-body"] .out-link'));
+    check(link.textContent === "سطر 3:10", link.textContent ?? "");
+    hooks().view()!.dispatch({ selection: { anchor: 0 } });
+    link.click();
+    await sleep(200);
+    check(String(cursorLineCol()) === "3,10", `المؤشر عند ${cursorLineCol()}`);
+    // التحليل النصي الاحتياطي لرسائل المجمّع
+    const parsed = parseTextDiagnostics(terminal());
+    check(parsed.length === 1 && parsed[0].line === 3 && parsed[0].column === 10 && parsed[0].length === 5 && parsed[0].hint,
+      `التحليل النصي: ${JSON.stringify(parsed)}`);
+    await shot("jump");
+
+    // من ملف آخر: النقر يفتح ملف التشغيل ثم ينتقل
+    await openFile("ا.م");
+    document.querySelector<HTMLElement>('[data-testid="terminal-body"] .out-link')!.click();
+    await waitFor("فتح ملف الخطأ", () => headerText().includes("خطأ_كود.م") && hooks().view());
+    await waitFor("الانتقال", () => String(cursorLineCol()) === "3,10", 3000);
+
+    // خطأ تشغيل
+    await setEditorText("اطبع(غير_معرف)\n");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
+    await waitFor("حفظ", () => !headerText().includes("غير محفوظ"));
+    await openFile("انهيار.م");
+    await click("run");
+    check((await waitExit()) === "runtime", "لم يقع خطأ التشغيل");
+    const rt = await waitFor("رابط خطأ التشغيل", () => document.querySelector<HTMLElement>('[data-testid="terminal-body"] .out-link'));
+    rt.click();
+    await sleep(200);
+    check(cursorLineCol()[0] === 5, `المؤشر عند ${cursorLineCol()}`);
+  }],
+];
+
 const tests: Test[] = [
   ["قائمة الملفات: .م فقط، مرتبة، و.in كإدخال", async () => {
     const names = [...document.querySelectorAll('[data-testid^="file-"]')]
@@ -138,6 +500,8 @@ const tests: Test[] = [
     return text;
   }],
 
+  ...languageTests,
+
   ["اسم الملف الجديد: رفض المسارات و.. و- وغير .م، وسؤال عند اسم موجود", async () => {
     await click("new-file");
     for (const bad of ["../x.م", "مجلد/س.م", "-س.م", "بلا_امتداد", ".م", "..م"]) {
@@ -150,6 +514,7 @@ const tests: Test[] = [
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     await waitFor("إغلاق النافذة", () => !q("new-file-modal"));
+    await openFile("ا.م");
     for (const bad of ["../x.م", "-س.م", "س.txt"]) {
       const refused = await invoke("save_file", { name: bad, content: "x", expectedStamp: null, force: true })
         .then(() => false, () => true);
@@ -163,7 +528,7 @@ const tests: Test[] = [
     await setEditorText("ع = 0\nطالما صواب:\n    ع += 1\n");
     await runAndWaitStart();
     check(!headerText().includes("غير محفوظ"), "لم يُحفظ قبل التشغيل");
-    await report("CHECKPOINT loop-running");
+    await checkpoint("loop-running");
     const lagPromise = maxUiLag(1500);
     await click("preset-toggle");                       // تفاعل مع الواجهة أثناء التشغيل
     check(q("preset-text"), "لوحة الإدخال الجاهز لم تفتح أثناء التشغيل");
@@ -174,7 +539,7 @@ const tests: Test[] = [
     await click("stop");
     const kind = await waitExit(5000);
     check(kind === "stopped", `الحالة ${kind}`);
-    await report("CHECKPOINT loop-stopped");
+    await checkpoint("loop-stopped");
     return `أقصى تأخر للواجهة ${lag}ms`;
   }],
 
@@ -182,11 +547,12 @@ const tests: Test[] = [
     await setEditorText('ع = 0\nطالما صواب:\n    ع += 1\n    اطبع("سطر رقم ", ع)\n');
     await runAndWaitStart();
     await waitFor("وصول مخرجات", () => terminal().includes("سطر رقم 100"));
-    const lag = await maxUiLag(2000);
-    check(lag < 600, `تأخر الواجهة ${lag}ms`);
+    await checkpoint("flood-running");
+    const lag = await maxUiLag(3000);
+    check(lag < 400, `تأخر الواجهة ${lag}ms`);
     await click("stop");
     check((await waitExit(5000)) === "stopped", "لم يتوقف");
-    await report("CHECKPOINT flood-stopped");
+    await checkpoint("flood-stopped");
     return `أقصى تأخر للواجهة ${lag}ms، طول المخرجات المحتفظ بها ${terminal().length} حرف`;
   }],
 
@@ -235,7 +601,7 @@ const tests: Test[] = [
     await runAndWaitStart();
     // stdin يبقى مفتوحاً بعد الإدخال الجاهز، وآخر اقرأ() في الاختبار تنتظر نهاية الإدخال
     await waitFor("بلوغ آخر اقرأ", () => terminal().includes("عدد(اقرأ())"));
-    await sleep(300);
+    await sleep(500);
     check(statusKind() === "running", "لم ينتظر البرنامج نهاية الإدخال");
     await click("stdin-close");
     const kind = await waitExit();
@@ -327,6 +693,7 @@ const tests: Test[] = [
   ["سجل تراجع مستقل لكل ملف", async () => {
     await openFile("ا.م");
     const a0 = editorText();
+    await sleep(800);     // تعديلات المحرر المتقاربة زمنياً تُدمج في خطوة تراجع واحدة
     await setEditorText(a0 + "# تعديل في ا\n");
     await openFile("ب.م");
     const b0 = editorText();
@@ -337,17 +704,23 @@ const tests: Test[] = [
     undo(hooks().view()!);
     await sleep(100);
     check(editorText() === a0, `التراجع في ا أعطى: ${JSON.stringify(editorText())}`);
-    check(!undo(hooks().view()!) || editorText() === a0, "تراجع إضافي غيّر ا");
-    await sleep(100);
-    check(!editorText().includes("ملف ب"), "نص ب ظهر داخل ا بعد التراجع");
+    // تراجعات إضافية تعود في تاريخ ا نفسه (تعديل الاختبار السابق) ولا تجلب نص ملف آخر أبداً
+    for (let i = 0; i < 5; i++) {
+      undo(hooks().view()!);
+      await sleep(60);
+      check(editorText().startsWith("# ملف ا") && !editorText().includes("ملف ب"), `نص غريب داخل ا: ${JSON.stringify(editorText())}`);
+    }
+    await setEditorText(a0);
     await openFile("ب.م");
     check(editorText() === b0 + "# تعديل في ب\n", "ضاع تعديل ب");
     undo(hooks().view()!);
     await sleep(100);
     check(editorText() === b0, "التراجع في ب لم يُرجع نصه الأصلي");
-    undo(hooks().view()!);
-    await sleep(100);
-    check(editorText() === b0 && !editorText().includes("ملف ا"), "نص ا ظهر داخل ب");
+    for (let i = 0; i < 5; i++) {
+      undo(hooks().view()!);
+      await sleep(60);
+      check(editorText() === b0 && !editorText().includes("ملف ا"), "نص ا ظهر داخل ب");
+    }
   }],
 ];
 
@@ -365,7 +738,8 @@ export async function runScenario() {
       await report(`PASS ${name}${note ? ` — ${note}` : ""}`);
     } catch (err) {
       failed += 1;
-      await report(`FAIL ${name} — ${(err as Error).message}`);
+      const tail = JSON.stringify(terminal().slice(-300));
+      await report(`FAIL ${name} — ${(err as Error).message} [الحالة=${statusKind()}، حقل الإدخال=${JSON.stringify((q("stdin-input") as HTMLInputElement | null)?.value)}، آخر المخرجات=${tail}]`);
       // نعيد الواجهة إلى حالة نظيفة قدر الإمكان قبل الاختبار التالي
       await invoke("run_stop").catch(() => {});
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
@@ -381,6 +755,7 @@ export async function runScenario() {
     await report("WAIT-CLOSE 1");
     await waitFor("تحذير الإغلاق", () => q("close-modal"), 20000);
     check(q("close-modal")!.textContent!.includes("ب.م"), "الملف غير المحفوظ غير مذكور");
+    await sleep(2000);    // مهلة لالتقاط صورة النافذة
     await click("close-cancel");
     await sleep(300);
     await report("PASS إغلاق النافذة مع تعديلات غير محفوظة: تحذير، و«إلغاء» يبقي المحرر مفتوحاً");
