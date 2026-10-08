@@ -313,8 +313,8 @@ export default function App() {
     try {
       const started = await invoke<RunStarted>("run_start", { name, presetInput: preset });
       run.current.args = started.args;
-      if (started.args.length) // عزل اتجاهي (LRI…PDI): الخيارات لاتينية داخل سطر عربي، وبدونه تنقلب «--» إلى آخر الكلمة
-      pushOutput("system", `⚙ خيارات التشغيل: \u2066${started.args.join(" ")}\u2069\n`);
+      // عزل اتجاهي (LRI…PDI): الخيارات لاتينية داخل سطر عربي، وبدونه تنقلب «--» إلى آخر الكلمة
+      if (started.args.length) pushOutput("system", `⚙ خيارات التشغيل: \u2066${started.args.join(" ")}\u2069\n`);
       if (preset) {
         const lines = preset.split("\n").length - (preset.endsWith("\n") ? 1 : 0);
         pushOutput("system", `⌨ أُرسل الإدخال الجاهز (${lines} سطر)\n`);
