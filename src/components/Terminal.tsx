@@ -72,6 +72,7 @@ export const Terminal: React.FC<TerminalProps> = ({
   const stickToBottom = useRef(true);
   const [line, setLine] = useState("");
   const [presetOpen, setPresetOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   // نتابع آخر المخرجات ما لم يصعد المستخدم لقراءة ما سبق
   useEffect(() => {
@@ -89,6 +90,23 @@ export const Terminal: React.FC<TerminalProps> = ({
     setLine("");
   };
 
+  const copyAll = async () => {
+    const text = blocks.map((b) => b.segs.map((seg) => seg.text).join("")).join("");
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // الحافظة غير متاحة للواجهة: نسخ عبر عنصر نصي مؤقت
+      const area = document.createElement("textarea");
+      area.value = text;
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand("copy");
+      area.remove();
+    }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  };
+
   const canType = isRunning && stdinOpen;
 
   return (
@@ -98,6 +116,12 @@ export const Terminal: React.FC<TerminalProps> = ({
         <span className="header-spacer" />
         <button className="terminal-tool" onClick={() => setPresetOpen((v) => !v)} data-testid="preset-toggle">
           {presetOpen ? "▾" : "◂"} إدخال جاهز{presetInput ? " ●" : ""}
+        </button>
+        <button
+          className="terminal-tool" onClick={copyAll} disabled={blocks.length === 0}
+          title="نسخ كل المخرجات إلى الحافظة" data-testid="copy-output"
+        >
+          {copied ? "✓ نُسخ" : "📋 نسخ"}
         </button>
         <button className="terminal-tool" onClick={onClear} disabled={isRunning}>مسح</button>
       </div>

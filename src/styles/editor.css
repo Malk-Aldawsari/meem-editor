@@ -342,8 +342,11 @@ body, #root {
 .status-chip { padding: 0 8px; border-radius: 3px; background-color: rgba(0, 0, 0, 0.25); font-weight: 600; }
 .status-ok { background-color: #1f883d; }
 .status-warnings { background-color: #9a6700; }
-.status-compile, .status-runtime, .status-internal, .status-crashed, .status-other { background-color: #b23b3b; }
-.status-stopped, .status-timeout { background-color: #6e40c9; }
+.status-compile, .status-runtime, .status-other { background-color: #b23b3b; }
+/* خلل في المجمّع لا في برنامج المستخدم: لون مختلف عن أخطاء الكود */
+.status-internal, .status-crashed { background-color: #8250df; }
+.status-running { background-color: #0969da; }
+.status-stopped, .status-timeout { background-color: #57606a; }
 
 /* النوافذ الحوارية */
 .modal-backdrop {

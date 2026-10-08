@@ -13,6 +13,7 @@ import {
 } from "./types";
 import { EMPTY_LANGUAGE, LanguageInfo, LanguageTables, buildTables } from "./language/info";
 import { CheckResult, CompilerDiagnostic, parseTextDiagnostics } from "./language/diagnostics";
+import { classifyExit, explainExit } from "./run/status";
 import "./styles/editor.css";
 
 const IDLE: RunStatus = { kind: "idle", label: "جاهز", code: null };
@@ -83,27 +84,6 @@ function appendOutput(prev: OutputBlock[], added: Segment[]): OutputBlock[] {
   return out;
 }
 
-function classifyExit(e: ExitEvent, sawWarning: boolean): RunStatus {
-  if (e.reason === "stopped") return { kind: "stopped", label: "■ أُوقف", code: e.code };
-  if (e.reason === "timeout") return { kind: "timeout", label: "⏱ انتهت المهلة", code: e.code };
-  switch (e.code) {
-    case 0:
-      return sawWarning
-        ? { kind: "warnings", label: "✅ نجح مع تحذيرات", code: 0 }
-        : { kind: "ok", label: "✅ نجح", code: 0 };
-    case 2:
-      return { kind: "compile", label: "❌ خطأ في الكود (قبل التنفيذ)", code: 2 };
-    case 3:
-      return { kind: "runtime", label: "❌ خطأ أثناء التشغيل", code: 3 };
-    case 1:
-      return { kind: "internal", label: "❌ خطأ داخلي في المجمّع أو البيئة", code: 1 };
-    case null:
-      return { kind: "crashed", label: "❌ انهار البرنامج (أنهاه النظام)", code: null };
-    default:
-      return { kind: "other", label: "❌ انتهى برمز غير متوقع", code: e.code };
-  }
-}
-
 export default function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [env, setEnv] = useState<EnvInfo | null>(null);
@@ -125,6 +105,10 @@ export default function App() {
   docsRef.current = docs;
   const activeRef = useRef(active);
   activeRef.current = active;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  /** خيارات التشغيل التي يعلن عنها المجمّع الحالي (تُحدَّث مع معلومات البيئة). */
+  const runFlagsRef = useRef<string[]>([]);
 
   const editorRef = useRef<CodeEditorHandle>(null);
   /** لقطة حالة المحرر (مع سجل التراجع) لكل ملف غير معروض حالياً. */
@@ -133,6 +117,8 @@ export default function App() {
     lastDone: 0, sawWarning: false, pending: [] as Segment[], pendingChars: 0, timer: 0,
     /** الملف الذي شُغّل آخر مرة ونص مخرجاته (لروابط «سطر N:M» وللتحليل النصي الاحتياطي). */
     file: null as string | null, text: "",
+    /** خيارات المجمّع التي مُرّرت في هذا التشغيل. */
+    args: [] as string[],
   });
   const checkSeq = useRef(0);
   const supportsCheckRef = useRef(false);
@@ -185,6 +171,9 @@ export default function App() {
     } catch (err) {
       fail(err);
     }
+    invoke<RunOptions>("compiler_options")
+      .then((r) => { runFlagsRef.current = r.options.map((o) => o.flag); })
+      .catch(() => { runFlagsRef.current = []; });
     try {
       setTables(buildTables(await invoke<LanguageInfo>("language_info")));
     } catch (err) {
@@ -316,11 +305,13 @@ export default function App() {
     run.current.pendingChars = 0;
     run.current.file = name;
     run.current.text = "";
+    run.current.args = [];
     setOutput(appendOutput([], [{ kind: "system", text: `▶ تشغيل ${name}\n` }]));
     setStatus(RUNNING);
     setStdinOpen(true);
     try {
       const started = await invoke<RunStarted>("run_start", { name, presetInput: preset });
+      run.current.args = started.args;
       if (started.args.length) pushOutput("system", `⚙ خيارات التشغيل: ${started.args.join(" ")}\n`);
       if (preset) {
         const lines = preset.split("\n").length - (preset.endsWith("\n") ? 1 : 0);
@@ -478,6 +469,13 @@ export default function App() {
       const seconds = (payload.duration_ms / 1000).toFixed(2);
       const code = result.code !== null ? `، رمز الخروج ${result.code}` : "";
       pushOutput("system", `\n── ${result.label}${code} · ${seconds} ث ──\n`);
+      const notes = explainExit(result, {
+        output: run.current.text,
+        timeoutSecs: settingsRef.current?.timeout_secs ?? 0,
+        debugAvailable: runFlagsRef.current.includes("--debug"),
+        debugUsed: run.current.args.includes("--debug"),
+      });
+      if (notes.length) pushOutput("system", notes.map((n) => `ℹ ${n}\n`).join(""));
       flushOutput();      // آخر المخرجات تظهر مع الحالة النهائية لا بعدها
       setStatus(result);
       setStdinOpen(false);
