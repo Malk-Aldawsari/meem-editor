@@ -15,6 +15,10 @@ export interface CompilerDiagnostic {
   notes: string[];
   /** نص السطر كما رآه المجمّع (في مخرجات --check --json الحديثة). */
   source_line?: string | null;
+  /** الملف الذي فيه التشخيص (نسخة 2): اسم الملف الرئيسي، أو مسار المستورَد نسبةً إلى مجلده. */
+  file?: string | null;
+  /** علامة مشتقة يضعها المحرر على سطر كامل (موضع مرتبط بتشخيص في ملف آخر). */
+  wholeLine?: boolean;
 }
 
 export interface CheckResult {
@@ -46,16 +50,21 @@ function bomShift(doc: Text, line: number): number {
 
 export function toEditorDiagnostics(doc: Text, items: CompilerDiagnostic[]): Diagnostic[] {
   return items.map((d) => {
-    const from = positionOf(doc, d.line, d.column);
+    let from = positionOf(doc, d.line, d.column);
     let to = from;
-    if (d.line >= 1) {
+    if (d.wholeLine && d.line >= 1) {
+      const l = doc.line(Math.min(d.line, doc.lines));
+      from = l.from + (l.text.length - l.text.trimStart().length);
+      to = l.to;
+    } else if (d.line >= 1) {
       const l = doc.line(Math.min(d.line, doc.lines));
       const startUnits = from - l.from;
       to = l.from + unitsForChars(l.text, Math.max(0, d.column - 1) + bomShift(doc, l.number) + Math.max(1, d.length));
       to = Math.min(Math.max(to, Math.min(from + 1, l.to)), l.to);
       if (startUnits >= l.text.length) to = from;      // موضع بعد نهاية السطر (مثل ':' ناقصة)
     }
-    const lines = [`[${d.severity === "warning" ? "تحذير" : "خطأ"} ${d.phase_label}] ${d.message}`];
+    const label = d.severity === "warning" ? "تحذير" : d.severity === "error" ? "خطأ" : "ملاحظة";
+    const lines = [`[${label} ${d.phase_label}] ${d.message}`];
     for (const note of d.notes ?? []) lines.push(`ملاحظة: ${note}`);
     if (d.hint) lines.push(`تلميح: ${d.hint}`);
     // شدة لا يعرفها المحرر (من مجمّع أحدث) تُعرض ملاحظة لا خطأ
@@ -103,3 +112,32 @@ export const LOCATION = /سطر (\d+):(\d+)/g;
  * و«أُنشئت الخانة في السطر 4». لا يُطبَّق على مخرجات البرنامج نفسه، فقد يطبع المستخدم «سطر 1».
  */
 export const LOCATION_LOOSE = /سطر (\d+)(?::(\d+))?/g;
+
+export interface OutputLocation {
+  index: number;
+  length: number;
+  /** اسم الملف كما في النص، أو null = ملف التشغيل نفسه. */
+  file: string | null;
+  line: number;
+  column: number;
+}
+
+/**
+ * مواضع الكود في نص المخرجات، لجعلها روابط:
+ *   «ملف.م:4:6» و«ملف.م، سطر 3» (برنامج متعدد الملفات)، و«سطر 4:6»، وفي رسائل المجمّع (loose)
+ *   «سطر 4» بلا عمود. extension امتداد الملفات المصدرية كما يصفه المجمّع.
+ */
+export function findLocations(text: string, extension: string, loose: boolean): OutputLocation[] {
+  const ext = extension.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const file = `[^\\s،,:«»"'()\\[\\]]+${ext}`;
+  const pattern = new RegExp(
+    `(${file}):(\\d+):(\\d+)|(${file})[،,] سطر (\\d+)|سطر (\\d+)(?::(\\d+))?`, "g");
+  const out: OutputLocation[] = [];
+  for (const m of text.matchAll(pattern)) {
+    const base = { index: m.index ?? 0, length: m[0].length };
+    if (m[1]) out.push({ ...base, file: m[1], line: Number(m[2]), column: Number(m[3]) });
+    else if (m[4]) out.push({ ...base, file: m[4], line: Number(m[5]), column: 1 });
+    else if (m[7] || loose) out.push({ ...base, file: null, line: Number(m[6]), column: m[7] ? Number(m[7]) : 1 });
+  }
+  return out;
+}

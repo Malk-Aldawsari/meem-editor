@@ -3,7 +3,7 @@
 # البرنامج الجاري، لقطات النافذة، وطلب إغلاقها (كزر ✕).
 W="$1"; HERE="$(cd "$(dirname "$0")" && pwd)"
 LOG="$W/e2e.log"; OUT="$W/outside.log"; PROJ="$W/proj"
-: > "$OUT"; seen=0; deadline=$((SECONDS + 600))
+: > "$OUT"; seen=0; deadline=$((SECONDS + 920))
 xwin() { /usr/bin/python3 "$HERE/xwin.py" "$@"; }
 shot() { id=$(xwin id 2>/dev/null) && import -window "$id" "$W/shots/$1.png" 2>/dev/null && echo "SCREENSHOT $1.png" >> "$OUT"; }
 running() { pgrep -fc 'my_compiler.main حلقة.م'; }

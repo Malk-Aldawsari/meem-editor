@@ -1,49 +1,50 @@
 import React, { memo, useEffect, useRef, useState } from "react";
 import { OutputBlock } from "../types";
-import { LOCATION, LOCATION_LOOSE } from "../language/diagnostics";
+import { findLocations } from "../language/diagnostics";
 
-type Jump = (line: number, column: number) => void;
+/** file = null: الموضع في ملف التشغيل نفسه. */
+type Jump = (file: string | null, line: number, column: number) => void;
 
-/** نص المخرجات مع جعل «سطر N:M» (في رسائل المجمّع وأخطاء التشغيل) رابطاً ينقل المؤشر إليه. */
-function withLocationLinks(text: string, onJump: Jump, loose: boolean): React.ReactNode[] {
+/** نص المخرجات مع جعل مواضع الكود («سطر N:M»، «ملف.م:N:M»، «ملف.م، سطر N») روابط تنقل المؤشر إليها. */
+function withLocationLinks(text: string, onJump: Jump, extension: string, loose: boolean): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
   let last = 0;
-  for (const m of text.matchAll(loose ? LOCATION_LOOSE : LOCATION)) {
-    const at = m.index ?? 0;
-    if (at > last) parts.push(text.slice(last, at));
-    const line = Number(m[1]);
-    const column = m[2] ? Number(m[2]) : 1;
+  for (const loc of findLocations(text, extension, loose)) {
+    if (loc.index > last) parts.push(text.slice(last, loc.index));
     parts.push(
       <span
-        key={at}
+        key={loc.index}
         className="out-link"
         role="link"
         title="انتقل إلى هذا الموضع في المحرر"
-        data-line={line}
-        data-column={column}
-        onClick={() => onJump(line, column)}
+        data-file={loc.file ?? ""}
+        data-line={loc.line}
+        data-column={loc.column}
+        onClick={() => onJump(loc.file, loc.line, loc.column)}
       >
-        {m[0]}
+        {text.slice(loc.index, loc.index + loc.length)}
       </span>,
     );
-    last = at + m[0].length;
+    last = loc.index + loc.length;
   }
   if (last < text.length) parts.push(text.slice(last));
   return parts;
 }
 
 /** كتلة أسطر؛ memo يمنع إعادة رسم الكتل التي لم تتغير عند وصول مخرجات جديدة. */
-const Block = memo(({ block, onJump }: { block: OutputBlock; onJump: Jump }) => (
+const Block = memo(({ block, onJump, extension }: { block: OutputBlock; onJump: Jump; extension: string }) => (
   <div className="out-block">
     {block.segs.map((s, i) => (
       <span key={i} className={`seg seg-${s.kind}`}>
-        {s.kind === "stdin" || s.kind === "system" ? s.text : withLocationLinks(s.text, onJump, s.kind === "stderr")}
+        {s.kind === "stdin" || s.kind === "system" ? s.text : withLocationLinks(s.text, onJump, extension, s.kind === "stderr")}
       </span>
     ))}
   </div>
 ));
 
 interface TerminalProps {
+  /** امتداد الملفات المصدرية (من وصف المجمّع): به تُعرف أسماء الملفات في رسائل الأخطاء. */
+  extension: string;
   blocks: OutputBlock[];
   isRunning: boolean;
   stdinOpen: boolean;
@@ -60,13 +61,13 @@ interface TerminalProps {
 }
 
 export const Terminal: React.FC<TerminalProps> = ({
-  blocks, isRunning, stdinOpen, presetInput, presetDirty, hasFile,
+  extension, blocks, isRunning, stdinOpen, presetInput, presetDirty, hasFile,
   onPresetChange, onPresetSave, onSendLine, onCloseStdin, onClear, onJump,
 }) => {
   // مرجع ثابت للدالة كي لا يُعاد رسم الكتل القديمة مع كل تحديث
   const jumpRef = useRef(onJump);
   jumpRef.current = onJump;
-  const stableJump = useRef<Jump>((line, column) => jumpRef.current(line, column)).current;
+  const stableJump = useRef<Jump>((file, line, column) => jumpRef.current(file, line, column)).current;
 
   const bodyRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
@@ -149,7 +150,7 @@ export const Terminal: React.FC<TerminalProps> = ({
       <div className="terminal-body" ref={bodyRef} onScroll={onScroll} data-testid="terminal-body">
         {blocks.length === 0
           ? "اضغط على ▶ تشغيل لعرض النتيجة..."
-          : blocks.map((b) => <Block key={b.id} block={b} onJump={stableJump} />)}
+          : blocks.map((b) => <Block key={b.id} block={b} onJump={stableJump} extension={extension} />)}
       </div>
 
       <div className="stdin-row">

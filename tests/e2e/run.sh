@@ -22,6 +22,8 @@ rsync -a --delete --exclude .git --exclude __pycache__ "$ROOT/my_compiler" "$W/p
 cd "$W/proj" || exit 1
 find . -maxdepth 1 -type f -delete
 cp "$HERE"/fixtures/* . && cp my_compiler/tests/programs/كل_اللغة.م my_compiler/tests/programs/كل_اللغة.in .
+# ملفات القبول للوحدات، في مجلد فرعي من المشروع (نسخة؛ الأصل في المجمّع لا يُمسّ)
+rm -rf متعدد && cp -r my_compiler/tests/programs/متعدد متعدد && rm -f متعدد/*.out
 printf 'اطبع(غير_معرف)\n' > خطأ_كود.م
 printf '# ملف ا\nاطبع("ا")\n' > ا.م
 printf '# ملف ب\nاطبع("ب")\n' > ب.م
@@ -32,9 +34,26 @@ printf '{"interpreter":"%s","timeout_secs":0}' "$PY" > "$W/cfg/settings.json"
 cd "$EDITOR_ROOT" || exit 1
 ("$HERE/orchestrate.sh" "$W" > /dev/null 2>&1 &)
 MCE_CONFIG_DIR="$W/cfg" MCE_E2E_LOG="$W/e2e.log" VITE_E2E=1 VITE_E2E_PROJECT="$W/proj" \
-  timeout 580 npm run tauri dev > "$W/tauri.log" 2>&1
+  timeout 900 npm run tauri dev > "$W/tauri.log" 2>&1
 echo "tauri dev exit=$?  (مجلد العمل: $W)"
 sleep 5
 echo "PASS=$(grep -ac '^PASS' "$W/e2e.log")"
 grep -a "^FAIL\|^DONE" "$W/e2e.log" | cut -c1-700
 grep -a "عمليات\|المحرر\|FINISHED\|TIMEOUT" "$W/outside.log"
+# ملفات القبول: ما رآه المحرر (أسطر MULTI في السجل) يُقارن بما يعطيه المجمّع مباشرة على الملفات الأصلية
+PYTHONPATH="$ROOT" PYTHONDONTWRITEBYTECODE=1 PYTHONUTF8=1 "$PY" - "$W/e2e.log" "$ROOT/my_compiler/tests/programs/متعدد" <<'PYEOF'
+import json, subprocess, sys
+log, folder = sys.argv[1], sys.argv[2]
+seen = [line.split(" ", 4) for line in open(log, encoding="utf-8", errors="replace") if line.startswith("MULTI ")]
+bad = 0
+for _, name, errors, warnings, *files in seen:
+    out = subprocess.run([sys.executable, "-m", "my_compiler.main", "--check", "--json", name], cwd=folder, capture_output=True, text=True).stdout
+    truth = json.loads(out)
+    want_files = ",".join(sorted({"متعدد/" + (d.get("file") or name) for d in truth["diagnostics"]}))
+    got = (int(errors), int(warnings), (files[0].strip() if files else ""))
+    want = (truth["summary"]["errors"], truth["summary"]["warnings"], want_files)
+    if got != want:
+        bad += 1
+        print(f"MULTI-MISMATCH {name}: المحرر {got} والمجمّع {want}")
+print(f"MULTI ملفات القبول المقارنة بالمجمّع: {len(seen)}، المختلف: {bad}")
+PYEOF

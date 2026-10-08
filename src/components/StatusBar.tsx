@@ -1,13 +1,15 @@
 import React from "react";
 import { EnvInfo, RunStatus } from "../types";
-import { CompilerDiagnostic } from "../language/diagnostics";
 
 interface StatusBarProps {
   projectDir: string | null;
   env: EnvInfo | null;
   status: RunStatus;
-  /** نتيجة الفحص التلقائي للملف المعروض؛ null إن لم يُفحص بعد. */
-  problems: CompilerDiagnostic[] | null;
+  /** عدد أخطاء وتحذيرات الفحص التلقائي (في الملف المعروض وما يرتبط به)؛ null إن لم يُفحص بعد. */
+  problems: { errors: number; warnings: number } | null;
+  /** الملف الرئيسي (آخر ما شُغّل)، إن وُجد. */
+  mainFile: string | null;
+  onToggleProblems: () => void;
 }
 
 /** آخر أجزاء المسار للعرض المختصر؛ المسار الكامل يظهر عند المرور بالمؤشر. */
@@ -22,7 +24,7 @@ const SOURCE_LABEL: Record<string, string> = {
   custom: "من الإعدادات",
 };
 
-export const StatusBar: React.FC<StatusBarProps> = ({ projectDir, env, status, problems }) => (
+export const StatusBar: React.FC<StatusBarProps> = ({ projectDir, env, status, problems, mainFile, onToggleProblems }) => (
   <footer className="status-bar" data-testid="status-bar">
     <span className={`status-chip status-${status.kind}`} data-testid="run-status" data-kind={status.kind}>
       {status.label}
@@ -31,7 +33,12 @@ export const StatusBar: React.FC<StatusBarProps> = ({ projectDir, env, status, p
     <span className="status-item" title={projectDir ?? ""}>
       📂 <span dir="ltr">{projectDir ? shortPath(projectDir, 2) : "لم يُفتح مجلد"}</span>
     </span>
-    {problems !== null && <ProblemsChip problems={problems} />}
+    {problems !== null && <ProblemsChip {...problems} onClick={onToggleProblems} />}
+    {mainFile && (
+      <span className="status-item" title="الملف الرئيسي: آخر ملف شُغّل. ما يستورده يُفحص معه." data-testid="main-file">
+        ▶ <bdi>{mainFile}</bdi>
+      </span>
+    )}
     <span className="header-spacer" />
     {env === null ? (
       <span className="status-item">…</span>
@@ -48,12 +55,16 @@ export const StatusBar: React.FC<StatusBarProps> = ({ projectDir, env, status, p
   </footer>
 );
 
-function ProblemsChip({ problems }: { problems: CompilerDiagnostic[] }) {
-  const errors = problems.filter((p) => p.severity === "error").length;
-  const warnings = problems.length - errors;
+function ProblemsChip({ errors, warnings, onClick }: { errors: number; warnings: number; onClick: () => void }) {
   const kind = errors ? "errors" : warnings ? "warnings" : "clean";
   return (
-    <span className={`status-chip problems-${kind}`} data-testid="problems" data-errors={errors} data-warnings={warnings}>
+    <span
+      className={`status-chip problems-${kind} problems-toggle`}
+      role="button"
+      title="إظهار قائمة المشاكل أو إخفاؤها"
+      onClick={onClick}
+      data-testid="problems" data-errors={errors} data-warnings={warnings}
+    >
       {errors === 0 && warnings === 0 ? "✓ لا أخطاء" : `✖ ${errors}  ⚠ ${warnings}`}
     </span>
   );

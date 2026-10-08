@@ -4,10 +4,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import { Text } from "@codemirror/state";
 import { toEditorDiagnostics } from "../src/language/diagnostics";
+import { buildProblems } from "../src/language/problems";
 import { COMPILER_ROOT, Tok, check, python, tables, tokenize } from "./helpers";
 
 const PROGRAMS = join(COMPILER_ROOT, "my_compiler", "tests", "programs");
@@ -106,17 +107,36 @@ function highlightProblems(source: string, t: Truth): string[] {
   return problems;
 }
 
-/** مشاكل مواضع التشخيصات في ملف واحد. */
-function diagnosticProblems(source: string): { errors: number; warnings: number; problems: string[] } {
-  const result = check(source);
-  const doc = Text.of(source.split("\n"));
+/** مشاكل مواضع التشخيصات في ملف واحد (ولبرنامج متعدد الملفات: كل تشخيص يُقارن بنص ملفه هو). */
+function diagnosticProblems(file: string, source: string): { errors: number; warnings: number; problems: string[] } {
+  const result = check(source, [], file);
+  const main = basename(file);
   const problems: string[] = [];
-  const marks = toEditorDiagnostics(doc, result.diagnostics);
-  result.diagnostics.forEach((d, i) => {
-    const mark = marks[i];
-    const where = `${d.line}:${d.column} ${d.message}`;
-    if (d.line < 1) return;                   // تشخيص بلا موضع (خطأ داخلي): يُعرض في أول الملف
-    if (d.line > doc.lines) return void problems.push(`سطر خارج الملف: ${where}`);
+  const docs = new Map<string, Text>([[main, Text.of(source.split("\n"))]]);
+  const docOf = (name: string): Text | null => {
+    if (!docs.has(name) && existsSync(join(dirname(file), name))) {
+      docs.set(name, Text.of(readFileSync(join(dirname(file), name), "utf-8").split("\n")));
+    }
+    return docs.get(name) ?? null;
+  };
+  for (const p of buildProblems(main, result.diagnostics, tables().info.file_extension ?? ".م")) {
+    const d = p.diag;
+    const where = `${p.label}:${d.line}:${d.column} ${d.message}`;
+    const doc = p.file ? docOf(p.file) : null;
+    if (!doc) {
+      problems.push(`تشخيص في ملف لا يُعثر عليه: ${where}`);
+      continue;
+    }
+    for (const r of p.related) {
+      const other = r.file ? docOf(r.file) : null;
+      if (!other || r.line < 1 || r.line > other.lines) problems.push(`موضع مرتبط لا يُعثر عليه (${r.label}، سطر ${r.line}): ${where}`);
+    }
+    if (d.line < 1) continue;                   // تشخيص بلا موضع (خطأ داخلي، ملف غير موجود): يُعرض في أول الملف
+    if (d.line > doc.lines) {
+      problems.push(`سطر خارج الملف: ${where}`);
+      continue;
+    }
+    const [mark] = toEditorDiagnostics(doc, [d]);
     const line = doc.line(d.line);
     if (d.source_line !== undefined && d.source_line !== null && d.source_line !== line.text) {
       problems.push(`نص السطر عند المجمّع يخالف سطر المحرر: ${where}`);
@@ -128,7 +148,7 @@ function diagnosticProblems(source: string): { errors: number; warnings: number;
       problems.push(`العلامة على «${doc.sliceString(mark.from, mark.to)}» والمجمّع يقصد «${expected}»: ${where}`);
     }
     if (mark.severity !== d.severity) problems.push(`شدة العلامة ${mark.severity} لا ${d.severity}: ${where}`);
-  });
+  }
   return { errors: result.summary.errors, warnings: result.summary.warnings, problems };
 }
 
@@ -146,7 +166,7 @@ test("الملفات المرجعية: لا تلوين خاطئ ولا تشخي�
     const t = truths.unsupported ? undefined : truths[file];
     const highlight = t && !t.unsupported ? highlightProblems(source, t) : [];
     if (t && !t.unsupported) compared++;
-    const diag = diagnosticProblems(source);
+    const diag = diagnosticProblems(file, source);
     report.push({ file: name, errors: diag.errors, warnings: diag.warnings, parsed: t?.parsed ?? null, lex_error: t?.lex_error ?? null, highlight, diagnostics: diag.problems });
     for (const p of [...highlight, ...diag.problems]) failures.push(`${name}: ${p}`);
   }

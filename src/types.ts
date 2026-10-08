@@ -122,11 +122,15 @@ export interface ExitEvent {
 /** يطابق قواعد الخلفية (files.rs)؛ الخلفية هي المرجع والواجهة تعطي الرسالة مبكراً. */
 export function validateFileName(name: string): string | null {
   if (!name.endsWith(SOURCE_EXT)) return "اسم الملف يجب أن ينتهي بالامتداد .م";
-  if (name.slice(0, -SOURCE_EXT.length).trim() === "") return "اكتب اسماً للملف قبل الامتداد .م";
-  if (name.includes("/") || name.includes("\\") || name.includes("..")) {
-    return "اسم الملف لا يجوز أن يحتوي مساراً ('/' أو '\\') ولا '..'";
+  const stem = name.slice(0, -SOURCE_EXT.length);
+  if (stem.slice(stem.lastIndexOf("/") + 1).trim() === "") return "اكتب اسماً للملف قبل الامتداد .م";
+  if (name.includes("\\") || name.includes("..") || name.startsWith("/")) {
+    return "اسم الملف مسار نسبي داخل المشروع: بلا '\\' ولا '..' ولا '/' في أوله";
   }
-  if (name.startsWith("-") || name.startsWith(".")) return "اسم الملف لا يجوز أن يبدأ بـ '-' أو '.'";
+  for (const part of name.split("/")) {
+    if (part.trim() === "") return "في اسم الملف مجلد بلا اسم ('//')";
+    if (part.startsWith("-") || part.startsWith(".")) return "اسم الملف أو المجلد لا يجوز أن يبدأ بـ '-' أو '.'";
+  }
   if (/[\u0000-\u001f:*?"<>|]/.test(name)) return "اسم الملف يحتوي رمزاً غير مسموح";
   return null;
 }

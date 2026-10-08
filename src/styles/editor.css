@@ -450,3 +450,23 @@ select.field-input {
 .btn-fix { background-color: #9a6700; color: #ffffff; }
 .btn-fix:hover:not(:disabled) { background-color: #b57d00; }
 .notice span { white-space: pre-wrap; }
+
+/* قائمة المشاكل: كل تشخيص باسم ملفه، وتحته المواضع المرتبطة */
+.problems-panel { max-height: 170px; display: flex; flex-direction: column; background-color: #181818; border-top: 1px solid #333333; direction: rtl; }
+.problems-list { overflow-y: auto; padding: 4px 12px; font-size: 13px; color: #d4d4d4; }
+.problem { padding: 2px 0; border-bottom: 1px solid #262626; }
+.problem-main, .problem-related { display: flex; gap: 8px; align-items: baseline; }
+.problem-related { padding-inline-start: 22px; color: #9aa0a6; font-size: 12px; }
+.problem-link { cursor: pointer; }
+.problem-link:hover .problem-where { text-decoration: underline; color: #ffffff; }
+.problem-where { color: #9cdcfe; flex-shrink: 0; }
+.problem-here { font-weight: 700; }
+.problem-error .problem-icon { color: #f44747; }
+.problem-warning .problem-icon { color: #e2b93d; }
+.problem-text { overflow-wrap: anywhere; }
+.problem-empty { color: #8b949e; padding: 6px 0; }
+.problems-toggle { cursor: pointer; }
+.problems-list::-webkit-scrollbar { width: 10px; }
+.problems-list::-webkit-scrollbar-track { background: #1e1e1e; }
+.problems-list::-webkit-scrollbar-thumb { background: #4a4a4a; border-radius: 5px; }
+.cm-lintRange-info { background-image: none; text-decoration: underline dashed #6cb6ff; text-underline-offset: 3px; }

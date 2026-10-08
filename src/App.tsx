@@ -9,10 +9,14 @@ import { StatusBar } from "./components/StatusBar";
 import { Modal } from "./components/Modal";
 import {
   CompilerOption, Doc, EnvInfo, ExitEvent, FileEntry, FixResult, LoadedFile, OutputBlock, OutputEvent, RunOptions, RunStarted,
-  RunStatus, SaveResult, Segment, SegmentKind, Settings, isDirty, validateFileName,
+  RunStatus, SOURCE_EXT, SaveResult, Segment, SegmentKind, Settings, isDirty, validateFileName,
 } from "./types";
 import { EMPTY_LANGUAGE, LanguageInfo, LanguageTables, buildTables } from "./language/info";
 import { CheckResult, CompilerDiagnostic, parseTextDiagnostics } from "./language/diagnostics";
+import { Problem, buildProblems, countProblems, dirOf, markersFor, mergeProblems, resolvePath } from "./language/problems";
+import { buildOutline } from "./language/outline";
+import { ModuleCandidate, ModuleInfo, ModuleServices } from "./language/assist";
+import { ProblemsPanel } from "./components/ProblemsPanel";
 import { classifyExit, explainExit } from "./run/status";
 import "./styles/editor.css";
 
@@ -27,6 +31,7 @@ const FLUSH_INTERVAL_MS = 80;
 /** مدة التوقف عن الكتابة قبل الفحص التلقائي (ms). */
 const CHECK_DELAY_MS = 1000;
 const NO_DIAGNOSTICS: CompilerDiagnostic[] = [];
+const NO_PROBLEMS: Problem[] = [];
 const EMPTY_TABLES = buildTables(EMPTY_LANGUAGE);
 
 /** ما يُنفَّذ بعد نجاح الحفظ. */
@@ -99,7 +104,10 @@ export default function App() {
   /** جداول اللغة من المجمّع (فارغة إلى أن يصل الوصف). */
   const [tables, setTables] = useState<LanguageTables>(EMPTY_TABLES);
   /** نتيجة آخر فحص، مع الملف الذي تخصه. */
-  const [problems, setProblems] = useState<{ name: string; items: CompilerDiagnostic[] } | null>(null);
+  const [problems, setProblems] = useState<{ name: string; items: Problem[] } | null>(null);
+  const [problemsOpen, setProblemsOpen] = useState(false);
+  /** الملف الرئيسي: آخر ملف شُغّل. إن كان يستورد الملف المعروض فُحص معه، فتظهر أخطاء أحدهما في الآخر. */
+  const [mainFile, setMainFile] = useState<string | null>(null);
 
   // نسخ حديثة للقراءة داخل المعالجات غير المتزامنة
   const docsRef = useRef(docs);
@@ -122,6 +130,8 @@ export default function App() {
     args: [] as string[],
   });
   const checkSeq = useRef(0);
+  /** ملف ← الملف الرئيسي الذي ظهر في فحصه تشخيص يخص ذلك الملف (ليُفحص معه حين يُفتح). */
+  const contextOf = useRef(new Map<string, string>());
   const supportsCheckRef = useRef(false);
   /** موضع ينتظر فتح ملفه لينتقل إليه المؤشر. */
   const pendingJump = useRef<{ name: string; line: number; column: number } | null>(null);
@@ -206,6 +216,8 @@ export default function App() {
       setTables(EMPTY_TABLES);
     }
     setProblems(null);
+    setMainFile(null);
+    contextOf.current.clear();
   }, [refreshFiles, refreshEnv]);
 
   const openProjectDir = useCallback(async (dir: string) => {
@@ -305,16 +317,22 @@ export default function App() {
     run.current.pending = [];
     run.current.pendingChars = 0;
     run.current.file = name;
+    setMainFile(name);
     run.current.text = "";
     run.current.args = [];
     setOutput(appendOutput([], [{ kind: "system", text: `▶ تشغيل ${name}\n` }]));
+    // التشغيل يقرأ الملفات المستوردة من القرص: ما لم يُحفظ منها لا يراه البرنامج
+    const unsaved = unsavedExcept(name).map((d) => d.name);
+    if (unsaved.length) pushOutput("system", `⚠ ملفات مفتوحة فيها تعديلات غير محفوظة لا يراها التشغيل: ${unsaved.join("، ")}\n`);
     setStatus(RUNNING);
     setStdinOpen(true);
     try {
       const started = await invoke<RunStarted>("run_start", { name, presetInput: preset });
       run.current.args = started.args;
-      // عزل اتجاهي (LRI…PDI): الخيارات لاتينية داخل سطر عربي، وبدونه تنقلب «--» إلى آخر الكلمة
-      if (started.args.length) pushOutput("system", `⚙ خيارات التشغيل: \u2066${started.args.join(" ")}\u2069\n`);
+      // الخيارات لاتينية داخل سطر عربي: عزل اتجاهي (LRI…PDI) وعلامة LRM قبل كل خيار، وإلا انقلبت «--» إلى آخره
+      if (started.args.length) {
+        pushOutput("system", `⚙ خيارات التشغيل: \u2066${started.args.map((a) => `\u200E${a}`).join(" ")}\u2069\n`);
+      }
       if (preset) {
         const lines = preset.split("\n").length - (preset.endsWith("\n") ? 1 : 0);
         pushOutput("system", `⌨ أُرسل الإدخال الجاهز (${lines} سطر)\n`);
@@ -359,7 +377,7 @@ export default function App() {
     const content = view.state.doc.toString();
     setFixing(true);
     try {
-      const result = await invoke<FixResult>("fix_code", { name, content });
+      const result = await invoke<FixResult>("fix_code", { name, content, others: unsavedExcept(name) });
       const report = result.report.trim();
       let outcome: string;
       if (result.fixed === null) {
@@ -449,31 +467,108 @@ export default function App() {
   const checkContent = activeDoc?.content ?? "";
   // الفحص يتبع خيار --strict: تغييره في الإعدادات يعيد الفحص
   const strictCheck = Boolean(settings?.run_flags?.["--strict"]);
+  const extension = tables.info.file_extension ?? SOURCE_EXT;
+
+  // ما يسأل عنه الإكمالُ المجمّعَ عن الوحدات، للملف المعروض وبمحتوى المحرر الحالي. الجواب يُحفظ
+  // لحظات (الإكمال يسأل مع كل حرف) ثم يُسأل من جديد، فتعديل الوحدة يظهر بعد قليل.
+  const moduleServices = useMemo<ModuleServices>(() => {
+    const cache = new Map<string, { at: number; value: Promise<unknown> }>();
+    const cached = <T,>(key: string, load: () => Promise<T>): Promise<T> => {
+      const hit = cache.get(key);
+      if (hit && Date.now() - hit.at < 1500) return hit.value as Promise<T>;
+      const value = load();
+      cache.set(key, { at: Date.now(), value });
+      return value;
+    };
+    return {
+      moduleInfo: (spec) => {
+        const name = activeRef.current;
+        if (!name) return Promise.resolve(null);
+        return cached(`info\u0000${name}\u0000${spec}`, () =>
+          invoke<ModuleInfo | null>("module_info", { name, spec, others: unsavedExcept(name) }));
+      },
+      availableModules: () => {
+        const name = activeRef.current;
+        if (!name) return Promise.resolve([]);
+        return cached(`list\u0000${name}`, () => invoke<ModuleCandidate[]>("available_modules", { name }));
+      },
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** الملفات المفتوحة المعدّلة غير المحفوظة (عدا واحداً): تُمرَّر للمجمّع ليحلّ الاستيراد من محتوى المحرر. */
+  const unsavedExcept = (except: string) =>
+    Object.values(docsRef.current).filter((d) => d.name !== except && isDirty(d)).map((d) => ({ name: d.name, content: d.content }));
+
+  /** هل يستورد نص الملف main الملفَ target مباشرة؟ (من أسطر الاستيراد، بلا تتبّع ما تستورده الوحدات.) */
+  const importsDirectly = (main: string, source: string, target: string) =>
+    buildOutline(source, tables).imports.some((imp) => {
+      const path = imp.spec.endsWith(extension) ? imp.spec : imp.spec + extension;
+      return resolvePath(dirOf(main), path) === target || path.slice(path.lastIndexOf("/") + 1) === target.slice(target.lastIndexOf("/") + 1);
+    });
+
   useEffect(() => {
     if (!checkName || !supportsCheck) return;
     const seq = ++checkSeq.current;
     const timer = window.setTimeout(async () => {
       try {
-        const result = await invoke<CheckResult>("check_code", { name: checkName, content: checkContent });
-        if (seq === checkSeq.current) setProblems({ name: checkName, items: result.diagnostics });
+        const result = await invoke<CheckResult>("check_code", {
+          name: checkName, content: checkContent, others: unsavedExcept(checkName),
+        });
+        let items = buildProblems(checkName, result.diagnostics, extension);
+        // هذا الملف جزء من برنامج ملفه الرئيسي غيره (آخر ما شُغّل، أو ملف ظهر في فحصه تشخيص يخص هذا
+        // الملف): يُفحص البرنامج كله بالمحتوى الحالي، فتُرى فيه أخطاؤه هناك وأثر تعديله على البرنامج.
+        const context = [contextOf.current.get(checkName), mainFile].filter((m): m is string => Boolean(m) && m !== checkName);
+        for (const main of new Set(context)) try {
+          const open = docsRef.current[main];
+          const source = open ? open.content : (await invoke<LoadedFile>("read_file", { name: main })).content;
+          const whole = buildProblems(main, (await invoke<CheckResult>("check_code", {
+            name: main, content: open ? open.content : null, others: unsavedExcept(main),
+          })).diagnostics, extension);
+          const mentions = whole.some((p) => p.file === checkName || p.related.some((r) => r.file === checkName));
+          if (mentions || importsDirectly(main, source, checkName)) items = mergeProblems(items, whole);
+          else if (contextOf.current.get(checkName) === main) contextOf.current.delete(checkName);
+        } catch (err) {
+          console.warn(`تعذّر فحص الملف الرئيسي ${main}:`, err);      // حُذف أو تعذّرت قراءته: يكفي فحص الملف نفسه
+        }
+        if (seq !== checkSeq.current) return;
+        // الملفات الأخرى التي ذُكرت في فحص هذا الملف: حين تُفتح يُفحص هذا البرنامج معها
+        for (const p of items) {
+          for (const file of [p.file, ...p.related.map((r) => r.file)]) {
+            if (file && file !== p.main) contextOf.current.set(file, p.main);
+          }
+        }
+        setProblems({ name: checkName, items });
       } catch (err) {
         if (seq === checkSeq.current) setProblems(null);
         console.warn("تعذّر الفحص:", err);
       }
     }, CHECK_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [checkName, checkContent, supportsCheck, strictCheck]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [checkName, checkContent, supportsCheck, strictCheck, mainFile, extension]);
 
-  /** النقر على «سطر N:M» في المخرجات: يفتح ملف التشغيل إن لزم وينقل المؤشر إلى الموضع. */
-  const jumpToLocation = (line: number, column: number) => {
-    const name = run.current.file;
-    if (!name) return;
+  /** يفتح ملفاً من المشروع (إن لم يكن معروضاً) وينقل المؤشر إلى (سطر، عمود). */
+  const openAt = (name: string, line: number, column: number) => {
     if (name === activeRef.current) {
       editorRef.current?.jumpTo(line, column);
     } else {
       pendingJump.current = { name, line, column };
       void selectFile(name);
     }
+  };
+
+  /**
+   * النقر على موضع في المخرجات: «سطر N:M» يخص ملف التشغيل، و«ملف.م:N:M» أو «ملف.م، سطر N» يخص ذلك
+   * الملف (اسمه عند المجمّع نسبي لمجلد الملف المشغَّل).
+   */
+  const jumpToLocation = (file: string | null, line: number, column: number) => {
+    const main = run.current.file;
+    if (!main) return;
+    if (file === null || file === main.slice(main.lastIndexOf("/") + 1)) return openAt(main, line, column);
+    const name = resolvePath(dirOf(main), file);
+    if (name === null) return setNotice(`الملف ${file} خارج مجلد المشروع فلا يُفتح في المحرر.`);
+    openAt(name, line, column);
   };
 
   useEffect(() => {
@@ -515,7 +610,7 @@ export default function App() {
       setStdinOpen(false);
       // احتياط: مجمّع لا يدعم --check ← علامات الأخطاء تُستخرج من نص مخرجات التشغيل
       if (!supportsCheckRef.current && run.current.file) {
-        setProblems({ name: run.current.file, items: parseTextDiagnostics(run.current.text) });
+        setProblems({ name: run.current.file, items: buildProblems(run.current.file, parseTextDiagnostics(run.current.text), SOURCE_EXT) });
       }
     }));
     track(listen("close-requested", () => setModal({ type: "close" })));
@@ -562,6 +657,16 @@ export default function App() {
     return [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }, [files, docs]);
 
+  /** مشاكل آخر فحص للملف المعروض (ومعه الملف الرئيسي إن كان يستورده)، وعلامات هذا الملف منها. */
+  const shownProblems = useMemo(
+    () => (active && problems?.name === active ? problems.items : NO_PROBLEMS),
+    [active, problems],
+  );
+  const activeMarkers = useMemo(
+    () => (active && shownProblems.length ? markersFor(active, shownProblems) : NO_DIAGNOSTICS),
+    [active, shownProblems],
+  );
+
   const hasProject = Boolean(settings?.project_dir);
   const cancelModal = useCallback(() => setModal(null), []);
 
@@ -584,7 +689,7 @@ export default function App() {
             isRunning={isRunning}
             canFix={tables.info.features.includes("fix")}
             fixing={fixing}
-            warnings={activeDoc && problems?.name === activeDoc.name ? problems.items.filter((p) => p.severity === "warning").length : 0}
+            warnings={shownProblems.filter((p) => p.file === activeDoc?.name && p.diag.severity === "warning").length}
             onFix={() => void handleFix()}
             onOpenFolder={() => (anyDirty ? setModal({ type: "switch-project" }) : void pickFolder())}
             onNewFile={() => setModal({ type: "new-file" })}
@@ -609,7 +714,8 @@ export default function App() {
                 value={activeDoc.content}
                 savedState={editorStates.current.get(activeDoc.name) ?? null}
                 tables={tables}
-                diagnostics={problems?.name === activeDoc.name ? problems.items : NO_DIAGNOSTICS}
+                services={moduleServices}
+                diagnostics={activeMarkers}
                 onChange={(text) => updateDoc(activeDoc.name, { content: text })}
               />
             ) : (
@@ -623,7 +729,17 @@ export default function App() {
             )}
           </div>
 
+          {problemsOpen && (
+            <ProblemsPanel
+              problems={shownProblems}
+              activeName={active}
+              onOpen={openAt}
+              onClose={() => setProblemsOpen(false)}
+            />
+          )}
+
           <Terminal
+            extension={extension}
             blocks={output}
             isRunning={isRunning}
             stdinOpen={stdinOpen}
@@ -644,7 +760,9 @@ export default function App() {
         projectDir={settings?.project_dir ?? null}
         env={env}
         status={status}
-        problems={activeDoc && problems?.name === activeDoc.name ? problems.items : null}
+        problems={activeDoc && problems?.name === activeDoc.name ? countProblems(problems.items) : null}
+        mainFile={mainFile}
+        onToggleProblems={() => setProblemsOpen((v) => !v)}
       />
 
       {modal?.type === "new-file" && (

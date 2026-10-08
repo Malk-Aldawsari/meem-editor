@@ -7,7 +7,7 @@ import { EditorView } from "@codemirror/view";
 import { LanguageTables } from "../language/info";
 import { buildMode, highlighting } from "../language/mode";
 import { indentation } from "../language/indent";
-import { assistance, completionSource } from "../language/assist";
+import { ModuleServices, assistance, completionSource } from "../language/assist";
 import { CompilerDiagnostic, positionOf, toEditorDiagnostics } from "../language/diagnostics";
 import { fixTransaction } from "../language/fix";
 
@@ -32,13 +32,15 @@ interface CodeEditorProps {
   savedState: unknown | null;
   /** جداول اللغة المبنية من وصف المجمّع: منها التلوين والإكمال والتلميحات والإزاحة. */
   tables: LanguageTables;
+  /** ما يسأل عنه الإكمالُ المجمّعَ: وصف الوحدات المستوردة والوحدات المتاحة (دالتان ثابتتا الهوية). */
+  services: ModuleServices;
   /** أخطاء وتحذيرات المجمّع للنص الحالي. */
   diagnostics: CompilerDiagnostic[];
   onChange: (value: string) => void;
 }
 
 export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
-  ({ docKey, value, savedState, tables, diagnostics, onChange }, ref) => {
+  ({ docKey, value, savedState, tables, services, diagnostics, onChange }, ref) => {
     const cm = useRef<ReactCodeMirrorRef>(null);
     // دالة ثابتة الهوية: تغيّر onChange مع كل رسم يجعل المكوّن يعيد تهيئة كل الإضافات
     const onChangeRef = useRef(onChange);
@@ -70,7 +72,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       const mode = buildMode(tables);
       return [
         mode,
-        mode.data.of({ autocomplete: completionSource(tables) }),
+        mode.data.of({ autocomplete: completionSource(tables, services) }),
         highlighting(),
         indentation(tables),
         assistance(tables),
@@ -78,7 +80,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         linter(null),
         lintGutter(),
       ];
-    }, [tables]);
+    }, [tables, services]);
 
     // علامات الأخطاء تُحسب على النص الحالي؛ تُعاد عند وصول نتيجة فحص جديدة أو إنشاء المحرر
     useEffect(() => {

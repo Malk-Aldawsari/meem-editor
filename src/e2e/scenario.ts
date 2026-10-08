@@ -13,12 +13,13 @@ import { forEachDiagnostic } from "@codemirror/lint";
 import { EditorView } from "@codemirror/view";
 import type { LanguageTables } from "../language/info";
 import { CompilerDiagnostic, parseTextDiagnostics } from "../language/diagnostics";
+import { Problem, buildProblems } from "../language/problems";
 
 interface Hooks {
   openProject: (dir: string) => Promise<void>;
   view: () => EditorView | null;
   tables: () => LanguageTables;
-  problems: () => { name: string; items: CompilerDiagnostic[] } | null;
+  problems: () => { name: string; items: Problem[] } | null;
 }
 
 const hooks = () => (window as unknown as { __mce: Hooks }).__mce;
@@ -544,18 +545,21 @@ const tests: Test[] = [
 
   ["اسم الملف الجديد: رفض المسارات و.. و- وغير .م، وسؤال عند اسم موجود", async () => {
     await click("new-file");
-    for (const bad of ["../x.م", "مجلد/س.م", "-س.م", "بلا_امتداد", ".م", "..م"]) {
+    for (const bad of ["../x.م", "/س.م", "مجلد//س.م", "مجلد/-س.م", "-س.م", "بلا_امتداد", ".م", "..م"]) {
       await typeInto("new-file-name", bad);
       check(q("new-file-error"), `قُبل الاسم ${bad}`);
       check((q("new-create") as HTMLButtonElement).disabled, `زر الإنشاء مفعّل مع ${bad}`);
     }
+    // اسم بمجلد فرعي مقبول (الوحدات تُستورد من مجلدات)
+    await typeInto("new-file-name", "مجلد/س.م");
+    check(!q("new-file-error") && !(q("new-create") as HTMLButtonElement).disabled, "رُفض اسم بمجلد فرعي");
     await typeInto("new-file-name", "تحذير.م");
     check(q("new-file-exists") && q("new-replace") && q("new-open-existing"), "لم يُسأل عن الاسم الموجود");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     await waitFor("إغلاق النافذة", () => !q("new-file-modal"));
     await openFile("ا.م");
-    for (const bad of ["../x.م", "-س.م", "س.txt"]) {
+    for (const bad of ["../x.م", "-س.م", "س.txt", "/tmp/س.م", "ا/../../ب.م"]) {
       const refused = await invoke("save_file", { name: bad, content: "x", expectedStamp: null, force: true })
         .then(() => false, () => true);
       check(refused, `الخلفية قبلت الاسم ${bad}`);
@@ -785,6 +789,190 @@ const tests: Test[] = [
     return `${before.split("\n").filter((l, i) => l !== fixed.split("\n")[i]).length} سطر أُصلح`;
   }],
 
+  // ------------------------------------------------------------ الوحدات والملفات المتعددة (متعدد/)
+
+  ["متعدد: الاستيراد واسم الوحدة والكلمات السياقية تُلوَّن في مواضعها فقط", async () => {
+    await openFile("متعدد/12_هياكل.م");
+    let all = tokens();
+    const has = (text: string, kind: string) => all.some(([t, k]) => t === text && k === kind);
+    check(has("استورد", "langKeyword") && has("شكل1", "langModule") && has("شكل2", "langModule"), "سطر الاستيراد أو اسم الوحدة");
+    check(has("نقطة", "langType") && has("نقطة", "langCall"), "عضو الوحدة: نوع في موضع النوع ودالة عند الإنشاء");
+    const doc = hooks().view()!.state.doc.toString();
+    const moduleColor = await colorAt(doc.indexOf("شكل1.نقطة(1"));
+    const variableColor = await colorAt(doc.indexOf("ا = شكل1"));
+    const typeColor = await colorAt(doc.indexOf("شكل2.نقطة =") + 5);
+    check(new Set([moduleColor, variableColor, typeColor]).size === 3, `لون الوحدة غير مميَّز: ${moduleColor} ${variableColor} ${typeColor}`);
+    await shot("modules-highlight");
+    await openFile("متعدد/اسرار.م");
+    all = tokens();
+    const kindsOf = (text: string) => [...new Set(all.filter(([t]) => t === text).map(([, k]) => k))].sort().join();
+    check(kindsOf("خاص") === "langKeyword,langVariable", `خاص: ${kindsOf("خاص")}`);
+    await openFile("متعدد/9_مجلد_فرعي.م");
+    all = tokens();
+    check(all.some(([t, k]) => t === "باسم" && k === "langKeyword") && all.some(([t, k]) => t === "ه" && k === "langModule"), "باسم والاسم البديل");
+    check(!all.some(([, k]) => k === "langInvalid"), "رموز غير صالحة في ملف سليم");
+  }],
+
+  ["متعدد: ملفات القبول كلها تُفحص عبر المحرر، وكل تشخيص يُربط بملف موجود", async () => {
+    const files = (await invoke<{ name: string }[]>("list_files")).map((f) => f.name);
+    const mains = files.filter((n) => /^متعدد\/\d/.test(n));
+    check(mains.length >= 11, `ملفات القبول في المشروع: ${mains.length}`);
+    for (const main of mains) {
+      const content = await diskContent(main);
+      const result = await invoke<{ summary: { errors: number; warnings: number }; diagnostics: CompilerDiagnostic[] }>(
+        "check_code", { name: main, content, others: [] });
+      const problems = buildProblems(main, result.diagnostics, ".م");
+      for (const p of problems) {
+        check(p.file && files.includes(p.file), `${main}: تشخيص في ملف ليس في المشروع: ${p.label}`);
+        for (const r of p.related) check(r.file && files.includes(r.file), `${main}: موضع مرتبط في ملف ليس في المشروع: ${r.label}`);
+      }
+      // السكربت الخارجي يقارن هذه الأعداد بما يعطيه المجمّع مباشرة على الملفات الأصلية
+      await report(`MULTI ${main.slice("متعدد/".length)} ${result.summary.errors} ${result.summary.warnings} ${[...new Set(problems.map((p) => p.file))].sort().join(",")}`);
+    }
+    return `${mains.length} ملف قبول`;
+  }],
+
+  ["متعدد: خطأ داخل مكتبة يظهر عند الاستدعاء، وقائمة المشاكل تفتح سطر المكتبة", async () => {
+    await openFile("متعدد/14_خطأ_في_مكتبة.م");
+    await waitProblems(2, 0, 8000);
+    let diags = await waitFor("علامات الملف الرئيسي", () => (editorDiagnostics().length === 2 ? editorDiagnostics() : null), 3000);
+    check(diags.map((d) => d.text).join() === "اول_زائد_واحد,عميقة" && diags.every((d) => d.severity === "error"), JSON.stringify(diags));
+    check(diags.every((d) => d.message.includes("في عامة.م، سطر 3")), "ملاحظة سطر المكتبة غير معروضة مع الخطأ");
+    await click("problems");
+    const rows = await waitFor("قائمة المشاكل", () => {
+      const r = [...document.querySelectorAll('[data-testid="problem"]')];
+      return r.length === 2 ? r : null;
+    });
+    check(rows.every((r) => r.getAttribute("data-file") === "متعدد/14_خطأ_في_مكتبة.م" && r.textContent!.includes("14_خطأ_في_مكتبة.م")), "اسم الملف غير معروض في قائمة المشاكل");
+    const related = [...document.querySelectorAll<HTMLElement>('[data-testid="problem-related"]')];
+    check(related.length === 2 && related.every((r) => r.getAttribute("data-file") === "متعدد/عامة.م" && r.getAttribute("data-line") === "3"), "الموضع المرتبط في المكتبة غير معروض");
+    await shot("problems-panel");
+    related[0].click();
+    await waitFor("فتح المكتبة", () => headerText().includes("متعدد/عامة.م") && hooks().view());
+    await waitFor("المؤشر عند سطر المكتبة", () => cursorLineCol()[0] === 3, 3000);
+    // في المكتبة: ملاحظة على السطر الذي سبّب الخطأ، وقائمة المشاكل ما زالت تعرض خطأي البرنامج
+    diags = await waitFor("علامات المكتبة", () => (editorDiagnostics().length === 2 ? editorDiagnostics() : null), 8000);
+    check(diags.every((d) => d.severity === "info" && d.text === "ارجع ق[0] + 1" && d.message.includes("14_خطأ_في_مكتبة.م:")), JSON.stringify(diags));
+    await waitProblems(2, 0, 8000);
+    await shot("library-note");
+    // والعودة من القائمة إلى موضع الاستدعاء
+    (document.querySelector('[data-testid="problem"] .problem-main') as HTMLElement).click();
+    await waitFor("العودة للرئيسي", () => headerText().includes("14_خطأ_في_مكتبة.م") && hooks().view());
+    await waitFor("المؤشر عند الاستدعاء", () => cursorLineCol().join(":") === "4:6", 3000);
+
+    // خطأ في الملف المستورد نفسه: يظهر عند سطر الاستيراد في الرئيسي، وفي ملفه
+    await openFile("متعدد/6_مكتبه_سيئة.م");
+    await waitProblems(1, 0, 8000);
+    diags = await waitFor("علامة سطر الاستيراد", () => (editorDiagnostics().length === 1 ? editorDiagnostics() : null), 3000);
+    check(diags[0].severity === "error" && diags[0].text === "استورد مكتبه_سيئة" && diags[0].message.includes("مكتبه_سيئة.م:5"), JSON.stringify(diags));
+    (document.querySelector('[data-testid="problem"] .problem-main') as HTMLElement).click();
+    await waitFor("فتح الملف المستورد", () => headerText().includes("متعدد/مكتبه_سيئة.م") && hooks().view());
+    await waitFor("المؤشر عند الجملة التنفيذية", () => cursorLineCol()[0] === 5, 3000);
+    diags = await waitFor("علامة الملف المستورد", () => (editorDiagnostics().length === 1 ? editorDiagnostics() : null), 8000);
+    check(diags[0].severity === "error" && diags[0].message.includes("برنامج لا مكتبة"), JSON.stringify(diags));
+    await click("problems");
+    await waitFor("إخفاء القائمة", () => !q("problems-panel"));
+  }],
+
+  ["متعدد: استيراد ملف مفتوح معدّل غير محفوظ يُرى في الفحص، والقرص لا يُمسّ", async () => {
+    await openFile("متعدد/مكتبه.م");
+    const library = editorText();
+    const libraryDisk = await diskContent("متعدد/مكتبه.م");
+    await setEditorText(library + "\nداله لم_تُحفظ_بعد(س عدد) عدد:\n    ارجع س * 2\n");
+    await openFile("متعدد/1_رئيسي.م");
+    const main = editorText();
+    await waitProblems(0, 0, 8000);
+    await setEditorText(main + "اطبع(لم_تُحفظ_بعد(4), \" \", مكتبه.لم_تُحفظ_بعد(1))\n");
+    await sleep(1600);
+    await waitProblems(0, 0, 8000);
+    check((await diskContent("متعدد/مكتبه.م")) === libraryDisk, "الفحص كتب المكتبة على القرص");
+    // الإكمال يرى العضو غير المحفوظ أيضاً
+    cursorToEnd();
+    await typeText("س = مكتبه.");
+    const labels = await completionLabels();
+    check(labels.includes("لم_تُحفظ_بعد") && labels.includes("مربع"), `أعضاء الوحدة: ${labels}`);
+    // التراجع عن تعديل المكتبة: يظهر الخطأ في الرئيسي
+    await openFile("متعدد/مكتبه.م");
+    await setEditorText(library);
+    await openFile("متعدد/1_رئيسي.م");
+    await setEditorText(main + "اطبع(لم_تُحفظ_بعد(4))\n");
+    await waitFor("خطأ الدالة التي زالت", () => (problemsCount()?.[0] ?? 0) >= 1, 8000);
+    await setEditorText(main);
+    await waitProblems(0, 0, 8000);
+  }],
+
+  ["متعدد: الإكمال بعد «وحدة.» وبعد «استورد» والنوع المؤهَّل", async () => {
+    await openFile("متعدد/1_رئيسي.م");
+    const main = editorText();
+    await setEditorText("استورد اسرار\nس = اسرار.");
+    cursorToEnd();
+    let labels = await completionLabels();
+    check(labels.includes("علنية") && labels.includes("حد_علني"), `أعضاء اسرار: ${labels}`);
+    for (const hidden of ["مساعدة", "حد_سري", "داخلي"]) check(!labels.includes(hidden), `عضو خاص في الإكمال: ${hidden}`);
+    await shot("module-members");
+    await setEditorText("استورد شكل1\nاستورد شكل2\nب شكل2.");
+    cursorToEnd();
+    labels = await completionLabels();
+    check(labels.join() === "نقطة", `النوع المؤهَّل: ${labels}`);
+    await setEditorText("استورد ");
+    cursorToEnd();
+    labels = await completionLabels();
+    for (const name of ["مكتبه", "اسرار", "مشتركة", "ادوات/هندسة"]) check(labels.includes(name), `ناقص بعد استورد: ${name} (${labels})`);
+    check(!labels.includes("1_رئيسي") && !labels.includes("اطبع"), `غير الوحدات بعد استورد: ${labels}`);
+    await setEditorText(main);
+  }],
+
+  ["متعدد: خطأ تشغيل داخل مكتبة يعرض ملفها وسطرها، والرابط يفتح الملف الصحيح", async () => {
+    await openFile("متعدد/15_خطأ_تشغيل_في_مكتبة.م");
+    await runAndWaitStart();
+    const kind = await waitExit();
+    check(kind === "runtime", `الحالة ${kind}`);
+    check(q("main-file")!.textContent!.includes("15_خطأ_تشغيل_في_مكتبة.م"), "الملف الرئيسي غير معروض");
+    const link = await waitFor("رابط ملف المكتبة", () =>
+      [...document.querySelectorAll<HTMLElement>(".out-link")].find((e) => e.getAttribute("data-file") === "عامة.م"));
+    check(link.textContent === "عامة.م:5:12", `نص الرابط: ${link.textContent}`);
+    await shot("runtime-in-library");
+    link.click();
+    await waitFor("فتح المكتبة من الرابط", () => headerText().includes("متعدد/عامة.م") && hooks().view());
+    await waitFor("المؤشر عند سطر الخطأ", () => cursorLineCol().join(":") === "5:12", 3000);
+    // خطأ ترجمة: رابط موضع الاستدعاء يعود للرئيسي، ورابط الملاحظة يذهب للمكتبة
+    await openFile("متعدد/14_خطأ_في_مكتبة.م");
+    await runAndWaitStart();
+    check((await waitExit()) === "compile", "الحالة");
+    const links = [...document.querySelectorAll<HTMLElement>(".out-link")].map((e) => `${e.getAttribute("data-file")}:${e.getAttribute("data-line")}`);
+    check(links.join() === "14_خطأ_في_مكتبة.م:4,عامة.م:3,14_خطأ_في_مكتبة.م:5,عامة.م:3", `روابط المخرجات: ${links}`);
+    [...document.querySelectorAll<HTMLElement>(".out-link")][1].click();
+    await waitFor("فتح المكتبة من الملاحظة", () => headerText().includes("متعدد/عامة.م") && hooks().view());
+    await waitFor("المؤشر عند سطر الملاحظة", () => cursorLineCol()[0] === 3, 3000);
+    [...document.querySelectorAll<HTMLElement>(".out-link")][2].click();
+    await waitFor("العودة للرئيسي من الرابط", () => headerText().includes("14_خطأ_في_مكتبة.م") && hooks().view());
+    await waitFor("المؤشر عند الاستدعاء الثاني", () => cursorLineCol().join(":") === "5:11", 3000);
+  }],
+
+  ["متعدد: «إصلاح الصيغة القديمة» على ملف مستورَد يعمل على ذلك الملف", async () => {
+    await openFile("متعدد/قديمه.م");
+    const before = editorText();
+    const disk = await diskContent("متعدد/قديمه.م");
+    await waitFor("تحذيرات المكتبة القديمة", () => (problemsCount()?.[1] ?? 0) >= 2, 8000);
+    await sleep(800);
+    await click("fix");
+    await waitFor("تطبيق الإصلاح", () => editorText() !== before, 10000);
+    check(editorText().includes("ا عدد = 0") && editorText().includes("ب عدد = 0"), `الناتج: ${editorText()}`);
+    check((await diskContent("متعدد/قديمه.م")) === disk, "الإصلاح كتب على ملف المكتبة");
+    const names = (await invoke<{ name: string }[]>("list_files")).map((f) => f.name);
+    check(names.filter((n) => n.includes("قديمه")).join() === "متعدد/قديمه.م", `ملفات جديدة: ${names.filter((n) => n.includes("قديمه"))}`);
+    undo(hooks().view()!);
+    await sleep(100);
+    check(editorText() === before, "تراجع واحد لم يُعد نص المكتبة");
+    // ملف يستورد غيره بمسار نسبي: الإصلاح يجد ما يستورده (يعمل في نسخة فيها المشروع كله)
+    await openFile("متعدد/ادوات/هندسة.م");
+    await waitProblems(0, 0, 8000);
+    const nested = editorText();
+    await click("fix");
+    await waitFor("تقرير إصلاح ملف في مجلد فرعي", () => /هندسة\.م: لا صيغ قديمة/.test(terminal()), 10000);
+    check(editorText() === nested, "تغيّر ملف بلا صيغ قديمة");
+  }],
+
   ["برنامج ينهار بعد أن طبع أسطراً: الأسطر والخطأ معاً", async () => {
     await openFile("انهيار.م");
     await runAndWaitStart();
@@ -812,8 +1000,8 @@ const tests: Test[] = [
     await openFile("ا.م");
     const original = editorText();
     await setEditorText(original + "# تعليق جديد\n");
-    check(headerText().includes("غير محفوظ"), "لا علامة في العنوان");
-    check(q("file-ا.م")!.textContent!.includes("●"), "لا علامة في القائمة");
+    await waitFor("علامة «غير محفوظ» في العنوان", () => headerText().includes("غير محفوظ"), 3000);
+    await waitFor("علامة «غير محفوظ» في القائمة", () => q("file-ا.م")!.textContent!.includes("●"), 3000);
     check(!(await diskContent("ا.م")).includes("تعليق جديد"), "كُتب قبل الحفظ");
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
     await waitFor("زوال العلامة", () => !headerText().includes("غير محفوظ"));
