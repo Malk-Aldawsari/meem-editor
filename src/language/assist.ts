@@ -1,9 +1,10 @@
 // الإكمال التلقائي وتلميحات الدوال: كلمات اللغة من وصف المجمّع + الأسماء المعرّفة في الملف.
-import { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
+import { Completion, CompletionContext, CompletionResult, snippetCompletion } from "@codemirror/autocomplete";
 import { syntaxTree } from "@codemirror/language";
 import { EditorState, Extension, StateField } from "@codemirror/state";
 import { EditorView, Tooltip, hoverTooltip, showTooltip } from "@codemirror/view";
 import { BuiltinInfo, LanguageTables } from "./info";
+import { buildOutline, expressionBefore, structOf, typeOfExpression } from "./outline";
 
 const SKIP_NODES = new Set(["langString", "langEscape", "langCharacter", "langComment"]);
 
@@ -12,37 +13,27 @@ function insideTextOrComment(state: EditorState, pos: number): boolean {
 }
 
 /** الأسماء المعرّفة في الملف: دوال (مع معاملاتها)، هياكل، متغيرات، ثوابت، متغيرات حلقات. */
-export function documentSymbols(text: string, tables: LanguageTables): Completion[] {
-  const id = `${tables.identChars}+`;
+export function documentSymbols(text: string, tables: LanguageTables, outline = buildOutline(text, tables)): Completion[] {
   const found = new Map<string, Completion>();
   const add = (label: string, type: string, detail: string) => {
-    if (!found.has(label) && !tables.keywords.has(label) && !tables.constants.has(label)) {
+    const kw = tables.keywords.get(label);
+    if (!found.has(label) && !(kw && !kw.contextual) && !tables.constants.has(label)) {
       found.set(label, { label, type, detail, boost: 1 });
     }
   };
-  const funcDef = new RegExp(`^[ \\t]*داله[ \\t]+(${id})[ \\t]*\\(([^)]*)\\)[ \\t]*(${id})?`);
-  const structDef = new RegExp(`^[ \\t]*هيكل[ \\t]+(${id})`);
-  const assign = new RegExp(`^[ \\t]*(ثابت[ \\t]+)?(${id})(?:[ \\t]+(${id}))?[ \\t]*=(?!=)`);
-  const loopVar = new RegExp(`^[ \\t]*لكل[ \\t]+(${id})[ \\t]+في`);
-  const globalDecl = new RegExp(`^[ \\t]*عام[ \\t]+(${id}(?:[ \\t]*,[ \\t]*${id})*)[ \\t]*$`);
-
-  for (const line of text.split("\n")) {
-    let m: RegExpExecArray | null;
-    if ((m = funcDef.exec(line))) {
-      add(m[1], "function", `داله (${m[2].trim()})${m[3] ? " " + m[3] : ""}`);
-      for (const param of m[2].split(",")) {
-        const [name, type] = param.trim().split(/[ \t]+/);
-        if (name) add(name, "variable", type ? `معامل ${type}` : "معامل");
-      }
-    } else if ((m = structDef.exec(line))) {
-      add(m[1], "class", "هيكل");
-    } else if ((m = loopVar.exec(line))) {
-      add(m[1], "variable", "متغير حلقة");
-    } else if ((m = assign.exec(line))) {
-      add(m[2], m[1] ? "constant" : "variable", m[1] ? "ثابت" : m[3] ? `متغير ${m[3]}` : "متغير");
-    } else if ((m = globalDecl.exec(line))) {
-      for (const name of m[1].split(",")) add(name.trim(), "variable", "متغير عام");
-    }
+  const signature = (list: { name: string; type: string | null }[]) =>
+    list.map((p) => (p.type ? `${p.name} ${p.type}` : p.name)).join(", ");
+  for (const f of outline.functions.values()) {
+    add(f.name, "function", `داله (${signature(f.params)})${f.returns ? " " + f.returns : ""}`);
+  }
+  for (const s of outline.structs.values()) add(s.name, "class", `هيكل (${signature(s.fields)})`);
+  const KIND: Record<string, [string, string]> = {
+    variable: ["variable", "متغير"], constant: ["constant", "ثابت"], parameter: ["variable", "معامل"],
+    loop: ["variable", "متغير حلقة"], global: ["variable", "متغير عام"],
+  };
+  for (const v of outline.variables.values()) {
+    const [type, label] = KIND[v.kind];
+    add(v.name, type, v.type ? `${label} ${v.type}` : label);
   }
   return [...found.values()];
 }
@@ -57,7 +48,7 @@ function languageCompletions(tables: LanguageTables): Completion[] {
   for (const c of info.compound_keywords) {
     out.push({ label: c.words, type: "keyword", detail: "كلمة مفتاحية", info: c.description });
   }
-  for (const t of info.types) out.push({ label: t.word, type: "type", detail: "نوع", info: t.description });
+  out.push(...typeCompletions(tables));
   for (const c of info.constants) out.push({ label: c.word, type: "constant", detail: c.type, info: c.description });
   for (const b of info.builtins) {
     out.push({
@@ -71,24 +62,158 @@ function languageCompletions(tables: LanguageTables): Completion[] {
   return out;
 }
 
+/** أنواع اللغة كما يصفها المجمّع؛ النوع الذي له صيغة بوسائط (قائمة[...]) تُعرض صيغته. */
+function typeCompletions(tables: LanguageTables): Completion[] {
+  return tables.info.types.map((t) => {
+    const form = tables.typeForms.get(t.word);
+    return { label: t.word, type: "type", detail: form ?? "نوع", info: t.description || undefined };
+  });
+}
+
+/**
+ * القوالب: كل قالب يذكر كلمات اللغة التي يستعملها، ولا يُعرض إلا إن وصفها المجمّع الحالي كلها
+ * (فلا يقترح المحرر صيغة لا يعرفها المجمّع). #{اسم} موضع يُتنقّل إليه بـ Tab، و \t مستوى إزاحة.
+ */
+const SNIPPETS: { label: string; title: string; words: string[]; template: string }[] = [
+  { label: "هيكل", title: "تعريف هيكل بحقل", words: ["هيكل", "عدد"], template: "هيكل #{الاسم}:\n\t#{حقل} #{عدد}" },
+  {
+    label: "داله", title: "تعريف دالة", words: ["داله", "عدد", "فراغ"],
+    template: "داله #{الاسم}(#{معامل} #{عدد}) #{فراغ}:\n\t#{}",
+  },
+  {
+    label: "مؤشر", title: "مؤشر إلى خانة جديدة", words: ["مؤشر", "عدد", "جديد"],
+    template: "#{م} مؤشر[#{عدد}] = جديد(#{0})",
+  },
+  { label: "لكل", title: "حلقة على مدى", words: ["لكل", "في", "مدى"], template: "لكل #{ع} في مدى(#{10}):\n\t#{}" },
+  { label: "طالما", title: "حلقة شرطية", words: ["طالما"], template: "طالما #{الشرط}:\n\t#{}" },
+  {
+    label: "حالات", title: "مطابقة قيمة", words: ["حالات", "حاله", "_"],
+    template: "حالات #{القيمة}:\n\tحاله #{1}:\n\t\t#{}\n\tحاله _:\n\t\t#{}",
+  },
+  { label: "اذا", title: "شرط مع فرع بديل", words: ["اذا", "غير ذلك"], template: "اذا #{الشرط}:\n\t#{}\nغير ذلك:\n\t#{}" },
+];
+
+export function snippetCompletions(tables: LanguageTables): Completion[] {
+  const known = (w: string) =>
+    tables.keywords.has(w) || tables.types.has(w) || tables.builtins.has(w) || tables.compounds.some((c) => c.words === w);
+  return SNIPPETS.filter((s) => s.words.every(known)).map((s) =>
+    snippetCompletion(s.template, {
+      label: s.label, type: "text", detail: "قالب", boost: -1,
+      info: `${s.title}\n${s.template.replace(/#\{([^}]*)\}/g, "$1").replace(/\t/g, "    ")}`,
+    }),
+  );
+}
+
+export type CompletionPlace = "type" | "member" | "statement" | "general";
+
+/** موضع الإكمال من نص السطر قبل الكلمة التي تُكتب (خارج النصوص والتعليقات). */
+export function completionPlace(before: string, tables: LanguageTables): CompletionPlace {
+  const id = `${tables.identChars}+`;
+  if (/\.[ \t]*$/.test(before) && !/\.\.[ \t]*$/.test(before)) return "member";
+  if (before.trim() === "") return "statement";
+
+  const first = new RegExp(`^[ \\t]*(${id})`).exec(before)?.[1];
+  const kw = first ? tables.keywords.get(first) : undefined;
+
+  // داخل قوسين مربعين بعد نوع يأخذ وسائط:  قائمة[|   قاموس[نص, |
+  const open: number[] = [];
+  let inString = false;
+  for (let i = 0; i < before.length; i++) {
+    const ch = before[i];
+    if (inString) {
+      if (ch === "\\") i++;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') inString = true;
+    else if (ch === "(" || ch === "[" || ch === "{") open.push(i);
+    else if (ch === ")" || ch === "]" || ch === "}") open.pop();
+  }
+  const innermost = open.length ? open[open.length - 1] : -1;
+  if (innermost >= 0 && before[innermost] === "[") {
+    const head = new RegExp(`(${id})[ \\t]*$`).exec(before.slice(0, innermost))?.[1];
+    const takesArgs = tables.typeForms.size ? tables.typeForms.has(head ?? "") : tables.types.has(head ?? "");
+    if (head && takesArgs) return "type";
+  }
+
+  if (first && tables.definitionWords.has(first)) {
+    // معامل:  داله ف(ا |   ونوع الإرجاع:  داله ف(...) |
+    if (innermost >= 0 && before[innermost] === "(" && new RegExp(`[(,][ \\t]*${id}[ \\t]+$`).test(before)) return "type";
+    if (open.length === 0 && /\)[ \t]*$/.test(before)) return "type";
+    return "general";
+  }
+  // تصريح متغير أو حقل:  اسم |    ثابت اسم |
+  const declared = new RegExp(`^[ \\t]*(?:(${id})[ \\t]+)?(${id})[ \\t]+$`).exec(before);
+  if (declared) {
+    const [, lead, name] = declared;
+    const leadOk = lead === undefined || tables.constWords.has(lead);
+    const nameKw = tables.keywords.get(name);
+    const plainName = !nameKw && !tables.constants.has(name) && !tables.builtins.get(name)?.reserved;
+    if (leadOk && plainName && !(lead === undefined && kw && !kw.contextual)) return "type";
+  }
+  return "general";
+}
+
 export function completionSource(tables: LanguageTables) {
   const word = new RegExp(`${tables.identChars}*$`);
   const validFor = new RegExp(`^${tables.identChars}*$`);
   const staticOptions = languageCompletions(tables);
+  const types = typeCompletions(tables);
+  const snippets = snippetCompletions(tables);
 
   return (context: CompletionContext): CompletionResult | null => {
     const before = context.matchBefore(word);
-    if (!before || (before.from === before.to && !context.explicit)) return null;
-    if (/^[0-9\u0660-\u0669]/.test(before.text)) return null;            // عدد لا اسم
+    if (!before) return null;
+    if (/^[0-9٠-٩۰-۹]/.test(before.text)) return null;            // عدد لا اسم
     if (insideTextOrComment(context.state, context.pos)) return null;
+    const line = context.state.doc.lineAt(before.from);
+    const lineBefore = line.text.slice(0, before.from - line.from);
+    const place = completionPlace(lineBefore, tables);
+    if (before.from === before.to && !context.explicit && place !== "member") return null;
+
+    const text = context.state.doc.toString();
+    const outline = buildOutline(text, tables);
     const typed = before.text;
-    const symbols = documentSymbols(context.state.doc.toString(), tables)
+
+    if (place === "member") {
+      const target = expressionBefore(lineBefore.replace(/\.[ \t]*$/, ""), tables);
+      if (target === "" || /^[0-9٠-٩۰-۹]/.test(target)) return null;
+      const struct = structOf(typeOfExpression(target, outline, tables), outline);
+      const options: Completion[] = [];
+      if (struct) {
+        for (const f of struct.fields) {
+          options.push({ label: f.name, type: "property", detail: f.type ?? "حقل", info: `حقل في الهيكل ${struct.name}`, boost: 2 });
+        }
+      } else {
+        // تعذّر استنباط النوع: حقول كل هياكل الملف
+        const seen = new Set<string>();
+        for (const s of outline.structs.values()) {
+          for (const f of s.fields) {
+            if (seen.has(f.name)) continue;
+            seen.add(f.name);
+            options.push({ label: f.name, type: "property", detail: `${f.type ?? "حقل"} · ${s.name}` });
+          }
+        }
+      }
+      return options.length ? { from: before.from, options, validFor } : null;
+    }
+
+    if (place === "type") {
+      const structs: Completion[] = [...outline.structs.values()].map((s) => ({
+        label: s.name, type: "class", detail: "هيكل", boost: 1,
+      }));
+      return { from: before.from, options: [...structs, ...types], validFor };
+    }
+
+    const symbols = documentSymbols(text, tables, outline)
       // الاسم الذي يُكتب الآن لأول مرة ليس اقتراحاً
-      .filter((s) => s.label !== typed || countOccurrences(context.state.doc.toString(), typed) > 1);
+      .filter((s) => s.label !== typed || countOccurrences(text, typed) > 1);
     const taken = new Set(symbols.map((s) => s.label));
     return {
       from: before.from,
-      options: [...symbols, ...staticOptions.filter((o) => !taken.has(o.label))],
+      options: [
+        ...symbols,
+        ...staticOptions.filter((o) => !taken.has(o.label)),
+        ...(place === "statement" ? snippets : []),
+      ],
       validFor,
     };
   };
