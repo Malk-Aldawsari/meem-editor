@@ -10,7 +10,7 @@ import { LanguageTables } from "./info";
  * بوسومه هو، فلا تصلها ألواننا لو استعملناها.
  */
 export const TOKEN_KINDS = [
-  "langKeyword", "langLogicOperator", "langType", "langConstant", "langBuiltin", "langCall", "langDefinition", "langVariable", "langField", "langString", "langEscape", "langCharacter", "langNumber", "langComment", "langOperator", "langPunctuation", "langInvalid",
+  "langKeyword", "langLogicOperator", "langType", "langConstant", "langBuiltin", "langCall", "langDefinition", "langVariable", "langField", "langModule", "langString", "langEscape", "langCharacter", "langNumber", "langComment", "langOperator", "langPunctuation", "langInvalid",
 ] as const;
 export type TokenKind = (typeof TOKEN_KINDS)[number];
 
@@ -26,6 +26,7 @@ export const highlightStyle = HighlightStyle.define([
   { tag: tags.langDefinition, color: "#ffb86c", fontWeight: "bold" },
   { tag: tags.langVariable, color: "#9cdcfe" },
   { tag: tags.langField, color: "#f29fc5" },
+  { tag: tags.langModule, color: "#7ee0a1", fontStyle: "italic" },
   { tag: tags.langString, color: "#ce9178" },
   { tag: tags.langEscape, color: "#d7ba7d", fontWeight: "bold" },
   { tag: tags.langCharacter, color: "#e8a87c" },
@@ -68,6 +69,13 @@ interface ModeState {
   structIndent: number;
   /** السطر الحالي حقل في جسم هيكل. */
   inStructBody: boolean;
+  /** سطر استيراد: 1 ننتظر اسم الوحدة أو مسارها، 2 جاء الاسم (قد تليه «باسم»)، 3 ننتظر الاسم البديل. */
+  importStage: 0 | 1 | 2 | 3;
+  /** أسماء الوحدات المستوردة حتى هذا السطر (الاستيراد في أول الملف، فتُعرف قبل استعمالها). */
+  modules: string[];
+  /** الرمز السابق اسم وحدة؛ وبعد نقطتها يأتي عضو من الوحدة لا حقل. */
+  modulePending: boolean;
+  afterModuleDot: boolean;
 }
 
 const DIGIT = "[0-9\\u0660-\\u0669\\u06F0-\\u06F9]";
@@ -103,16 +111,60 @@ export function buildMode(tables: LanguageTables) {
     return !kw || kw.contextual;
   };
 
+  /**
+   * الكلمة السياقية كلمة مفتاحية في صيغتها فقط، وفي غيرها اسم عادي (خاص س = 1):
+   *   خاص: في أول الجملة قبل كلمة تعريف أو تصريح.   عام: في أول الجملة قبل قائمة أسماء.
+   * («باسم» تُعالج في سطر الاستيراد، حيث موضعها الوحيد.)
+   */
+  function contextualHere(text: string, atStart: boolean, stream: StringStream): boolean {
+    if (!atStart) return false;
+    if (tables.modifierWords.has(text)) {
+      const m = stream.match(nextWord, false) as RegExpMatchArray | null;
+      return Boolean(m && (tables.definitionWords.has(m[1]) || tables.constWords.has(m[1])));
+    }
+    if (tables.globalWords.has(text)) return Boolean(stream.match(contextualFollow, false));
+    return false;
+  }
+
   function word(stream: StringStream, state: ModeState): TokenKind {
     const text = stream.current();
     const { atStart, afterDot } = state;
     const top = state.brackets[state.brackets.length - 1];
     const prev = state.prev;
+    const afterModuleDot = state.afterModuleDot;
     state.atStart = false;
     state.afterDot = false;
+    state.afterModuleDot = false;
+    state.modulePending = false;
     state.prev = "";
 
+    // سطر الاستيراد:  استورد مكتبه [باسم م]
+    if (state.importStage === 1 || state.importStage === 3) {
+      if (state.importStage === 3) state.modules.pop();          // الاسم البديل يحل محل اسم الملف
+      state.modules.push(text);
+      state.importStage = state.importStage === 1 ? 2 : 0;
+      return "langModule";
+    }
+    if (state.importStage === 2) {
+      state.importStage = tables.aliasWords.has(text) ? 3 : 0;
+      if (state.importStage === 3) return "langKeyword";
+    }
+    // عضو وحدة:  شكل1.نقطة (نوع في موضع النوع)، مكتبه.مربع(3)، مكتبه.حد
+    if (afterDot && afterModuleDot) {
+      if (state.expectType || top === "type") {
+        state.expectType = false;
+        return "langType";
+      }
+      return followedByCall(stream) ? "langCall" : "langVariable";
+    }
     if (afterDot) return "langField";                 // ع.التالي.قيمة
+    // اسم وحدة مستوردة قبل النقطة؛ توقّع النوع (إن وُجد) يبقى لما بعد النقطة
+    // (في موضع النوع «اسم.اسم» نوع مؤهَّل بوحدته ولو لم تُستورد الوحدة: المجمّع يقرؤه كذلك ثم يخطّئه)
+    const inType = state.expectType || top === "type";
+    if ((inType || state.modules.includes(text)) && !state.expectDefinition && stream.match(/^\.(?!\.)/, false)) {
+      state.modulePending = true;
+      return "langModule";
+    }
     if (state.expectDefinition) {
       state.expectDefinition = false;
       // «داله اسم(» تعريف دالة؛ وغيره (هيكل اسم:) يفتح جسماً من الحقول
@@ -140,9 +192,10 @@ export function buildMode(tables: LanguageTables) {
       return "langField";
     }
     if (tables.constants.has(text)) return "langConstant";
-    if (kw && (!kw.contextual || stream.match(contextualFollow, false))) {
+    if (kw && (!kw.contextual || contextualHere(text, atStart, stream))) {
       if (tables.definitionWords.has(text)) state.expectDefinition = true;
       if (atStart && kw.kind === "declaration") state.atStart = true;       // ثابت اسم نوع = ...
+      if (atStart && tables.importWords.has(text)) state.importStage = 1;
       return kw.kind === "logic" ? "langLogicOperator" : "langKeyword";
     }
     // الإنشاء بالأسماء: لاعب(اسم = "علي", صحه = 80) — ما قبل '=' اسم حقل لا متغير
@@ -177,18 +230,24 @@ export function buildMode(tables: LanguageTables) {
       state.atStart = true;            // جملة في السطر نفسه:  اذا شرط: جملة
       state.prev = p;
       state.afterDot = false;
+      state.afterModuleDot = false;
+      state.modulePending = false;
       state.typeArgsNext = false;
       return;
     }
     state.typeArgsNext = false;
     state.atStart = false;
     state.afterDot = p === ".";
+    state.afterModuleDot = p === "." && state.modulePending;
+    state.modulePending = false;
+    state.importStage = 0;
     state.prev = p;
   }
 
   const fresh = (): ModeState => ({
     inString: false, expectDefinition: false, expectType: false, typeArgsNext: false, paramsNext: false,
     expectParam: false, atStart: true, afterDot: false, prev: "", brackets: [], structIndent: -1, inStructBody: false,
+    importStage: 0, modules: [], modulePending: false, afterModuleDot: false,
   });
 
   /** اللغة سطرية: لا نص ولا قوس ولا نوع يمتد إلى السطر التالي؛ يبقى فقط «نحن في جسم هيكل». */
@@ -197,7 +256,7 @@ export function buildMode(tables: LanguageTables) {
     if (structIndent >= 0 && !stream.match(blankOrComment, false) && stream.indentation() <= structIndent) {
       structIndent = -1;
     }
-    Object.assign(state, fresh(), { structIndent, inStructBody: structIndent >= 0 });
+    Object.assign(state, fresh(), { structIndent, inStructBody: structIndent >= 0, modules: state.modules });
   }
 
   /** رمز غير الأسماء وعلامات الترقيم: ينهي بداية الجملة وكل توقّع معلّق. */
@@ -206,6 +265,9 @@ export function buildMode(tables: LanguageTables) {
     state.afterDot = false;
     state.expectType = false;
     state.typeArgsNext = false;
+    state.afterModuleDot = false;
+    state.modulePending = false;
+    state.importStage = 0;
     state.prev = "";
   }
 
@@ -228,6 +290,18 @@ export function buildMode(tables: LanguageTables) {
       if (stream.match(comment)) {
         stream.skipToEnd();
         return "langComment";
+      }
+      if (state.importStage === 1) {
+        // استورد "ادوات/نصوص": اسم الوحدة آخر جزء من المسار بلا امتداد
+        const path = stream.match(/^"((?:[^"\\]|\\.)*)"/) as RegExpMatchArray | null;
+        if (path) {
+          other(state);
+          const name = path[1].split("/").pop()!;
+          const ext = tables.info.file_extension ?? "";
+          state.modules.push(ext && name.endsWith(ext) ? name.slice(0, -ext.length) : name);
+          state.importStage = 2;
+          return "langString";
+        }
       }
       if (stream.eat('"')) {
         other(state);
@@ -273,7 +347,7 @@ export function buildMode(tables: LanguageTables) {
     blankLine(state) {
       state.inString = false;
     },
-    copyState: (s) => ({ ...s, brackets: s.brackets.slice() }),
+    copyState: (s) => ({ ...s, brackets: s.brackets.slice(), modules: s.modules.slice() }),
     tokenTable: tags,
     languageData: { commentTokens: { line: comment } },
   });

@@ -37,8 +37,9 @@ export function tables(): LanguageTables {
   return (cached ??= buildTables(languageInfo()));
 }
 
-export function check(source: string, extra: string[] = []): CheckResult {
-  return JSON.parse(compiler(["--check", "--json", "--stdin", "اختبار.م", ...extra], source).stdout) as CheckResult;
+/** فحص نص عبر stdin؛ path اسم الملف أو مساره (الاستيراد يُحل نسبةً إليه). */
+export function check(source: string, extra: string[] = [], path = "اختبار.م"): CheckResult {
+  return JSON.parse(compiler(["--check", "--json", "--stdin", path, ...extra], source).stdout) as CheckResult;
 }
 
 export interface Tok { text: string; kind: string; from: number; to: number; line: number }

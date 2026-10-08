@@ -35,6 +35,8 @@ export interface BuiltinInfo {
 export interface LanguageInfo {
   version: number;
   features: string[];
+  /** امتداد الملف المصدري (في وصف المجمّع الحديث). */
+  file_extension?: string;
   comment: string;
   indent: { unit: number; tab_width: number };
   string: { quote: string; char_quote: string; escapes: string[] };
@@ -70,8 +72,12 @@ export interface LanguageTables {
   definitionWords: Set<string>;
   /** كلمات تسبق تصريحاً (مثل ثابت): ما بعدها ما زال بداية جملة. */
   constWords: Set<string>;
-  /** كلمات التصريح السياقية (مثل عام). */
+  /** كلمة التصريح السياقية التي تليها قائمة أسماء (مثل عام). */
   globalWords: Set<string>;
+  /** كلمة الاستيراد، والكلمة السياقية التي تسمّي الوحدة بعدها (باسم)، والسياقية التي تسبق تعريفاً (خاص). */
+  importWords: Set<string>;
+  aliasWords: Set<string>;
+  modifierWords: Set<string>;
   /** كلمات الحلقات التي تفتح كتلة، والكلمة الفاصلة بين متغير الحلقة والمجموعة. */
   loopWords: Set<string>;
   loopSeparators: Set<string>;
@@ -81,6 +87,40 @@ export interface LanguageTables {
 
 function wordsOf(info: LanguageInfo, pick: (k: KeywordInfo) => boolean): Set<string> {
   return new Set(info.keywords.filter(pick).flatMap((k) => [k.word, ...k.aliases]));
+}
+
+/**
+ * أدوار كلمات التصريح. وصف المجمّع لا يسمّي الدور، لكنه يعطي لكل كلمة مثالاً على صيغتها في وصفها
+ * (description)، فنقرأ الدور من شكل المثال بدل كتابة الكلمات هنا:
+ *   استورد "مسار"            ← استيراد (كلمة غير سياقية يليها نص في مثالها)
+ *   خاص داله ...              ← سياقية تسبق كلمة تعريف أو تصريح
+ *   استورد مكتبه باسم م       ← سياقية داخل مثال يبدأ بكلمة الاستيراد
+ *   عام الاسم, الاسم          ← ما عدا ذلك: سياقية تليها قائمة أسماء
+ */
+function declarationRoles(info: LanguageInfo) {
+  const declarations = info.keywords.filter((k) => k.kind === "declaration");
+  /** أمثلة الكلمة: مقاطع وصفها (يفصلها فراغان فأكثر) التي تظهر فيها الكلمة، مقطّعة عند الفراغ. */
+  const examples = (k: KeywordInfo) =>
+    k.description.split(/\s{2,}/).map((chunk) => chunk.trim().split(/\s+/)).filter((tokens) => tokens.includes(k.word));
+  const names = (list: KeywordInfo[]) => new Set(list.flatMap((k) => [k.word, ...k.aliases]));
+
+  const plain = declarations.filter((k) => !k.contextual);
+  const imports = plain.filter((k) => examples(k).some((t) => t[0] === k.word && t[1]?.startsWith(info.string.quote)));
+  const importWords = names(imports);
+  const constWords = names(plain.filter((k) => !imports.includes(k)));
+  const definitionWords = wordsOf(info, (k) => k.kind === "definition");
+
+  const contextual = declarations.filter((k) => k.contextual);
+  const modifiers = contextual.filter((k) =>
+    examples(k).some((t) => t[0] === k.word && (definitionWords.has(t[1]) || constWords.has(t[1]))));
+  const aliases = contextual.filter((k) =>
+    !modifiers.includes(k) && examples(k).some((t) => importWords.has(t[0]) && t.indexOf(k.word) > 0));
+  return {
+    importWords, constWords,
+    modifierWords: names(modifiers),
+    aliasWords: names(aliases),
+    globalWords: names(contextual.filter((k) => !modifiers.includes(k) && !aliases.includes(k))),
+  };
 }
 
 export function buildTables(info: LanguageInfo): LanguageTables {
@@ -106,8 +146,7 @@ export function buildTables(info: LanguageInfo): LanguageTables {
     identChars: `[^\\s${escapeForClass(info.identifier_stop_chars)}]`,
     indentUnit: info.indent.unit,
     definitionWords: wordsOf(info, (k) => k.kind === "definition"),
-    constWords: wordsOf(info, (k) => k.kind === "declaration" && !k.contextual),
-    globalWords: wordsOf(info, (k) => k.kind === "declaration" && k.contextual),
+    ...declarationRoles(info),
     loopWords: wordsOf(info, (k) => k.kind === "loop" && k.opens_block),
     loopSeparators: wordsOf(info, (k) => k.kind === "loop" && !k.opens_block),
     typeForms: new Map((info.type_forms ?? []).map((f) => [f.form.split("[")[0].trim(), f.form])),

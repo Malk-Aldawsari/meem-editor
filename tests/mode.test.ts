@@ -184,3 +184,67 @@ test("رمز لا تعرفه اللغة يُعلَّم غير صالح", () => {
   assert.equal(kindOf("س = 1 ؛", "؛"), "Invalid");
   assert.equal(tokenize("س = 1 + 2").some((t) => t.kind === "Invalid"), false);
 });
+
+test("الاستيراد: الكلمة والوحدة والاسم البديل، وبالمسار المقتبس", () => {
+  assert.deepEqual(kinds("استورد مكتبه"), ["استورد:Keyword", "مكتبه:Module"]);
+  assert.deepEqual(kinds("استورد مكتبه باسم م"), ["استورد:Keyword", "مكتبه:Module", "باسم:Keyword", "م:Module"]);
+  assert.deepEqual(kinds('استورد "ادوات/هندسة.م" باسم ه  # تعليق'), [
+    "استورد:Keyword", '"ادوات/هندسة.م":String', "باسم:Keyword", "ه:Module", "# تعليق:Comment",
+  ]);
+});
+
+test("اسم الوحدة قبل النقطة له فئته، وعضوها دالة أو قيمة أو نوع بحسب موضعه", () => {
+  const src = [
+    "استورد شكل1",
+    'استورد "ادوات/هندسة"',
+    "استورد مكتبه باسم م",
+    "ا = شكل1.نقطة(1, 2)",
+    "ب شكل1.نقطة = شكل1.نقطة(1, 2)",
+    "نقاط قائمة[شكل1.نقطة] = [ا]",
+    "داله اول_س(ق قائمة[شكل1.نقطة]) هندسة.مستطيل:",
+    "    ارجع م.مربع(ق[0].س) + م.حد",
+    "اطبع(ا.س, مكتبه.مربع(2))",
+  ].join("\n");
+  const toks = tokenize(src);
+  const at = (line: number) => toks.filter((t) => t.line === line).map((t) => `${t.text}:${t.kind}`);
+  assert.deepEqual(at(4), ["ا:Variable", "=:Operator", "شكل1:Module", ".:Punctuation", "نقطة:Call", "(:Punctuation", "1:Number", ",:Punctuation", "2:Number", "):Punctuation"]);
+  assert.deepEqual(at(5).slice(0, 8), ["ب:Variable", "شكل1:Module", ".:Punctuation", "نقطة:Type", "=:Operator", "شكل1:Module", ".:Punctuation", "نقطة:Call"]);
+  assert.deepEqual(at(6).slice(0, 7), ["نقاط:Variable", "قائمة:Type", "[:Punctuation", "شكل1:Module", ".:Punctuation", "نقطة:Type", "]:Punctuation"]);
+  assert.deepEqual(at(7).slice(-4), ["هندسة:Module", ".:Punctuation", "مستطيل:Type", "::Punctuation"]);
+  assert.deepEqual(at(8), [
+    "ارجع:Keyword", "م:Module", ".:Punctuation", "مربع:Call", "(:Punctuation", "ق:Variable", "[:Punctuation", "0:Number",
+    "]:Punctuation", ".:Punctuation", "س:Field", "):Punctuation", "+:Operator", "م:Module", ".:Punctuation", "حد:Variable",
+  ]);
+  // «مكتبه» استُبدل بالاسم البديل «م»، فليست وحدة هنا؛ و«ا» متغير عادي حقله حقل
+  assert.deepEqual(at(9).slice(2, 5), ["ا:Variable", ".:Punctuation", "س:Field"]);
+  assert.equal(at(9).includes("مكتبه:Module"), false);
+  // نوع مؤهَّل بوحدة غير مستوردة: الصيغة نفسها (والمجمّع يخطّئها)
+  assert.deepEqual(kinds("ه شكل3.نقطة = اصل()").slice(0, 4), ["ه:Variable", "شكل3:Module", ".:Punctuation", "نقطة:Type"]);
+  // بلا استيراد: الاسم قبل النقطة متغير عادي
+  assert.deepEqual(kinds("اطبع(شكل1.نقطة)").slice(2, 5), ["شكل1:Variable", ".:Punctuation", "نقطة:Field"]);
+});
+
+test("الكلمات السياقية: مفتاحية في صيغتها فقط، واسم عادي في غيرها", () => {
+  const t = tables();
+  assert.ok(t.importWords.size >= 1 && t.aliasWords.size >= 1 && t.modifierWords.size >= 1 && t.globalWords.size >= 1, "أدوار كلمات التصريح");
+  for (const imp of t.importWords) {
+    for (const alias of t.aliasWords) {
+      assert.deepEqual(kinds(`${imp} مكتبه ${alias} م`).map((k) => k.split(":")[1]), ["Keyword", "Module", "Keyword", "Module"]);
+      assert.equal(kindOf(`${alias} = 5`, alias), "Variable");
+      assert.equal(kindOf(`اطبع(${alias})`, alias), "Variable");
+      assert.equal(kindOf(`س = ${alias} + 1`, alias), "Variable");
+    }
+  }
+  for (const priv of t.modifierWords) {
+    for (const def of [...t.definitionWords, ...t.constWords]) assert.equal(kindOf(`${priv} ${def} اسم`, priv), "Keyword", `${priv} ${def}`);
+    assert.deepEqual(kinds(`${priv} داله مساعدة(س عدد) عدد:`).slice(0, 3), [`${priv}:Keyword`, "داله:Keyword", "مساعدة:Definition"]);
+    assert.deepEqual(kinds(`${priv} ثابت حد عدد = 9`).slice(0, 4), [`${priv}:Keyword`, "ثابت:Keyword", "حد:Variable", "عدد:Type"]);
+    // خاص س = 1 يقرؤها المجمّع تصريحاً: متغير اسمه «خاص» من النوع «س»
+    assert.deepEqual(kinds(`${priv} س = 1`), [`${priv}:Variable`, "س:Type", "=:Operator", "1:Number"]);
+    assert.deepEqual(kinds(`${priv} = 5`), [`${priv}:Variable`, "=:Operator", "5:Number"]);
+    assert.equal(kindOf(`    ارجع ${priv}`, priv), "Variable");
+  }
+  // هيكل خاص: جسمه حقول كأي هيكل
+  const body = tokenize("خاص هيكل داخلي:\n    ق عدد").filter((x) => x.line === 2).map((x) => x.kind);
+  assert.deepEqual(body, ["Field", "Type"]);
+});

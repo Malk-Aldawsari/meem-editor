@@ -42,7 +42,7 @@ const ACCEPT: Record<string, string[]> = {
   STRING: ["String"], CHAR: ["Character"], NUMBER: ["Number"], FLOAT: ["Number"],
   BOOL: ["Constant"], NONE: ["Constant"], CONCAT: ["Operator"],
   OP: ["Operator", "Punctuation", "LogicOperator"], PUNCT: ["Punctuation", "Operator"],
-  IDENT: ["Keyword", "LogicOperator", "Type", "Builtin", "Call", "Definition", "Variable", "Field"],
+  IDENT: ["Keyword", "LogicOperator", "Type", "Builtin", "Call", "Definition", "Variable", "Field", "Module"],
 };
 
 /** مشاكل التلوين في ملف واحد (قائمة فارغة = لا مشكلة). */
