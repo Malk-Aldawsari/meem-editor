@@ -207,6 +207,16 @@ export function buildOutline(text: string, tables: LanguageTables): Outline {
       afterFirst = rest.slice(first.length).trim();
     }
 
+    // كلمة تعريف تسبق كلمة تعريف أخرى، وبينهما نص اختياري (خارجي "m" داله جذر(س كسر) كسر باسم "sqrt")
+    if (tables.definitionWords.has(first)) {
+      let inner = afterFirst;
+      if (inner.startsWith(quote)) inner = inner.slice(Math.max(inner.indexOf(quote, 1), 0) + 1).trim();
+      const second = leadingWord.exec(inner)?.[1];
+      if (second && tables.definitionWords.has(second)) {
+        first = second;
+        afterFirst = inner.slice(second.length).trim();
+      }
+    }
     if (tables.definitionWords.has(first)) {
       const name = leadingWord.exec(afterFirst)?.[1];
       if (!name) continue;

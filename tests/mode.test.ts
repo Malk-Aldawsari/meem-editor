@@ -248,3 +248,18 @@ test("الكلمات السياقية: مفتاحية في صيغتها فقط،
   const body = tokenize("خاص هيكل داخلي:\n    ق عدد").filter((x) => x.line === 2).map((x) => x.kind);
   assert.deepEqual(body, ["Field", "Type"]);
 });
+
+test("تصريح دالة خارجية: كلمة تعريف قبل كلمة تعريف، و«باسم» قبل نص", () => {
+  // الصيغة من وصف المجمّع نفسه إن وُجدت (كلمة تعريف في مثالها كلمة تعريف أخرى)
+  const t = tables();
+  const outer = t.info.keywords.find((k) => k.kind === "definition" && k.description.split(/\s+/).some((w) => w !== k.word && t.definitionWords.has(w)));
+  if (!outer) return;
+  const alias = [...t.aliasWords][0];
+  assert.deepEqual(kinds(`${outer.word} "m" داله جذر(س كسر) كسر ${alias} "sqrt"`), [
+    `${outer.word}:Keyword`, '"m":String', "داله:Keyword", "جذر:Definition", "(:Punctuation", "س:Variable", "كسر:Type",
+    "):Punctuation", "كسر:Type", `${alias}:Keyword`, '"sqrt":String',
+  ]);
+  assert.deepEqual(kinds(`${outer.word} داله اطلق(م مؤشر[عدد]) فراغ ${alias} "free"`).slice(0, 3), [`${outer.word}:Keyword`, "داله:Keyword", "اطلق:Definition"]);
+  // السطر التالي ليس جسم هيكل
+  assert.deepEqual(kinds(`${outer.word} داله ا(س عدد) عدد ${alias} "abs"\n    ذاكرة عدد = 1`).slice(-4), ["ذاكرة:Variable", "عدد:Type", "=:Operator", "1:Number"]);
+});

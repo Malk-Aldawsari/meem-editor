@@ -19,7 +19,10 @@ const doc = (name: string) => Text.of(read(name).split("\n"));
 
 /** مشاكل ملف قبول كما يراها المحرر: محتواه عبر stdin باسمه في مجلده (كما تفعل الخلفية). */
 function problemsOf(main: string, source = read(main), dir = MULTI): Problem[] {
-  return buildProblems(main, check(source, [], join(dir, main)).diagnostics, EXT);
+  // بعض ملفات القبول لها خيارات (ملف .args بجانبها، مثل --no-ffi) تغيّر نتيجة الفحص
+  const argsFile = join(MULTI, main.replace(EXT, ".args"));
+  const extra = existsSync(argsFile) ? readFileSync(argsFile, "utf-8").split(/\s+/).filter((a) => a.startsWith("--")) : [];
+  return buildProblems(main, check(source, extra, join(dir, main)).diagnostics, EXT);
 }
 
 test("تحويل أسماء ملفات المجمّع إلى أسماء المشروع", () => {

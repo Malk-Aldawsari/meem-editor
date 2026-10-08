@@ -191,6 +191,12 @@ test("المخطط: أسطر الاستيراد بأسمائها، و«خاص» 
     { module: "ش", spec: "شكل1", quoted: false },
   ]);
   assert.ok(o.functions.has("مساعدة"));
+  // تصريح دالة خارجية يدخل المخطط كأي دالة
+  const outer = tables().info.keywords.find((k) => k.kind === "definition" && k.description.includes('"') && !k.opens_block);
+  if (outer) {
+    const ffi = buildOutline(`${outer.word} "m" داله جذر(س كسر) كسر باسم "sqrt"\n`, tables());
+    assert.deepEqual(ffi.functions.get("جذر"), { name: "جذر", params: [{ name: "س", type: "كسر" }], returns: "كسر" });
+  }
   assert.equal(o.variables.get("حد")?.kind, "constant");
   assert.equal(o.variables.get("خاص")?.kind, "variable");
 });

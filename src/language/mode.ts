@@ -165,6 +165,8 @@ export function buildMode(tables: LanguageTables) {
       state.modulePending = true;
       return "langModule";
     }
+    // كلمة تعريف تسبق كلمة تعريف أخرى (خارجي ["مكتبة"] داله ...): الثانية كلمة مفتاحية والاسم بعدها
+    if (state.expectDefinition && tables.definitionWords.has(text)) return "langKeyword";
     if (state.expectDefinition) {
       state.expectDefinition = false;
       // «داله اسم(» تعريف دالة؛ وغيره (هيكل اسم:) يفتح جسماً من الحقول
@@ -192,6 +194,8 @@ export function buildMode(tables: LanguageTables) {
       return "langField";
     }
     if (tables.constants.has(text)) return "langConstant";
+    // «باسم» يليها نص: اسم الدالة في مكتبة C بعد تصريحها (… كسر باسم "sqrt")؛ اسم يليه نص لا معنى آخر له
+    if (tables.aliasWords.has(text) && stream.match(/^[ \t]*"/, false)) return "langKeyword";
     if (kw && (!kw.contextual || contextualHere(text, atStart, stream))) {
       if (tables.definitionWords.has(text)) state.expectDefinition = true;
       if (atStart && kw.kind === "declaration") state.atStart = true;       // ثابت اسم نوع = ...
