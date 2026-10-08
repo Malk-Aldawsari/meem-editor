@@ -7,6 +7,7 @@ mod options;
 mod overlay;
 mod runner;
 mod settings;
+mod terminal;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -22,6 +23,8 @@ pub struct AppState {
     pub run: RunSlot,
     /// نسخة الظل المؤقتة لملفات المشروع (للفحص مع المحتوى غير المحفوظ).
     pub overlay: Mutex<overlay::Overlay>,
+    /// تجربة الطرفية (spike): الطرفيات المفتوحة.
+    pub terminals: terminal::Terminals,
     /// هل في الواجهة تعديلات غير محفوظة؟ (تحدّثها الواجهة؛ تُفحص عند طلب إغلاق النافذة)
     pub dirty: AtomicBool,
     pub allow_close: AtomicBool,
@@ -59,6 +62,7 @@ fn main() {
                 settings: Mutex::new(loaded),
                 run: RunSlot::default(),
                 overlay: Mutex::new(overlay::Overlay::default()),
+                terminals: terminal::Terminals::default(),
                 dirty: AtomicBool::new(false),
                 allow_close: AtomicBool::new(false),
             });
@@ -86,6 +90,12 @@ fn main() {
             language::fix_code,
             language::module_info,
             language::available_modules,
+            terminal::term_open,
+            terminal::term_write,
+            terminal::term_resize,
+            terminal::term_scroll,
+            terminal::term_close,
+            terminal::term_clipboard,
             files::list_files,
             files::read_file,
             files::save_file,
@@ -106,6 +116,7 @@ fn main() {
             // لا نترك برنامج المستخدم يتيماً بعد إغلاق المحرر
             app_handle.state::<AppState>().run.kill_running("closed");
             app_handle.state::<AppState>().overlay.lock().unwrap().clear();
+            app_handle.state::<AppState>().terminals.kill_all();
         }
     });
 }
