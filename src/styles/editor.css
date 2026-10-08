@@ -424,13 +424,27 @@ body, #root {
 .cm-diagnostic-info { border-inline-start: 4px solid #6cb6ff; border-left: none; }
 
 /* خيارات المجمّع في نافذة الإعدادات */
-.option-list { display: flex; flex-direction: column; gap: 6px; max-height: 190px; overflow-y: auto; margin: 4px 0; }
+.option-list { display: flex; flex-direction: column; gap: 6px; margin: 4px 0; }
 .option-item { display: flex; align-items: baseline; gap: 8px; cursor: pointer; font-size: 13px; }
 .option-item code { color: #dcdcaa; flex-shrink: 0; }
 .option-item input:disabled ~ * { opacity: 0.5; }
 .option-text { color: #b0b0b0; }
 .modal { max-height: 90vh; display: flex; flex-direction: column; }
-.modal-body { overflow-y: auto; }
+.modal-body { overflow-y: auto; overflow-x: hidden; padding-inline-end: 6px; }
+.modal-body::-webkit-scrollbar { width: 10px; }
+.modal-body::-webkit-scrollbar-track { background: #252526; }
+.modal-body::-webkit-scrollbar-thumb { background: #4a4a4a; border-radius: 5px; }
+select.field-input {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: #1e1e1e;
+  color: #e0e0e0;
+  border: 1px solid #454545;
+  border-radius: 4px;
+  padding: 6px 8px;
+  font-family: inherit;
+  font-size: 13px;
+}
 
 /* زر الإصلاح حين في الملف تحذيرات، والإشعار متعدد الأسطر (تقرير الإصلاح) */
 .btn-fix { background-color: #9a6700; color: #ffffff; }

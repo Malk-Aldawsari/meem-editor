@@ -1,7 +1,36 @@
-# Tauri + React + Typescript
+# محرر ميم (my-code-editor)
 
-This template should help get you started developing with Tauri, React and Typescript in Vite.
+محرر أكواد للغة «ميم» (Tauri 2 + React + CodeMirror 6). المجمّع `my_compiler` حزمة بايثون في مجلد
+المشروع المفتوح (أو في المجلد الذي فُتح آخر مرة وفيه الحزمة).
 
-## Recommended IDE Setup
+## المحرر لا يحتفظ بقوائم كلمات
 
-- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+كل ما يعرفه المحرر عن اللغة يسأل عنه المجمّع وقت التشغيل:
+
+| ما يحتاجه المحرر | من أين |
+|---|---|
+| الكلمات والأنواع والمدمجات والمعاملات وصيغ الأنواع | `python -m my_compiler.main --list-keywords --json` |
+| الأخطاء والتحذيرات أثناء الكتابة | `--check --json --stdin` (ومعه `--strict` إن فُعّل) |
+| خيارات التشغيل المعروضة في الإعدادات | نص المساعدة الذي يطبعه المجمّع بلا وسائط (كل سطر مُزاح يبدأ بـ `--`) |
+| «إصلاح الصيغة القديمة» | `--fix` على نسخة في مجلد مؤقت؛ الناتج يُطبَّق على المحرر كتعديل واحد |
+
+خيار جديد في المجمّع (مثل `--debug-mem`) يظهر في الإعدادات دون تعديل المحرر. الأسماء الوحيدة
+المكتوبة في المحرر: الخيارات التي يديرها هو (`--check --stdin --json --fix --list-keywords`)،
+وقائمة «خيارات التطوير» المفعّلة افتراضياً في وضع «تطوير» (`--debug-mem`) — ولا يُمرَّر منها إلا
+ما يعلن عنه المجمّع. القوالب (snippets) لا تُعرض إلا إن وصف المجمّع كل كلماتها.
+
+رموز الخروج التي يعتمد عليها المحرر: 0 نجاح، 2 خطأ في الكود قبل التنفيذ، 3 خطأ تشغيل، 1 خطأ داخلي.
+
+## التشغيل والاختبار
+
+```bash
+npm run tauri dev        # التطبيق
+npm test                 # اختبارات بلا واجهة (تحتاج المجمّع: المجلد الأب، أو MIM_COMPILER_ROOT و MIM_PYTHON)
+npm test -- mode         # ملف اختبار واحد (mode / assist / diagnostics / status / fix / corpus)
+(cd src-tauri && cargo test)
+tests/e2e/run.sh         # سيناريو كامل داخل التطبيق على مشروع مؤقت منسوخ (يفتح نافذة بضع دقائق)
+```
+
+`npm test` يقرأ وصف اللغة من المجمّع الحقيقي، ويقارن تلوين المحرر برموز المجمّع وشجرته على كل ملفات
+`my_compiler/tests/programs` (`tests/corpus.test.ts` مع `tests/ast_truth.py`؛ ملفات إضافية عبر
+`MIM_CORPUS=مجلد[:مجلد]`، وتقرير مفصل عبر `MIM_CORPUS_REPORT=ملف.json`).

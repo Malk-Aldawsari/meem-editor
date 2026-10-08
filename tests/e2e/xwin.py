@@ -1,0 +1,35 @@
+"""أدوات نافذة X للاختبار: العثور على نافذة المحرر، وإرسال طلب الإغلاق (كزر ✕)."""
+import sys
+from Xlib import X, display, protocol
+
+d = display.Display()
+
+def find(win, title):
+    try:
+        name = win.get_wm_name()
+        if name == title and win.get_wm_protocols():
+            return win
+        for child in win.query_tree().children:
+            found = find(child, title)
+            if found:
+                return found
+    except Exception:
+        pass
+    return None
+
+win = find(d.screen().root, "my-code-editor")
+if win is None:
+    print("NOWINDOW"); sys.exit(1)
+if sys.argv[1] == "id":
+    print(hex(win.id))
+elif sys.argv[1] == "resize":
+    win.configure(width=int(sys.argv[2]), height=int(sys.argv[3]))
+    d.flush()
+    print("RESIZED", sys.argv[2], sys.argv[3])
+elif sys.argv[1] == "close":
+    ev = protocol.event.ClientMessage(
+        window=win, client_type=d.intern_atom("WM_PROTOCOLS"),
+        data=(32, [d.intern_atom("WM_DELETE_WINDOW"), X.CurrentTime, 0, 0, 0]))
+    win.send_event(ev, event_mask=X.NoEventMask)
+    d.flush()
+    print("CLOSE-SENT", hex(win.id))

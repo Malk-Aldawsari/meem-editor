@@ -1,0 +1,46 @@
+#!/bin/bash
+# يراقب سجل السيناريو وينفّذ ما يلزم من خارج التطبيق: التعديلات الخارجية على الملفات، عدّ عمليات
+# البرنامج الجاري، لقطات النافذة، وطلب إغلاقها (كزر ✕).
+W="$1"; HERE="$(cd "$(dirname "$0")" && pwd)"
+LOG="$W/e2e.log"; OUT="$W/outside.log"; PROJ="$W/proj"
+: > "$OUT"; seen=0; deadline=$((SECONDS + 600))
+xwin() { /usr/bin/python3 "$HERE/xwin.py" "$@"; }
+shot() { id=$(xwin id 2>/dev/null) && import -window "$id" "$W/shots/$1.png" 2>/dev/null && echo "SCREENSHOT $1.png" >> "$OUT"; }
+running() { pgrep -fc 'my_compiler.main حلقة.م'; }
+while [ $SECONDS -lt $deadline ]; do
+  if [ -f "$LOG" ]; then
+    total=$(wc -l < "$LOG")
+    while [ $seen -lt $total ]; do
+      seen=$((seen + 1)); line=$(sed -n "${seen}p" "$LOG")
+      case "$line" in
+        "START "*) sleep 0.3; xwin resize 1340 730 >> "$OUT" 2>&1 ;;
+        "SHOT "*) shot "${line#SHOT }" ;;
+        "WAIT خارجي.م"*)
+          marker=${line#WAIT خارجي.م }
+          printf 'اطبع("%s")\n' "$marker" > "$PROJ/خارجي.م"; echo "EXTERNAL-EDIT $marker" >> "$OUT" ;;
+        "CHECKPOINT loop-running")
+          sleep 1; echo "loop-running: عمليات البرنامج = $(running)" >> "$OUT"; shot running ;;
+        "CHECKPOINT flood-running") shot flood ;;
+        "CHECKPOINT loop-stopped"|"CHECKPOINT flood-stopped")
+          sleep 0.5; echo "${line#CHECKPOINT }: عمليات البرنامج = $(running)" >> "$OUT" ;;
+        "PASS الإدخال الجاهز"*) shot preset ;;
+        "PASS برنامج فيه تحذير"*) shot warnings ;;
+        "PASS برنامج ينهار"*) shot crash ;;
+        "WAIT-CLOSE 1")
+          echo "قبل طلب الإغلاق 1: القرص ب.م = $(tr '\n' ' ' < "$PROJ/ب.م")" >> "$OUT"
+          xwin close >> "$OUT" 2>&1; sleep 0.8; shot close-modal
+          echo "بعد طلب الإغلاق 1: المحرر يعمل = $(pgrep -fc 'target/debug/my-code-editor')" >> "$OUT" ;;
+        "WAIT-CLOSE 2")
+          sleep 1; echo "قبل طلب الإغلاق 2: عمليات البرنامج = $(running)" >> "$OUT"
+          xwin close >> "$OUT" 2>&1 ;;
+        "CHECKPOINT closing-with-running-program")
+          sleep 3
+          echo "بعد الإغلاق: المحرر يعمل = $(pgrep -fc 'target/debug/my-code-editor')، عمليات البرنامج = $(running)" >> "$OUT"
+          echo "بعد الإغلاق: القرص ب.م = $(tr '\n' ' ' < "$PROJ/ب.م")" >> "$OUT"
+          echo FINISHED >> "$OUT"; exit 0 ;;
+      esac
+    done
+  fi
+  sleep 0.2
+done
+echo TIMEOUT >> "$OUT"

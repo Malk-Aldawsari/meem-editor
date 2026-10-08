@@ -429,7 +429,9 @@ const languageTests: Test[] = [
     check(acceptCompletion(view), "لم يُقبل القالب");
     await sleep(150);
     check(editorText() === "هيكل الاسم:\n    حقل عدد", `القالب أدرج: ${JSON.stringify(editorText())}`);
-    await typeText("لاعب");
+    // الموضع الأول محدَّد: الكتابة تستبدله
+    view.dispatch(view.state.replaceSelection("لاعب"));
+    await sleep(80);
     check(editorText().startsWith("هيكل لاعب:"), `أول موضع في القالب: ${JSON.stringify(editorText())}`);
     await shot("snippet");
     await setEditorText("# ملف الإزاحة\n");
@@ -763,7 +765,7 @@ const tests: Test[] = [
     await click("fix");
     await waitFor("تطبيق الإصلاح", () => editorText() !== before, 10000);
     const fixed = editorText();
-    check(headerText().includes("غير محفوظ"), "الملف ليس «غير محفوظ» بعد الإصلاح");
+    await waitFor("علامة «غير محفوظ» بعد الإصلاح", () => headerText().includes("غير محفوظ"), 3000);
     check((await diskContent("قديم.م")) === disk, "الإصلاح كتب على الملف");
     const names = (await invoke<{ name: string }[]>("list_files")).map((f) => f.name);
     check(names.filter((n) => n.startsWith("قديم")).join() === "قديم.م", `ملفات جديدة في المشروع: ${names}`);
@@ -773,7 +775,7 @@ const tests: Test[] = [
     undo(hooks().view()!);
     await sleep(100);
     check(editorText() === before, "تراجع واحد لم يُعد النص كله");
-    check(!headerText().includes("غير محفوظ"), "بقي «غير محفوظ» بعد التراجع");
+    await waitFor("زوال «غير محفوظ» بعد التراجع", () => !headerText().includes("غير محفوظ"), 3000);
     // ملف بلا صيغ قديمة: لا تغيير، والتقرير يقول ذلك
     await openFile("ب.م");
     const clean = editorText();
