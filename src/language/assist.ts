@@ -4,7 +4,7 @@ import { syntaxTree } from "@codemirror/language";
 import { EditorState, Extension, StateField } from "@codemirror/state";
 import { EditorView, Tooltip, hoverTooltip, showTooltip } from "@codemirror/view";
 import { BuiltinInfo, LanguageTables } from "./info";
-import { buildOutline, expressionBefore, structOf, typeOfExpression } from "./outline";
+import { Outline, buildOutline, expressionBefore, structOf, typeOfExpression } from "./outline";
 
 const SKIP_NODES = new Set(["langString", "langEscape", "langCharacter", "langComment"]);
 
@@ -104,13 +104,79 @@ export function snippetCompletions(tables: LanguageTables): Completion[] {
   );
 }
 
-export type CompletionPlace = "type" | "member" | "statement" | "general";
+export type CompletionPlace = "type" | "member" | "statement" | "import" | "general";
+
+/** وصف وحدة كما يطبعه المجمّع:  --list-module اسم --json  (العلني فقط). */
+export interface ModuleInfo {
+  module: string;
+  file: string;
+  standard: boolean;
+  functions: { name: string; usage: string; params: { name: string; type: string | null }[]; returns: string | null; summary: string; doc: string[]; line: number }[];
+  structs: { name: string; fields: { name: string; type: string | null; has_default: boolean }[]; summary: string; doc: string[]; line: number }[];
+  constants: { name: string; type: string | null; summary: string; doc: string[]; line: number }[];
+}
+
+export interface ModuleCandidate {
+  spec: string;
+  module: string;
+  file: string;
+}
+
+/** ما يسأل عنه الإكمالُ المجمّعَ (عبر الخلفية): وصف وحدة مستوردة، والوحدات المتاحة للاستيراد. */
+export interface ModuleServices {
+  /** spec كما كُتب بعد كلمة الاستيراد بلا تنصيص؛ null إن لم يجدها المجمّع. */
+  moduleInfo: (spec: string) => Promise<ModuleInfo | null>;
+  availableModules: () => Promise<ModuleCandidate[]>;
+}
+
+const docText = (summary: string, doc: string[], fallback: string) => [summary, ...doc.filter((d) => d !== summary)].join("\n").trim() || fallback;
+
+/** أعضاء الوحدة كاقتراحات؛ onlyTypes في موضع النوع (وحدة.هيكل). */
+export function moduleMembers(info: ModuleInfo, onlyTypes: boolean): Completion[] {
+  const from = `من الوحدة ${info.module}`;
+  const structs: Completion[] = info.structs.map((s) => ({
+    label: s.name, type: "class",
+    detail: `هيكل (${s.fields.map((f) => (f.type ? `${f.name} ${f.type}` : f.name)).join(", ")})`,
+    info: docText(s.summary, s.doc, from),
+  }));
+  if (onlyTypes) return structs;
+  const functions: Completion[] = info.functions.map((f) => ({
+    label: f.name, type: "function", detail: f.returns ? `← ${f.returns}` : "داله",
+    info: docText(f.summary, f.doc, from) + `\n${f.usage}`, apply: f.name + "(",
+  }));
+  const constants: Completion[] = info.constants.map((c) => ({
+    label: c.name, type: "constant", detail: c.type ? `ثابت ${c.type}` : "ثابت", info: docText(c.summary, c.doc, from),
+  }));
+  return [...functions, ...structs, ...constants];
+}
+
+/** يضيف إلى مخطط الملف هياكل الوحدات المستوردة ودوالها: باسمها المؤهَّل دائماً، وباسمها المباشر ما لم يحجبه الملف. */
+export function extendOutline(outline: Outline, modules: Map<string, ModuleInfo>): Outline {
+  const structs = new Map(outline.structs);
+  const functions = new Map(outline.functions);
+  for (const [module, info] of modules) {
+    for (const s of info.structs) {
+      const fields = s.fields.map((f) => ({ name: f.name, type: f.type }));
+      structs.set(`${module}.${s.name}`, { name: `${module}.${s.name}`, fields });
+      if (!structs.has(s.name)) structs.set(s.name, { name: s.name, fields });
+    }
+    for (const f of info.functions) {
+      const fn = { name: f.name, params: f.params, returns: f.returns };
+      functions.set(`${module}.${f.name}`, fn);
+      if (!functions.has(f.name)) functions.set(f.name, fn);
+    }
+  }
+  return { ...outline, structs, functions };
+}
 
 /** موضع الإكمال من نص السطر قبل الكلمة التي تُكتب (خارج النصوص والتعليقات). */
 export function completionPlace(before: string, tables: LanguageTables): CompletionPlace {
   const id = `${tables.identChars}+`;
   if (/\.[ \t]*$/.test(before) && !/\.\.[ \t]*$/.test(before)) return "member";
   if (before.trim() === "") return "statement";
+  // بعد كلمة الاستيراد: اسم الوحدة
+  const lead = new RegExp(`^[ \\t]*(${id})[ \\t]+$`).exec(before)?.[1];
+  if (lead && tables.importWords.has(lead)) return "import";
 
   const first = new RegExp(`^[ \\t]*(${id})`).exec(before)?.[1];
   const kw = first ? tables.keywords.get(first) : undefined;
@@ -152,17 +218,29 @@ export function completionPlace(before: string, tables: LanguageTables): Complet
   return "general";
 }
 
-export function completionSource(tables: LanguageTables) {
+export function completionSource(tables: LanguageTables, services?: ModuleServices) {
   const word = new RegExp(`${tables.identChars}*$`);
   const validFor = new RegExp(`^${tables.identChars}*$`);
   const staticOptions = languageCompletions(tables);
   const types = typeCompletions(tables);
   const snippets = snippetCompletions(tables);
+  const digit = /^[0-9\u0660-\u0669\u06F0-\u06F9]/;
 
-  return (context: CompletionContext): CompletionResult | null => {
+  /** وصف كل وحدة مستوردة في الملف (ما وجده المجمّع منها)، باسمها في الملف. */
+  const importedModules = async (outline: Outline): Promise<Map<string, ModuleInfo>> => {
+    const found = new Map<string, ModuleInfo>();
+    if (!services) return found;
+    await Promise.all(outline.imports.map(async (imp) => {
+      const info = await services.moduleInfo(imp.spec).catch(() => null);
+      if (info) found.set(imp.module, info);
+    }));
+    return found;
+  };
+
+  return async (context: CompletionContext): Promise<CompletionResult | null> => {
     const before = context.matchBefore(word);
     if (!before) return null;
-    if (/^[0-9٠-٩۰-۹]/.test(before.text)) return null;            // عدد لا اسم
+    if (digit.test(before.text)) return null;            // عدد لا اسم
     if (insideTextOrComment(context.state, context.pos)) return null;
     const line = context.state.doc.lineAt(before.from);
     const lineBefore = line.text.slice(0, before.from - line.from);
@@ -170,12 +248,32 @@ export function completionSource(tables: LanguageTables) {
     if (before.from === before.to && !context.explicit && place !== "member") return null;
 
     const text = context.state.doc.toString();
-    const outline = buildOutline(text, tables);
+    const local = buildOutline(text, tables);
     const typed = before.text;
 
+    if (place === "import") {
+      const candidates = services ? await services.availableModules().catch(() => []) : [];
+      const options: Completion[] = candidates.map((c) => ({
+        label: c.spec.replace(/"/g, ""), type: "namespace", detail: c.file, apply: c.spec,
+      }));
+      return options.length ? { from: before.from, options, validFor } : null;
+    }
+
+    const modules = await importedModules(local);
+    if (context.aborted) return null;
+    const outline = extendOutline(local, modules);
+
     if (place === "member") {
-      const target = expressionBefore(lineBefore.replace(/\.[ \t]*$/, ""), tables);
-      if (target === "" || /^[0-9٠-٩۰-۹]/.test(target)) return null;
+      const beforeDot = lineBefore.replace(/\.[ \t]*$/, "");
+      const target = expressionBefore(beforeDot, tables);
+      if (target === "" || digit.test(target)) return null;
+      // وحدة مستوردة: أعضاؤها العلنية كما يصفها المجمّع؛ وفي موضع النوع هياكلها فقط (وحدة.هيكل)
+      const module = modules.get(target);
+      if (module) {
+        const inType = completionPlace(beforeDot.slice(0, beforeDot.length - target.length), tables) === "type";
+        const options = moduleMembers(module, inType);
+        return options.length ? { from: before.from, options, validFor } : null;
+      }
       const struct = structOf(typeOfExpression(target, outline, tables), outline);
       const options: Completion[] = [];
       if (struct) {
@@ -185,7 +283,7 @@ export function completionSource(tables: LanguageTables) {
       } else {
         // تعذّر استنباط النوع: حقول كل هياكل الملف
         const seen = new Set<string>();
-        for (const s of outline.structs.values()) {
+        for (const s of local.structs.values()) {
           for (const f of s.fields) {
             if (seen.has(f.name)) continue;
             seen.add(f.name);
@@ -196,21 +294,30 @@ export function completionSource(tables: LanguageTables) {
       return options.length ? { from: before.from, options, validFor } : null;
     }
 
+    // الوحدات المستوردة بأسمائها، وأعضاؤها العلنية (متاحة مباشرة بعد الاستيراد ما لم يحجبها الملف)
+    const moduleNames: Completion[] = [...modules.keys()].map((m) => ({ label: m, type: "namespace", detail: "وحدة مستوردة", boost: 1 }));
+
     if (place === "type") {
-      const structs: Completion[] = [...outline.structs.values()].map((s) => ({
+      const structs: Completion[] = [...local.structs.values()].map((s) => ({
         label: s.name, type: "class", detail: "هيكل", boost: 1,
       }));
-      return { from: before.from, options: [...structs, ...types], validFor };
+      const taken = new Set(structs.map((s) => s.label));
+      const imported = [...modules.values()].flatMap((m) => moduleMembers(m, true)).filter((o) => !taken.has(o.label) && taken.add(o.label));
+      return { from: before.from, options: [...structs, ...imported, ...moduleNames, ...types], validFor };
     }
 
-    const symbols = documentSymbols(text, tables, outline)
+    const symbols = documentSymbols(text, tables, local)
       // الاسم الذي يُكتب الآن لأول مرة ليس اقتراحاً
       .filter((s) => s.label !== typed || countOccurrences(text, typed) > 1);
     const taken = new Set(symbols.map((s) => s.label));
+    const imported = [...modules.values()].flatMap((m) => moduleMembers(m, false)).filter((o) => !taken.has(o.label) && taken.add(o.label));
+    for (const m of moduleNames) taken.add(m.label);
     return {
       from: before.from,
       options: [
         ...symbols,
+        ...imported,
+        ...moduleNames,
         ...staticOptions.filter((o) => !taken.has(o.label)),
         ...(place === "statement" ? snippets : []),
       ],

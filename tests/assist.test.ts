@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import { EditorState } from "@codemirror/state";
-import { completionPlace, completionSource, snippetCompletions } from "../src/language/assist";
+import { ModuleCandidate, ModuleInfo, ModuleServices, completionPlace, completionSource, snippetCompletions } from "../src/language/assist";
 import { endsWithColon } from "../src/language/indent";
 import { buildMode } from "../src/language/mode";
 import { buildOutline, expressionBefore, structOf, typeOfExpression } from "../src/language/outline";
-import { check, tables } from "./helpers";
+import { join } from "node:path";
+import { COMPILER_ROOT, check, compiler, tables } from "./helpers";
 
 const PROGRAM = [
   "هيكل نقطة:",
@@ -31,16 +32,16 @@ const PROGRAM = [
 ].join("\n");
 
 /** اقتراحات الإكمال عند موضع العلامة | في آخر سطر يُلحق بالبرنامج. */
-function complete(lastLine: string, explicit = false, program = PROGRAM): CompletionResult | null {
+function complete(lastLine: string, explicit = false, program = PROGRAM, services?: ModuleServices): Promise<CompletionResult | null> {
   const t = tables();
   const doc = program + lastLine.replace("|", "");
   const pos = program.length + lastLine.indexOf("|");
   const state = EditorState.create({ doc, extensions: [buildMode(t)] });
-  return completionSource(t)(new CompletionContext(state, pos, explicit)) as CompletionResult | null;
+  return completionSource(t, services)(new CompletionContext(state, pos, explicit));
 }
 const labels = (r: CompletionResult | null) => (r?.options ?? []).map((o) => o.label);
 
-test("المخطط: الهياكل وحقولها والدوال والمتغيرات بأنواعها", () => {
+test("المخطط: الهياكل وحقولها والدوال والمتغيرات بأنواعها", async () => {
   const o = buildOutline(PROGRAM, tables());
   assert.deepEqual([...o.structs.keys()], ["نقطة", "عقدة"]);
   assert.deepEqual(o.structs.get("عقدة")!.fields, [
@@ -56,7 +57,7 @@ test("المخطط: الهياكل وحقولها والدوال والمتغي�
   assert.ok(o.variables.has("عدّاد"), "اسم بتشكيل");
 });
 
-test("استنباط نوع التعبير قبل النقطة", () => {
+test("استنباط نوع التعبير قبل النقطة", async () => {
   const t = tables();
   const o = buildOutline(PROGRAM, t);
   const struct = (expr: string) => structOf(typeOfExpression(expr, o, t), o)?.name ?? null;
@@ -77,7 +78,7 @@ test("استنباط نوع التعبير قبل النقطة", () => {
   assert.equal(expressionBefore("ا + ب.ج", t), "ب.ج");
 });
 
-test("موضع الإكمال", () => {
+test("موضع الإكمال", async () => {
   const t = tables();
   assert.equal(completionPlace("", t), "statement");
   assert.equal(completionPlace("    ", t), "statement");
@@ -97,38 +98,38 @@ test("موضع الإكمال", () => {
   assert.equal(completionPlace("اطبع(س ", t), "general");
   for (const w of t.constWords) assert.equal(completionPlace(`${w} حد `, t), "type");
   for (const kw of t.info.keywords) {
-    if (!kw.contextual && kw.word !== "_") assert.equal(completionPlace(`${kw.word} `, t), "general", kw.word);
+    if (!kw.contextual && kw.word !== "_") assert.equal(completionPlace(`${kw.word} `, t), t.importWords.has(kw.word) ? "import" : "general", kw.word);
   }
 });
 
-test("في موضع النوع: الأنواع وأسماء هياكل الملف فقط", () => {
+test("في موضع النوع: الأنواع وأسماء هياكل الملف فقط", async () => {
   const t = tables();
   const expected = new Set([...t.info.types.map((x) => x.word), "نقطة", "عقدة"]);
   for (const line of ["جديد_ م|", "    ج قائمة[|", "داله ف(ا |", "داله ف(ا عدد) |", "ف قاموس[نص, مؤ|"]) {
-    const got = labels(complete(line, true));
+    const got = labels(await complete(line, true));
     assert.deepEqual(new Set(got), expected, line);
   }
   // لا يُفتح تلقائياً قبل كتابة حرف
-  assert.equal(complete("جديد_ |", false), null);
+  assert.equal(await complete("جديد_ |", false), null);
 });
 
-test("بعد النقطة: حقول الهيكل أو ما يشير إليه المؤشر", () => {
-  assert.deepEqual(labels(complete("اطبع(ن.|")), ["س", "ص"]);
-  assert.deepEqual(labels(complete("م.|")), ["قيمة", "موقع", "التالي", "ابناء"]);
-  assert.deepEqual(labels(complete("م.التالي.مو|")), ["قيمة", "موقع", "التالي", "ابناء"]);
-  assert.deepEqual(labels(complete("محتوى(م).|")), ["قيمة", "موقع", "التالي", "ابناء"]);
-  assert.deepEqual(labels(complete("نقاط[0].|")), ["س", "ص"]);
-  assert.deepEqual(labels(complete("س = م.موقع.|")), ["س", "ص"]);
+test("بعد النقطة: حقول الهيكل أو ما يشير إليه المؤشر", async () => {
+  assert.deepEqual(labels(await complete("اطبع(ن.|")), ["س", "ص"]);
+  assert.deepEqual(labels(await complete("م.|")), ["قيمة", "موقع", "التالي", "ابناء"]);
+  assert.deepEqual(labels(await complete("م.التالي.مو|")), ["قيمة", "موقع", "التالي", "ابناء"]);
+  assert.deepEqual(labels(await complete("محتوى(م).|")), ["قيمة", "موقع", "التالي", "ابناء"]);
+  assert.deepEqual(labels(await complete("نقاط[0].|")), ["س", "ص"]);
+  assert.deepEqual(labels(await complete("س = م.موقع.|")), ["س", "ص"]);
   // نوع غير معروف: حقول كل الهياكل بلا تكرار
-  assert.deepEqual(labels(complete("مجهول.|")), ["س", "ص", "قيمة", "موقع", "التالي", "ابناء"]);
+  assert.deepEqual(labels(await complete("مجهول.|")), ["س", "ص", "قيمة", "موقع", "التالي", "ابناء"]);
   // العدد الكسري والدمج ليسا وصولاً إلى حقل
-  assert.equal(complete("س = 3.|"), null);
-  assert.ok(labels(complete("س = ن ..|", true)).includes(tables().info.builtins[0].name), "بعد .. إكمال عام لا حقول");
+  assert.equal(await complete("س = 3.|"), null);
+  assert.ok(labels(await complete("س = ن ..|", true)).includes(tables().info.builtins[0].name), "بعد .. إكمال عام لا حقول");
 });
 
-test("الإكمال العام: كل كلمات المجمّع وأسماء الملف", () => {
+test("الإكمال العام: كل كلمات المجمّع وأسماء الملف", async () => {
   const t = tables();
-  const got = new Set(labels(complete("س = |", true)));
+  const got = new Set(labels(await complete("س = |", true)));
   for (const kw of t.info.keywords) if (kw.word !== "_") assert.ok(got.has(kw.word), kw.word);
   for (const c of t.info.compound_keywords) assert.ok(got.has(c.words), c.words);
   for (const x of t.info.types) assert.ok(got.has(x.word), x.word);
@@ -136,17 +137,17 @@ test("الإكمال العام: كل كلمات المجمّع وأسماء ا�
   for (const b of t.info.builtins) assert.ok(got.has(b.name), b.name);
   for (const name of ["نقطة", "عقدة", "ابحث", "ن", "م", "نقاط", "فريق", "عنصر", "عدّاد", "ق", "حد"]) assert.ok(got.has(name), name);
   // لا إكمال داخل نص أو تعليق
-  assert.equal(complete('س = "نص ا|', true), null);
-  assert.equal(complete("# تعليق ا|", true), null);
+  assert.equal(await complete('س = "نص ا|', true), null);
+  assert.equal(await complete("# تعليق ا|", true), null);
 });
 
-test("القوالب: في أول الجملة فقط، وكل قالب برنامج يقبله المجمّع", () => {
+test("القوالب: في أول الجملة فقط، وكل قالب برنامج يقبله المجمّع", async () => {
   const t = tables();
   const snippets = snippetCompletions(t);
   assert.ok(snippets.length >= 5, "هيكل، داله، مؤشر، حلقة، حالات");
-  const atStart = complete("هي|")!.options.filter((o) => o.detail === "قالب").map((o) => o.label);
+  const atStart = (await complete("هي|"))!.options.filter((o) => o.detail === "قالب").map((o) => o.label);
   assert.deepEqual(atStart, snippets.map((s) => s.label));
-  assert.deepEqual(complete("س = هي|")!.options.filter((o) => o.detail === "قالب"), []);
+  assert.deepEqual((await complete("س = هي|"))!.options.filter((o) => o.detail === "قالب"), []);
   for (const s of snippets) {
     // نص القالب بعد ملء مواضعه بأسمائها المقترحة (كما يُعرض في وصفه) يجب أن يكون صيغة صالحة
     const body = String(s.info).split("\n").slice(1).map((line) => (line.trim() === "" ? "    اطبع(1)" : line)).join("\n");
@@ -155,7 +156,7 @@ test("القوالب: في أول الجملة فقط، وكل قالب برنا
   }
 });
 
-test("الإزاحة التلقائية: بعد كل سطر ينتهي بنقطتين", () => {
+test("الإزاحة التلقائية: بعد كل سطر ينتهي بنقطتين", async () => {
   const comment = tables().info.comment;
   for (const line of ["هيكل نقطة:", "داله ف(ا عدد) قائمة[عدد]:", "اذا س > 1:   # تعليق", "حالات ح:", "    حاله 'ا' او 'ب':", "غير ذلك:", "لكل ع في مدى(3):"]) {
     assert.equal(endsWithColon(line, comment), true, line);
@@ -163,4 +164,80 @@ test("الإزاحة التلقائية: بعد كل سطر ينتهي بنقط�
   for (const line of ['اطبع("نص:")', "د = {1: 2}", "س = 1 # ملاحظة:", "ق قائمة[نص]"]) {
     assert.equal(endsWithColon(line, comment), false, line);
   }
+});
+
+// ---------------------------------------------------------------- الوحدات (من ملفات القبول في المجمّع)
+
+const MULTI = join(COMPILER_ROOT, "my_compiler", "tests", "programs", "متعدد");
+
+/** الخدمتان كما تقدّمهما الخلفية، من المجمّع الحي في مجلد ملفات القبول. */
+const services: ModuleServices = {
+  moduleInfo: async (spec) => {
+    const r = compiler(["--list-module", spec, "--json"], "", MULTI);
+    return r.code === 0 ? (JSON.parse(r.stdout) as ModuleInfo) : null;
+  },
+  availableModules: async (): Promise<ModuleCandidate[]> => [
+    { spec: "مكتبه", module: "مكتبه", file: "مكتبه.م" },
+    { spec: '"ادوات/هندسة"', module: "هندسة", file: "ادوات/هندسة.م" },
+  ],
+};
+const withModules = (program: string, lastLine: string, explicit = false) => complete(lastLine, explicit, program, services);
+
+test("المخطط: أسطر الاستيراد بأسمائها، و«خاص» قبل تعريف", () => {
+  const o = buildOutline('استورد مكتبه\nاستورد "ادوات/هندسة.م" باسم ه\nاستورد شكل1 باسم ش\nخاص داله مساعدة(س عدد) عدد:\n    ارجع س\nخاص ثابت حد عدد = 9\nخاص = 5\n', tables());
+  assert.deepEqual(o.imports, [
+    { module: "مكتبه", spec: "مكتبه", quoted: false },
+    { module: "ه", spec: "ادوات/هندسة.م", quoted: true },
+    { module: "ش", spec: "شكل1", quoted: false },
+  ]);
+  assert.ok(o.functions.has("مساعدة"));
+  assert.equal(o.variables.get("حد")?.kind, "constant");
+  assert.equal(o.variables.get("خاص")?.kind, "variable");
+});
+
+test("بعد «وحدة.»: أعضاؤها العلنية من --list-module، دون الخاص", async () => {
+  const members = labels(await withModules("استورد اسرار\n", "س = اسرار.|"));
+  const info = (await services.moduleInfo("اسرار"))!;
+  const expected = [...info.functions, ...info.structs, ...info.constants].map((m) => m.name);
+  assert.deepEqual(members.sort(), expected.sort());
+  assert.ok(members.includes("علنية") && members.includes("حد_علني"), String(members));
+  for (const hidden of ["مساعدة", "حد_سري", "داخلي"]) assert.equal(members.includes(hidden), false, hidden);
+  // بالاسم البديل، وبالمسار المقتبس
+  assert.deepEqual(labels(await withModules('استورد "ادوات/هندسة.م" باسم ه\n', "اطبع(ه.|")).sort(), ["مساحة", "محيط", "مستطيل"].sort());
+  assert.deepEqual(labels(await withModules('استورد "ادوات/هندسة"\n', "م = هندسة.مس|")).sort(), ["مساحة", "محيط", "مستطيل"].sort());
+  // وحدة لم تُستورد: لا أعضاء؛ ومتغير عادي بالاسم نفسه يبقى إكمال حقول
+  assert.equal(await withModules("س = 1\n", "اسرار.|"), null);
+});
+
+test("النوع المؤهَّل «وحدة.هيكل» في موضع النوع: هياكل الوحدة فقط", async () => {
+  const program = "استورد شكل1\nاستورد شكل2\n";
+  assert.deepEqual(labels(await withModules(program, "ب شكل2.|")), ["نقطة"]);
+  assert.deepEqual(labels(await withModules(program, "نقاط قائمة[شكل1.|")), ["نقطة"]);
+  assert.deepEqual(labels(await withModules(program, "داله ف(ق شكل1.|")), ["نقطة"]);
+  // في موضع النوع بلا نقطة: الأنواع، وهياكل الوحدات، وأسماء الوحدات نفسها
+  const inType = labels(await withModules(program, "ب |", true));
+  for (const name of ["شكل1", "شكل2", "نقطة", ...tables().info.types.map((t) => t.word)]) assert.ok(inType.includes(name), name);
+  // خارج موضع النوع: دوال الوحدة أيضاً
+  assert.ok(labels(await withModules(program, "س = شكل1.|")).includes("مجموع"));
+});
+
+test("حقول هيكل مستورد بعد النقطة، والأسماء المستوردة في الإكمال العام", async () => {
+  const program = 'استورد "ادوات/هندسة"\nاستورد شكل1\nم = مستطيل(3, 4)\nن = شكل1.نقطة(1, 2)\nق قائمة[شكل1.نقطة] = [ن]\n';
+  assert.deepEqual(labels(await withModules(program, "اطبع(م.|")), ["عرض", "ارتفاع"]);
+  assert.deepEqual(labels(await withModules(program, "اطبع(ن.|")), ["س", "ص"]);
+  assert.deepEqual(labels(await withModules(program, "اطبع(ق[0].|")), ["س", "ص"]);
+  assert.deepEqual(labels(await withModules(program, "اطبع(هندسة.مستطيل(1, 2).|")), ["عرض", "ارتفاع"]);
+  const general = labels(await withModules(program, "س = |", true));
+  for (const name of ["هندسة", "شكل1", "مساحة", "محيط", "مستطيل", "مجموع"]) assert.ok(general.includes(name), name);
+});
+
+test("بعد كلمة الاستيراد: الوحدات المتاحة، بالاسم أو بالمسار المقتبس", async () => {
+  const t = tables();
+  for (const imp of t.importWords) {
+    assert.equal(completionPlace(`${imp} `, t), "import");
+    const result = await withModules("", `${imp} |`, true);
+    assert.deepEqual(result!.options.map((o) => [o.label, o.apply]), [["مكتبه", "مكتبه"], ["ادوات/هندسة", '"ادوات/هندسة"']]);
+    assert.equal(completionPlace(`س = ${imp} `, t), "general");
+  }
+  assert.equal(await complete("استورد |", true), null, "بلا خدمات: لا اقتراح");
 });

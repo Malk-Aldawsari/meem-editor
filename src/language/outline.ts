@@ -30,10 +30,19 @@ export interface VariableInfo {
   iterable: string | null;
 }
 
+export interface ImportInfo {
+  /** الاسم الذي تُعرف به الوحدة في الملف: الاسم البديل إن وُجد، وإلا اسم الملف بلا مجلدات ولا امتداد. */
+  module: string;
+  /** ما كُتب بعد كلمة الاستيراد، بلا علامتي التنصيص (اسم، أو مسار نسبي). */
+  spec: string;
+  quoted: boolean;
+}
+
 export interface Outline {
   structs: Map<string, StructInfo>;
   functions: Map<string, FunctionInfo>;
   variables: Map<string, VariableInfo>;
+  imports: ImportInfo[];
 }
 
 const OPEN = "([{";
@@ -115,9 +124,11 @@ export function elementType(type: string | null): string | null {
 export function buildOutline(text: string, tables: LanguageTables): Outline {
   const id = `${tables.identChars}+`;
   const leadingWord = new RegExp(`^(${id})`);
-  const typeAtStart = new RegExp(`^(${id})[ \\t]*`);
+  const typeAtStart = new RegExp(`^(${id}(?:\\.${id})?)[ \\t]*`);       // اسم، أو مؤهَّل بوحدته: شكل1.نقطة
   const comment = tables.info.comment;
-  const outline: Outline = { structs: new Map(), functions: new Map(), variables: new Map() };
+  const outline: Outline = { structs: new Map(), functions: new Map(), variables: new Map(), imports: [] };
+  const extension = tables.info.file_extension ?? "";
+  const quote = tables.info.string.quote;
 
   /** يقرأ نوعاً من أول النص (اسم ثم وسائط اختيارية بين قوسين مربعين) ويرجعه مع الباقي. */
   const readType = (source: string): [string | null, string] => {
@@ -162,9 +173,39 @@ export function buildOutline(text: string, tables: LanguageTables): Outline {
     }
     struct = null;
 
-    const first = leadingWord.exec(rest)?.[1];
+    let first = leadingWord.exec(rest)?.[1];
     if (!first) continue;
-    const afterFirst = rest.slice(first.length).trim();
+    let afterFirst = rest.slice(first.length).trim();
+
+    // استورد مكتبه [باسم م]   أو   استورد "ادوات/نصوص" [باسم ن]
+    if (tables.importWords.has(first)) {
+      let spec: string;
+      let tail: string;
+      const quoted = afterFirst.startsWith(quote);
+      if (quoted) {
+        const close = afterFirst.indexOf(quote, 1);
+        if (close < 0) continue;
+        spec = afterFirst.slice(1, close);
+        tail = afterFirst.slice(close + 1).trim();
+      } else {
+        spec = leadingWord.exec(afterFirst)?.[1] ?? "";
+        tail = afterFirst.slice(spec.length).trim();
+      }
+      if (spec === "") continue;
+      const aliasWord = leadingWord.exec(tail)?.[1];
+      const alias = aliasWord && tables.aliasWords.has(aliasWord) ? leadingWord.exec(tail.slice(aliasWord.length).trim())?.[1] : undefined;
+      const base = spec.slice(spec.lastIndexOf("/") + 1);
+      const module = alias ?? (extension && base.endsWith(extension) ? base.slice(0, -extension.length) : base);
+      outline.imports.push({ module, spec, quoted });
+      continue;
+    }
+    // «خاص» قبل تعريف: التعريف نفسه كأي تعريف في الملف
+    const afterWord = leadingWord.exec(afterFirst)?.[1];
+    if (tables.modifierWords.has(first) && afterWord && (tables.definitionWords.has(afterWord) || tables.constWords.has(afterWord))) {
+      rest = afterFirst;
+      first = afterWord;
+      afterFirst = rest.slice(first.length).trim();
+    }
 
     if (tables.definitionWords.has(first)) {
       const name = leadingWord.exec(afterFirst)?.[1];
@@ -260,10 +301,17 @@ export function structOf(type: string | null, outline: Outline): StructInfo | nu
 export function typeOfExpression(expr: string, outline: Outline, tables: LanguageTables, depth = 0): string | null {
   const source = expr.trim();
   if (depth > 8 || source === "") return null;
-  const name = new RegExp(`^${tables.identChars}+`).exec(source)?.[0];
+  let name = new RegExp(`^${tables.identChars}+`).exec(source)?.[0];
   if (!name) return null;
   let rest = source.slice(name.length).trim();
   let type: string | null = null;
+  // عضو وحدة مستوردة: مكتبه.دالة(...) أو شكل1.نقطة(...) — يُبحث عنه باسمه المؤهَّل
+  if (outline.imports.some((imp) => imp.module === name)) {
+    const member = new RegExp(`^\\.[ \\t]*(${tables.identChars}+)`).exec(rest);
+    if (!member) return null;
+    name = `${name}.${member[1]}`;
+    rest = rest.slice(member[0].length).trim();
+  }
 
   if (rest.startsWith("(")) {
     const close = matchingClose(rest, 0);
