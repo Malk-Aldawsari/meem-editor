@@ -4,6 +4,7 @@
 mod files;
 mod language;
 mod options;
+mod overlay;
 mod runner;
 mod settings;
 
@@ -19,6 +20,8 @@ use settings::Settings;
 pub struct AppState {
     pub settings: Mutex<Settings>,
     pub run: RunSlot,
+    /// نسخة الظل المؤقتة لملفات المشروع (للفحص مع المحتوى غير المحفوظ).
+    pub overlay: Mutex<overlay::Overlay>,
     /// هل في الواجهة تعديلات غير محفوظة؟ (تحدّثها الواجهة؛ تُفحص عند طلب إغلاق النافذة)
     pub dirty: AtomicBool,
     pub allow_close: AtomicBool,
@@ -55,6 +58,7 @@ fn main() {
             app.manage(AppState {
                 settings: Mutex::new(loaded),
                 run: RunSlot::default(),
+                overlay: Mutex::new(overlay::Overlay::default()),
                 dirty: AtomicBool::new(false),
                 allow_close: AtomicBool::new(false),
             });
@@ -80,6 +84,8 @@ fn main() {
             language::check_code,
             language::compiler_options,
             language::fix_code,
+            language::module_info,
+            language::available_modules,
             files::list_files,
             files::read_file,
             files::save_file,
@@ -99,6 +105,7 @@ fn main() {
         if let RunEvent::Exit = event {
             // لا نترك برنامج المستخدم يتيماً بعد إغلاق المحرر
             app_handle.state::<AppState>().run.kill_running("closed");
+            app_handle.state::<AppState>().overlay.lock().unwrap().clear();
         }
     });
 }
