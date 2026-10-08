@@ -28,6 +28,30 @@ export interface Settings {
   compiler_root: string | null;
   interpreter: string | null;
   timeout_secs: number;
+  /** اختيار المستخدم الصريح لكل خيار تشغيل (--strict ...)؛ ما لم يُذكر يأخذ افتراضه. */
+  run_flags: Record<string, boolean>;
+  /** وسائط إضافية حرة تُلحق بأمر التشغيل. */
+  extra_args: string;
+  /** "dev" تطوير (الافتراضي) أو "final" نهائي (بلا خيارات التطوير). */
+  run_profile: string;
+}
+
+/** خيار تشغيل يعلن عنه المجمّع الحالي في نص مساعدته. */
+export interface CompilerOption {
+  flag: string;
+  description: string;
+  /** خيار تطوير: مفعّل افتراضياً في وضع «تطوير» ولا يُمرَّر في «نهائي». */
+  dev_only: boolean;
+}
+
+export interface RunOptions {
+  options: CompilerOption[];
+  effective: string[];
+}
+
+export interface RunStarted {
+  run_id: number;
+  args: string[];
 }
 
 export interface EnvInfo {

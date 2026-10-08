@@ -8,8 +8,8 @@ import { Terminal } from "./components/Terminal";
 import { StatusBar } from "./components/StatusBar";
 import { Modal } from "./components/Modal";
 import {
-  Doc, EnvInfo, ExitEvent, FileEntry, LoadedFile, OutputBlock, OutputEvent, RunStatus, SaveResult, Segment,
-  SegmentKind, Settings, isDirty, validateFileName,
+  CompilerOption, Doc, EnvInfo, ExitEvent, FileEntry, LoadedFile, OutputBlock, OutputEvent, RunOptions, RunStarted,
+  RunStatus, SaveResult, Segment, SegmentKind, Settings, isDirty, validateFileName,
 } from "./types";
 import { EMPTY_LANGUAGE, LanguageInfo, LanguageTables, buildTables } from "./language/info";
 import { CheckResult, CompilerDiagnostic, parseTextDiagnostics } from "./language/diagnostics";
@@ -320,7 +320,8 @@ export default function App() {
     setStatus(RUNNING);
     setStdinOpen(true);
     try {
-      await invoke<number>("run_start", { name, presetInput: preset });
+      const started = await invoke<RunStarted>("run_start", { name, presetInput: preset });
+      if (started.args.length) pushOutput("system", `⚙ خيارات التشغيل: ${started.args.join(" ")}\n`);
       if (preset) {
         const lines = preset.split("\n").length - (preset.endsWith("\n") ? 1 : 0);
         pushOutput("system", `⌨ أُرسل الإدخال الجاهز (${lines} سطر)\n`);
@@ -421,6 +422,8 @@ export default function App() {
   // الفحص أثناء الكتابة: بعد توقف ثانية يُفحص محتوى المحرر (دون حفظ ولا تنفيذ) وتُحدَّث العلامات
   const checkName = activeDoc?.name ?? null;
   const checkContent = activeDoc?.content ?? "";
+  // الفحص يتبع خيار --strict: تغييره في الإعدادات يعيد الفحص
+  const strictCheck = Boolean(settings?.run_flags?.["--strict"]);
   useEffect(() => {
     if (!checkName || !supportsCheck) return;
     const seq = ++checkSeq.current;
@@ -434,7 +437,7 @@ export default function App() {
       }
     }, CHECK_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [checkName, checkContent, supportsCheck]);
+  }, [checkName, checkContent, supportsCheck, strictCheck]);
 
   /** النقر على «سطر N:M» في المخرجات: يفتح ملف التشغيل إن لزم وينقل المؤشر إلى الموضع. */
   const jumpToLocation = (line: number, column: number) => {
@@ -789,8 +792,24 @@ interface SettingsModalProps {
 function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: SettingsModalProps) {
   const [timeoutText, setTimeoutText] = useState(String(settings.timeout_secs));
   const [interpreter, setInterpreter] = useState(settings.interpreter ?? "");
+  const [profile, setProfile] = useState(settings.run_profile === "final" ? "final" : "dev");
+  const [flags, setFlags] = useState<Record<string, boolean>>(settings.run_flags ?? {});
+  const [extraArgs, setExtraArgs] = useState(settings.extra_args ?? "");
+  /** خيارات المجمّع الحالي: تُسأل عنها كل مرة تُفتح الإعدادات (null = لم تصل بعد). */
+  const [options, setOptions] = useState<CompilerOption[] | null>(null);
+  const [optionsError, setOptionsError] = useState<string | null>(null);
   const timeout = Number(timeoutText);
   const timeoutValid = Number.isInteger(timeout) && timeout >= 0;
+
+  useEffect(() => {
+    let alive = true;
+    invoke<RunOptions>("compiler_options")
+      .then((r) => alive && setOptions(r.options))
+      .catch((err) => alive && (setOptions([]), setOptionsError(String(err))));
+    return () => { alive = false; };
+  }, []);
+
+  const isOn = (o: CompilerOption) => (o.dev_only && profile === "final" ? false : flags[o.flag] ?? o.dev_only);
 
   return (
     <Modal
@@ -800,7 +819,10 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
       actions={[
         {
           label: "حفظ", kind: "primary", testId: "settings-save", disabled: !timeoutValid,
-          onClick: () => onSave({ ...settings, timeout_secs: timeout, interpreter: interpreter.trim() || null }),
+          onClick: () => onSave({
+            ...settings, timeout_secs: timeout, interpreter: interpreter.trim() || null,
+            run_profile: profile, run_flags: flags, extra_args: extraArgs.trim(),
+          }),
         },
         { label: "إلغاء", onClick: onCancel },
       ]}
@@ -817,6 +839,44 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
         value={timeoutText} onChange={(e) => setTimeoutText(e.target.value)} data-testid="settings-timeout"
       />
       {!timeoutValid && <p className="field-error">اكتب عدداً صحيحاً غير سالب.</p>}
+
+      <label className="field-label" htmlFor="set-profile">وضع التشغيل:</label>
+      <select
+        id="set-profile" className="field-input" value={profile}
+        onChange={(e) => setProfile(e.target.value)} data-testid="settings-profile"
+      >
+        <option value="dev">تطوير (مع خيارات الكشف إن دعمها المجمّع)</option>
+        <option value="final">نهائي (بلا خيارات التطوير)</option>
+      </select>
+
+      <label className="field-label">خيارات المجمّع عند التشغيل:</label>
+      <div className="option-list" data-testid="settings-options">
+        {options === null && <p className="field-hint">يُسأل المجمّع عن خياراته…</p>}
+        {options?.length === 0 && (
+          <p className="field-hint">{optionsError ?? "المجمّع في هذا المشروع لا يعلن عن خيارات تشغيل."}</p>
+        )}
+        {options?.map((o) => (
+          <label key={o.flag} className="option-item" title={o.description}>
+            <input
+              type="checkbox" checked={isOn(o)} disabled={o.dev_only && profile === "final"}
+              onChange={(e) => setFlags((prev) => ({ ...prev, [o.flag]: e.target.checked }))}
+              data-testid={`settings-flag-${o.flag}`}
+            />
+            <code dir="ltr">{o.flag}</code>
+            <span className="option-text">
+              {o.description}
+              {o.dev_only && (profile === "final" ? " — لا يُمرَّر في الوضع النهائي" : " — خيار تطوير، مفعّل افتراضياً")}
+            </span>
+          </label>
+        ))}
+      </div>
+      <p className="field-hint">القائمة من نص مساعدة المجمّع نفسه؛ خيار جديد فيه يظهر هنا تلقائياً.</p>
+
+      <label className="field-label" htmlFor="set-extra">وسائط إضافية (تُلحق بأمر التشغيل كما هي):</label>
+      <input
+        id="set-extra" className="field-input" dir="ltr" value={extraArgs}
+        onChange={(e) => setExtraArgs(e.target.value)} placeholder="--اسم-الخيار ..." data-testid="settings-extra"
+      />
 
       <label className="field-label" htmlFor="set-python">مفسّر بايثون (اتركه فارغاً للاكتشاف التلقائي):</label>
       <input

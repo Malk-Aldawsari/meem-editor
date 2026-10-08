@@ -419,3 +419,12 @@ body, #root {
 .cm-diagnostic-error { border-inline-start: 4px solid #f44747; border-left: none; }
 .cm-diagnostic-warning { border-inline-start: 4px solid #e2b93d; border-left: none; }
 .cm-diagnostic-info { border-inline-start: 4px solid #6cb6ff; border-left: none; }
+
+/* خيارات المجمّع في نافذة الإعدادات */
+.option-list { display: flex; flex-direction: column; gap: 6px; max-height: 190px; overflow-y: auto; margin: 4px 0; }
+.option-item { display: flex; align-items: baseline; gap: 8px; cursor: pointer; font-size: 13px; }
+.option-item code { color: #dcdcaa; flex-shrink: 0; }
+.option-item input:disabled ~ * { opacity: 0.5; }
+.option-text { color: #b0b0b0; }
+.modal { max-height: 90vh; display: flex; flex-direction: column; }
+.modal-body { overflow-y: auto; }

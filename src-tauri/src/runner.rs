@@ -15,6 +15,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::files::source_path;
+use crate::language::discover_options;
+use crate::options;
 use crate::settings::resolve_interpreter;
 use crate::AppState;
 
@@ -222,6 +224,13 @@ fn pump_outputs(
     let _ = err_thread.join();
 }
 
+#[derive(Serialize)]
+pub struct RunStarted {
+    pub run_id: u64,
+    /// الخيارات والوسائط التي مُرّرت للمجمّع مع اسم الملف.
+    pub args: Vec<String>,
+}
+
 /// يبدأ تشغيل ملف محفوظ من مجلد المشروع ويرجع رقم التشغيل فوراً؛ المخرجات والنهاية تصل كأحداث.
 #[tauri::command(async)]
 pub fn run_start(
@@ -229,7 +238,7 @@ pub fn run_start(
     state: State<AppState>,
     name: String,
     preset_input: String,
-) -> Result<u64, String> {
+) -> Result<RunStarted, String> {
     let path = source_path(&state, &name)?;
     if !path.is_file() {
         return Err(format!("الملف '{name}' غير محفوظ على القرص"));
@@ -237,6 +246,10 @@ pub fn run_start(
     let settings = state.settings.lock().unwrap().clone();
     let project_dir = settings.project_path()?;
     let interpreter = resolve_interpreter(&settings)?;
+
+    // خيارات التشغيل: المفعّل في الإعدادات من بين ما يعلن عنه المجمّع الآن، ثم الوسائط الحرة
+    let flags = options::effective_flags(&settings, &discover_options(&settings)?);
+    let extra = options::extra_args(&settings)?;
 
     let mut slot = state.run.active.lock().unwrap();
     if slot.is_some() {
@@ -247,6 +260,8 @@ pub fn run_start(
     cmd.arg("-m")
         .arg("my_compiler.main")
         .arg(&name)
+        .args(&flags)
+        .args(&extra)
         .current_dir(&project_dir)
         .env("PYTHONUTF8", "1")
         .env("PYTHONUNBUFFERED", "1")
@@ -345,7 +360,7 @@ pub fn run_start(
         );
     });
 
-    Ok(run_id)
+    Ok(RunStarted { run_id, args: flags.into_iter().chain(extra).collect() })
 }
 
 #[tauri::command(async)]

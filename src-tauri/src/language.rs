@@ -7,10 +7,12 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use serde::Serialize;
 use serde_json::Value;
 use tauri::State;
 
 use crate::files::validate_name;
+use crate::options::{self, CompilerOption};
 use crate::settings::{resolve_interpreter, Settings};
 use crate::AppState;
 
@@ -30,6 +32,35 @@ fn compiler_command(settings: &Settings, args: &[&str]) -> Result<Command, Strin
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     Ok(cmd)
+}
+
+/// خيارات التشغيل التي يعلن عنها المجمّع الحالي في نص مساعدته (يطبعه حين يُشغَّل بلا ملف).
+/// تُكتشف في كل مرة: المجمّع يتطور، وخيار جديد فيه يظهر في المحرر دون تعديل المحرر.
+pub fn discover_options(settings: &Settings) -> Result<Vec<CompilerOption>, String> {
+    let output = compiler_command(settings, &[])?
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("تعذّر تشغيل المجمّع: {e}"))?;
+    let mut usage = String::from_utf8_lossy(&output.stdout).to_string();
+    usage.push('\n');
+    usage.push_str(&String::from_utf8_lossy(&output.stderr));
+    Ok(options::parse_options(&usage))
+}
+
+#[derive(Serialize)]
+pub struct RunOptions {
+    /// خيارات المجمّع المتاحة للتبديل (عدا ما يديره المحرر).
+    pub options: Vec<CompilerOption>,
+    /// ما سيُمرَّر عند التشغيل بالإعدادات الحالية.
+    pub effective: Vec<String>,
+}
+
+#[tauri::command]
+pub async fn compiler_options(state: State<'_, AppState>) -> Result<RunOptions, String> {
+    let settings = state.settings.lock().unwrap().clone();
+    let options = discover_options(&settings)?;
+    let effective = options::effective_flags(&settings, &options);
+    Ok(RunOptions { options, effective })
 }
 
 /// كلمات اللغة وأنواعها ومدمجاتها ومعاملاتها كما يصفها المجمّع (--list-keywords --json).
@@ -58,7 +89,14 @@ pub async fn language_info(state: State<'_, AppState>) -> Result<Value, String> 
 pub async fn check_code(state: State<'_, AppState>, name: String, content: String) -> Result<Value, String> {
     validate_name(&name)?;
     let settings = state.settings.lock().unwrap().clone();
-    let mut child = compiler_command(&settings, &["--check", "--json", "--stdin", &name])?
+    // الفحص يطابق التشغيل: مع --strict تظهر التحذيرات أخطاءً في المحرر كما ستمنع التنفيذ
+    let mut args = vec!["--check", "--json", "--stdin", name.as_str()];
+    let strict = settings.run_flags.get("--strict").copied().unwrap_or(false)
+        && discover_options(&settings).map(|o| o.iter().any(|x| x.flag == "--strict")).unwrap_or(false);
+    if strict {
+        args.push("--strict");
+    }
+    let mut child = compiler_command(&settings, &args)?
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

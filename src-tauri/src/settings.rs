@@ -1,5 +1,6 @@
 //! الإعدادات المحفوظة (مجلد المشروع، المفسّر، المهلة) واكتشاف بيئة بايثون.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -22,6 +23,12 @@ pub struct Settings {
     pub interpreter: Option<String>,
     /// مهلة التشغيل بالثواني؛ 0 = بلا مهلة.
     pub timeout_secs: u64,
+    /// اختيار المستخدم الصريح لكل خيار تشغيل يعلن عنه المجمّع (--strict ...)؛ ما لم يُذكر يأخذ افتراضه.
+    pub run_flags: BTreeMap<String, bool>,
+    /// وسائط إضافية حرة تُلحق بأمر التشغيل كما هي.
+    pub extra_args: String,
+    /// وضع التشغيل: "dev" (تطوير، الافتراضي) أو "final" (نهائي: بلا خيارات التطوير).
+    pub run_profile: String,
 }
 
 fn settings_path(app: &AppHandle) -> Option<PathBuf> {
@@ -58,6 +65,11 @@ pub fn get_settings(state: State<AppState>) -> Settings {
 pub fn set_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> Result<Settings, String> {
     let mut clean = settings;
     clean.interpreter = clean.interpreter.filter(|s| !s.trim().is_empty());
+    clean.extra_args = clean.extra_args.trim().to_string();
+    crate::options::extra_args(&clean)?;      // وسائط حرة غير صالحة تُرفض عند الحفظ لا عند التشغيل
+    if clean.run_profile != "final" {
+        clean.run_profile = "dev".into();
+    }
     persist(&app, &clean)?;
     *state.settings.lock().unwrap() = clean.clone();
     Ok(clean)
