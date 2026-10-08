@@ -431,3 +431,8 @@ body, #root {
 .option-text { color: #b0b0b0; }
 .modal { max-height: 90vh; display: flex; flex-direction: column; }
 .modal-body { overflow-y: auto; }
+
+/* زر الإصلاح حين في الملف تحذيرات، والإشعار متعدد الأسطر (تقرير الإصلاح) */
+.btn-fix { background-color: #9a6700; color: #ffffff; }
+.btn-fix:hover:not(:disabled) { background-color: #b57d00; }
+.notice span { white-space: pre-wrap; }

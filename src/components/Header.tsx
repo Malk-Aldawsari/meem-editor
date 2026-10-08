@@ -5,6 +5,11 @@ interface HeaderProps {
   dirty: boolean;
   hasProject: boolean;
   isRunning: boolean;
+  /** هل يدعم المجمّع الحالي --fix؟ وهل يجري إصلاح الآن؟ وكم تحذيراً في الملف المعروض؟ */
+  canFix: boolean;
+  fixing: boolean;
+  warnings: number;
+  onFix: () => void;
   onOpenFolder: () => void;
   onNewFile: () => void;
   onSave: () => void;
@@ -14,7 +19,7 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({
-  fileName, dirty, hasProject, isRunning,
+  fileName, dirty, hasProject, isRunning, canFix, fixing, warnings, onFix,
   onOpenFolder, onNewFile, onSave, onRun, onStop, onSettings,
 }) => (
   <header className="app-header">
@@ -27,6 +32,17 @@ export const Header: React.FC<HeaderProps> = ({
       <button className="btn btn-stop" onClick={onStop} data-testid="stop">■ إيقاف</button>
     ) : (
       <button className="btn btn-run" onClick={onRun} disabled={!fileName} data-testid="run">▶ تشغيل</button>
+    )}
+    {canFix && (
+      <button
+        className={`btn ${warnings > 0 ? "btn-fix" : "btn-quiet"}`}
+        onClick={onFix}
+        disabled={!fileName || fixing}
+        title="يحوّل الصيغ القديمة إلى الجديدة في المحرر (المجمّع --fix على نسخة مؤقتة). لا يُكتب شيء على القرص، و Ctrl+Z يتراجع."
+        data-testid="fix"
+      >
+        🛠 {fixing ? "جارٍ الإصلاح…" : "إصلاح الصيغة القديمة"}
+      </button>
     )}
     <span className="header-file" data-testid="header-file">
       {fileName ? (

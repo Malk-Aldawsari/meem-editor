@@ -8,7 +8,7 @@ import { Terminal } from "./components/Terminal";
 import { StatusBar } from "./components/StatusBar";
 import { Modal } from "./components/Modal";
 import {
-  CompilerOption, Doc, EnvInfo, ExitEvent, FileEntry, LoadedFile, OutputBlock, OutputEvent, RunOptions, RunStarted,
+  CompilerOption, Doc, EnvInfo, ExitEvent, FileEntry, FixResult, LoadedFile, OutputBlock, OutputEvent, RunOptions, RunStarted,
   RunStatus, SaveResult, Segment, SegmentKind, Settings, isDirty, validateFileName,
 } from "./types";
 import { EMPTY_LANGUAGE, LanguageInfo, LanguageTables, buildTables } from "./language/info";
@@ -95,6 +95,7 @@ export default function App() {
   const [stdinOpen, setStdinOpen] = useState(false);
   const [modal, setModal] = useState<ModalState | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [fixing, setFixing] = useState(false);
   /** جداول اللغة من المجمّع (فارغة إلى أن يصل الوصف). */
   const [tables, setTables] = useState<LanguageTables>(EMPTY_TABLES);
   /** نتيجة آخر فحص، مع الملف الذي تخصه. */
@@ -348,6 +349,38 @@ export default function App() {
     if (activeRef.current && !isRunning) void saveThen(activeRef.current, "run");
   };
 
+  // «إصلاح الصيغة القديمة»: المجمّع يصحّح نسخة مؤقتة من نص المحرر، والناتج يُطبَّق على المحرر
+  // كتعديل واحد (Ctrl+Z يلغيه). الملف على القرص لا يُمسّ؛ يبقى «غير محفوظ» حتى يحفظه المستخدم.
+  const handleFix = async () => {
+    const name = activeRef.current;
+    const view = editorRef.current?.view();
+    if (!name || !view || fixing) return;
+    const content = view.state.doc.toString();
+    setFixing(true);
+    try {
+      const result = await invoke<FixResult>("fix_code", { name, content });
+      const report = result.report.trim();
+      let outcome: string;
+      if (result.fixed === null) {
+        outcome = "لم يتغير شيء في المحرر.";
+      } else if (activeRef.current !== name || editorRef.current?.view()?.state.doc.toString() !== content) {
+        outcome = "تغيّر النص أثناء الإصلاح فلم يُطبَّق؛ أعد المحاولة.";
+      } else if (editorRef.current!.applyFix(result.fixed)) {
+        outcome = "طُبّق الإصلاح على المحرر: Ctrl+Z يتراجع عنه، والملف على القرص لم يتغير حتى تحفظ.";
+      } else {
+        outcome = "الناتج يطابق ما في المحرر.";
+      }
+      // التقرير (ما أُصلح وما تُرك، أو الأخطاء التي منعت الإصلاح) يُعرض في لوحة المخرجات
+      pushOutput("system", `\n🛠 إصلاح الصيغة القديمة — ${name}\n`);
+      if (report) pushOutput("stderr", report + "\n");
+      pushOutput("system", `ℹ ${outcome}\n`);
+    } catch (err) {
+      fail(err);
+    } finally {
+      setFixing(false);
+    }
+  };
+
   const handleStop = () => {
     invoke("run_stop").catch(fail);
   };
@@ -548,6 +581,10 @@ export default function App() {
             dirty={activeDoc ? isDirty(activeDoc) : false}
             hasProject={hasProject}
             isRunning={isRunning}
+            canFix={tables.info.features.includes("fix")}
+            fixing={fixing}
+            warnings={activeDoc && problems?.name === activeDoc.name ? problems.items.filter((p) => p.severity === "warning").length : 0}
+            onFix={() => void handleFix()}
             onOpenFolder={() => (anyDirty ? setModal({ type: "switch-project" }) : void pickFolder())}
             onNewFile={() => setModal({ type: "new-file" })}
             onSave={handleSave}

@@ -79,6 +79,7 @@ fn main() {
             language::language_info,
             language::check_code,
             language::compiler_options,
+            language::fix_code,
             files::list_files,
             files::read_file,
             files::save_file,

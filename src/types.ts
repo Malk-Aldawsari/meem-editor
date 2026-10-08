@@ -49,6 +49,13 @@ export interface RunOptions {
   effective: string[];
 }
 
+/** ناتج «إصلاح الصيغة القديمة» (المجمّع --fix على نسخة مؤقتة). */
+export interface FixResult {
+  fixed: string | null;
+  report: string;
+  code: number | null;
+}
+
 export interface RunStarted {
   run_id: number;
   args: string[];

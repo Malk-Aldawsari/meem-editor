@@ -9,6 +9,7 @@ import { buildMode, highlighting } from "../language/mode";
 import { indentation } from "../language/indent";
 import { assistance, completionSource } from "../language/assist";
 import { CompilerDiagnostic, positionOf, toEditorDiagnostics } from "../language/diagnostics";
+import { fixTransaction } from "../language/fix";
 
 // سجل التراجع يُحفظ مع حالة كل ملف ويُستعاد عند العودة إليه
 const stateFields = { history: historyField };
@@ -19,6 +20,8 @@ export interface CodeEditorHandle {
   view: () => EditorView | null;
   /** ينقل المؤشر إلى (سطر، عمود) كما يعدّهما المجمّع، ويُظهر الموضع. */
   jumpTo: (line: number, column: number) => void;
+  /** يستبدل النص بناتج الإصلاح في معاملة واحدة (تراجع واحد يلغيها)؛ false إن لم يتغير شيء. */
+  applyFix: (fixed: string) => boolean;
 }
 
 interface CodeEditorProps {
@@ -52,6 +55,14 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         const pos = positionOf(view.state.doc, line, column);
         view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "center" }) });
         view.focus();
+      },
+      applyFix: (fixed) => {
+        const view = cm.current?.view;
+        const spec = view && fixTransaction(view.state, fixed);
+        if (!view || !spec) return false;
+        view.dispatch(spec);
+        view.focus();
+        return true;
       },
     }));
 
