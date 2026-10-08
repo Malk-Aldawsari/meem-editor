@@ -98,3 +98,8 @@ export function parseTextDiagnostics(text: string): CompilerDiagnostic[] {
 
 /** مواضع «سطر N:M» في نص المخرجات، لجعلها روابط تنقل المؤشر. */
 export const LOCATION = /سطر (\d+):(\d+)/g;
+/**
+ * في رسائل المجمّع (stderr) يُقبل أيضاً «سطر N» بلا عمود: تقرير ‎--debug-mem‎ («سطر 6: مؤشر[عدد] × 1»)
+ * و«أُنشئت الخانة في السطر 4». لا يُطبَّق على مخرجات البرنامج نفسه، فقد يطبع المستخدم «سطر 1».
+ */
+export const LOCATION_LOOSE = /سطر (\d+)(?::(\d+))?/g;

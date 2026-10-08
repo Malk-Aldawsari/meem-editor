@@ -1,18 +1,18 @@
 import React, { memo, useEffect, useRef, useState } from "react";
 import { OutputBlock } from "../types";
-import { LOCATION } from "../language/diagnostics";
+import { LOCATION, LOCATION_LOOSE } from "../language/diagnostics";
 
 type Jump = (line: number, column: number) => void;
 
 /** نص المخرجات مع جعل «سطر N:M» (في رسائل المجمّع وأخطاء التشغيل) رابطاً ينقل المؤشر إليه. */
-function withLocationLinks(text: string, onJump: Jump): React.ReactNode[] {
+function withLocationLinks(text: string, onJump: Jump, loose: boolean): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
   let last = 0;
-  for (const m of text.matchAll(LOCATION)) {
+  for (const m of text.matchAll(loose ? LOCATION_LOOSE : LOCATION)) {
     const at = m.index ?? 0;
     if (at > last) parts.push(text.slice(last, at));
     const line = Number(m[1]);
-    const column = Number(m[2]);
+    const column = m[2] ? Number(m[2]) : 1;
     parts.push(
       <span
         key={at}
@@ -37,7 +37,7 @@ const Block = memo(({ block, onJump }: { block: OutputBlock; onJump: Jump }) => 
   <div className="out-block">
     {block.segs.map((s, i) => (
       <span key={i} className={`seg seg-${s.kind}`}>
-        {s.kind === "stdin" || s.kind === "system" ? s.text : withLocationLinks(s.text, onJump)}
+        {s.kind === "stdin" || s.kind === "system" ? s.text : withLocationLinks(s.text, onJump, s.kind === "stderr")}
       </span>
     ))}
   </div>

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { classifyExit, explainExit } from "../src/run/status";
-import { LOCATION } from "../src/language/diagnostics";
+import { LOCATION, LOCATION_LOOSE } from "../src/language/diagnostics";
 import { ExitEvent } from "../src/types";
 import { compiler } from "./helpers";
 
@@ -62,4 +62,14 @@ test("رموز خروج المجمّع الحقيقي وصيغة خطأ التش
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("روابط المواضع: «سطر N» بلا عمود تُقبل في رسائل المجمّع فقط", () => {
+  const find = (re: RegExp, text: string) => [...text.matchAll(re)].map((m) => [Number(m[1]), m[2] ? Number(m[2]) : 1]);
+  const report = "[ذاكرة] خانات لم تُحرَّر: 7 من 9 (88 بايت)\n  سطر 6: مؤشر[عدد] × 1\n  سطر 13: مؤشر[قائمة[عدد]] × 1";
+  assert.deepEqual(find(LOCATION_LOOSE, report), [[6, 1], [13, 1]]);
+  assert.deepEqual(find(LOCATION, report), []);
+  const double = "[خطأ تشغيل] سطر 8:1 - تحرير مزدوج: أُنشئت الخانة في السطر 4 وحُرّرت في السطر 6";
+  assert.deepEqual(find(LOCATION_LOOSE, double), [[8, 1], [4, 1], [6, 1]]);
+  assert.deepEqual(find(LOCATION, double), [[8, 1]]);
 });
