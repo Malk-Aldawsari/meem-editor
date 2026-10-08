@@ -42,6 +42,8 @@ export interface LanguageInfo {
   keywords: KeywordInfo[];
   compound_keywords: CompoundKeywordInfo[];
   types: { word: string; description: string }[];
+  /** صيغ الأنواع المركبة كما يصفها المجمّع، مثل: قائمة[نوع_العناصر] (قد تغيب في مجمّع قديم). */
+  type_forms?: { form: string; example: string }[];
   constants: { word: string; type: string; description: string }[];
   builtins: BuiltinInfo[];
   operators: { symbol: string; kind: string; description: string }[];
@@ -64,6 +66,21 @@ export interface LanguageTables {
   /** نمط الاسم: يمتد حتى فراغ أو أحد أحرف نهاية الاسم. */
   identChars: string;
   indentUnit: number;
+  /** كلمات التعريف (دالة، هيكل): الاسم الذي يليها يُعرَّف الآن. */
+  definitionWords: Set<string>;
+  /** كلمات تسبق تصريحاً (مثل ثابت): ما بعدها ما زال بداية جملة. */
+  constWords: Set<string>;
+  /** كلمات التصريح السياقية (مثل عام). */
+  globalWords: Set<string>;
+  /** كلمات الحلقات التي تفتح كتلة، والكلمة الفاصلة بين متغير الحلقة والمجموعة. */
+  loopWords: Set<string>;
+  loopSeparators: Set<string>;
+  /** الأنواع التي تأخذ وسائط بين قوسين مربعين (من type_forms) ← صيغتها. */
+  typeForms: Map<string, string>;
+}
+
+function wordsOf(info: LanguageInfo, pick: (k: KeywordInfo) => boolean): Set<string> {
+  return new Set(info.keywords.filter(pick).flatMap((k) => [k.word, ...k.aliases]));
 }
 
 export function buildTables(info: LanguageInfo): LanguageTables {
@@ -88,6 +105,12 @@ export function buildTables(info: LanguageInfo): LanguageTables {
     compounds: [...info.compound_keywords].sort((a, b) => b.words.length - a.words.length),
     identChars: `[^\\s${escapeForClass(info.identifier_stop_chars)}]`,
     indentUnit: info.indent.unit,
+    definitionWords: wordsOf(info, (k) => k.kind === "definition"),
+    constWords: wordsOf(info, (k) => k.kind === "declaration" && !k.contextual),
+    globalWords: wordsOf(info, (k) => k.kind === "declaration" && k.contextual),
+    loopWords: wordsOf(info, (k) => k.kind === "loop" && k.opens_block),
+    loopSeparators: wordsOf(info, (k) => k.kind === "loop" && !k.opens_block),
+    typeForms: new Map((info.type_forms ?? []).map((f) => [f.form.split("[")[0].trim(), f.form])),
   };
 }
 

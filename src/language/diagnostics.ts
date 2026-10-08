@@ -13,6 +13,8 @@ export interface CompilerDiagnostic {
   length: number;
   hint: string | null;
   notes: string[];
+  /** نص السطر كما رآه المجمّع (في مخرجات --check --json الحديثة). */
+  source_line?: string | null;
 }
 
 export interface CheckResult {

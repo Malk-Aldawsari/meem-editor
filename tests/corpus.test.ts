@@ -1,0 +1,157 @@
+// التحقق على ملفات المجمّع المرجعية: تلوين المحرر يُقارن بتحليل المجمّع نفسه (رموزه ومواضع
+// الأنواع والحقول في شجرته)، وتشخيصات --check --json تقع على السطر والعمود الصحيحين.
+// ملفات إضافية: MIM_CORPUS=مجلد_أو_ملف[:مجلد...]   والتقرير الكامل: MIM_CORPUS_REPORT=ملف.json
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { test } from "node:test";
+import { Text } from "@codemirror/state";
+import { toEditorDiagnostics } from "../src/language/diagnostics";
+import { COMPILER_ROOT, Tok, check, python, tables, tokenize } from "./helpers";
+
+const PROGRAMS = join(COMPILER_ROOT, "my_compiler", "tests", "programs");
+
+function sources(path: string): string[] {
+  if (!existsSync(path)) return [];
+  if (statSync(path).isFile()) return path.endsWith(".م") ? [path] : [];
+  return readdirSync(path).sort().flatMap((name) => sources(join(path, name)));
+}
+
+interface Truth {
+  unsupported?: string;
+  lex_error?: string;
+  parsed: boolean;
+  tokens: [string, number, number][] | null;
+  types: [number, number, string][];
+  fields: [number, number, string][];
+  named: [number, number][];
+}
+
+function truth(files: string[]): Record<string, Truth> & { unsupported?: string } {
+  const r = spawnSync(python(), [join(process.cwd(), "tests", "ast_truth.py")], {
+    cwd: COMPILER_ROOT, input: files.join("\n"), encoding: "utf-8", maxBuffer: 256 * 1024 * 1024,
+    env: { ...process.env, PYTHONUTF8: "1", PYTHONPATH: COMPILER_ROOT, PYTHONDONTWRITEBYTECODE: "1" },
+  });
+  if (r.status !== 0) return { unsupported: (r.stderr || "تعذّر تشغيل ast_truth.py").trim().split("\n").pop()! } as never;
+  return JSON.parse(r.stdout);
+}
+
+/** فئات المحرر المقبولة لكل نوع رمز عند المجمّع. */
+const ACCEPT: Record<string, string[]> = {
+  STRING: ["String"], CHAR: ["Character"], NUMBER: ["Number"], FLOAT: ["Number"],
+  BOOL: ["Constant"], NONE: ["Constant"], CONCAT: ["Operator"],
+  OP: ["Operator", "Punctuation", "LogicOperator"], PUNCT: ["Punctuation", "Operator"],
+  IDENT: ["Keyword", "LogicOperator", "Type", "Builtin", "Call", "Definition", "Variable", "Field"],
+};
+
+/** مشاكل التلوين في ملف واحد (قائمة فارغة = لا مشكلة). */
+function highlightProblems(source: string, t: Truth): string[] {
+  const problems: string[] = [];
+  const lines = source.split("\n");
+  const toks = tokenize(source);
+  // عمود المجمّع يُعدّ بنقاط الترميز من 1
+  const key = (tok: Tok) => {
+    const lineStart = tok.from - (source.lastIndexOf("\n", tok.from - 1) + 1);
+    return `${tok.line}:${[...lines[tok.line - 1].slice(0, lineStart)].length + 1}`;
+  };
+  const byPos = new Map(toks.map((tok) => [key(tok), tok]));
+  const show = (line: number, col: number) => `${line}:${col} «${lines[line - 1]?.trim()}»`;
+
+  const covered = toks.reduce((n, tok) => n + tok.text.replace(/\s/g, "").length, 0);
+  const nonSpace = source.replace(/\s/g, "").length;
+  if (covered !== nonSpace) problems.push(`أحرف بلا تصنيف: ${nonSpace - covered}`);
+  if (t.lex_error || !t.tokens) return problems;       // خطأ لفظي: لا مرجع نقارن به
+
+  for (const tok of toks) if (tok.kind === "Invalid") problems.push(`رمز عُدّ غير صالح «${tok.text}» في ${show(tok.line, 0)}`);
+  for (const [type, line, col] of t.tokens) {
+    const tok = byPos.get(`${line}:${col}`);
+    if (!tok) problems.push(`لا رمز في المحرر عند ${show(line, col)} (${type})`);
+    else if (!ACCEPT[type]?.includes(tok.kind)) problems.push(`${type} لُوّن ${tok.kind}: «${tok.text}» في ${show(line, col)}`);
+  }
+  // النص الواحد يقطّعه المحرر أجزاءً حول رموز الهروب: نعدّه رمزاً واحداً كما يعدّه المجمّع
+  let significant = 0;
+  let open = false;
+  for (const tok of toks) {
+    if (tok.kind === "Comment") continue;
+    if (tok.kind !== "String" && tok.kind !== "Escape") {
+      significant++;
+      open = false;
+    } else if (tok.kind === "String") {
+      const opener = !open;
+      if (opener) significant++;
+      open = !(tok.text.endsWith('"') && !(opener && tok.text === '"'));
+    }
+  }
+  if (significant !== t.tokens.length) problems.push(`عدد الرموز: المحرر ${significant}، المجمّع ${t.tokens.length}`);
+  if (!t.parsed) return problems;
+
+  const expectKind = (line: number, col: number, kind: string, what: string) => {
+    const tok = byPos.get(`${line}:${col}`);
+    if (tok?.kind !== kind) problems.push(`${what} لُوّن ${tok?.kind ?? "لا شيء"} لا ${kind}: «${tok?.text}» في ${show(line, col)}`);
+  };
+  for (const [line, col] of t.types) expectKind(line, col, "Type", "نوع");
+  for (const [line, col] of t.fields) expectKind(line, col, "Field", "حقل هيكل");
+  for (const [line, col] of t.named) expectKind(line, col, "Field", "اسم في إنشاء بالأسماء");
+
+  // والعكس: لا شيء يُلوَّن نوعاً أو حقلاً إلا ما هو كذلك عند المجمّع
+  const typeAt = new Set(t.types.map(([l, c]) => `${l}:${c}`));
+  const fieldAt = new Set([...t.fields, ...t.named].map(([l, c]) => `${l}:${c}`));
+  toks.forEach((tok, i) => {
+    if (tok.kind === "Type" && !typeAt.has(key(tok))) problems.push(`لُوّن نوعاً وليس نوعاً: «${tok.text}» في ${show(tok.line, 0)}`);
+    if (tok.kind === "Field" && !fieldAt.has(key(tok)) && toks[i - 1]?.text !== ".") {
+      problems.push(`لُوّن حقلاً وليس حقلاً: «${tok.text}» في ${show(tok.line, 0)}`);
+    }
+  });
+  return problems;
+}
+
+/** مشاكل مواضع التشخيصات في ملف واحد. */
+function diagnosticProblems(source: string): { errors: number; warnings: number; problems: string[] } {
+  const result = check(source);
+  const doc = Text.of(source.split("\n"));
+  const problems: string[] = [];
+  const marks = toEditorDiagnostics(doc, result.diagnostics);
+  result.diagnostics.forEach((d, i) => {
+    const mark = marks[i];
+    const where = `${d.line}:${d.column} ${d.message}`;
+    if (d.line < 1) return;                   // تشخيص بلا موضع (خطأ داخلي): يُعرض في أول الملف
+    if (d.line > doc.lines) return void problems.push(`سطر خارج الملف: ${where}`);
+    const line = doc.line(d.line);
+    if (d.source_line !== undefined && d.source_line !== null && d.source_line !== line.text) {
+      problems.push(`نص السطر عند المجمّع يخالف سطر المحرر: ${where}`);
+    }
+    if (mark.from < line.from || mark.to > line.to || mark.to < mark.from) problems.push(`علامة خارج سطرها: ${where}`);
+    // العمود بنقاط الترميز: العلامة تبدأ عند الحرف نفسه الذي يقصده المجمّع
+    const expected = [...line.text].slice(d.column - 1, d.column - 1 + Math.max(1, d.length)).join("");
+    if (doc.sliceString(mark.from, mark.to) !== expected) {
+      problems.push(`العلامة على «${doc.sliceString(mark.from, mark.to)}» والمجمّع يقصد «${expected}»: ${where}`);
+    }
+    if (mark.severity !== d.severity) problems.push(`شدة العلامة ${mark.severity} لا ${d.severity}: ${where}`);
+  });
+  return { errors: result.summary.errors, warnings: result.summary.warnings, problems };
+}
+
+test("الملفات المرجعية: لا تلوين خاطئ ولا تشخيص في غير موضعه", () => {
+  const extra = (process.env.MIM_CORPUS ?? "").split(":").filter(Boolean);
+  const files = [...sources(PROGRAMS), ...extra.flatMap(sources)];
+  assert.ok(files.length > 0, `لا ملفات مرجعية في ${PROGRAMS}`);
+  const truths = truth(files);
+  const report: Record<string, unknown>[] = [];
+  const failures: string[] = [];
+  let compared = 0;
+  for (const file of files) {
+    const source = readFileSync(file, "utf-8");
+    const name = file.startsWith(PROGRAMS) ? relative(PROGRAMS, file) : file;
+    const t = truths.unsupported ? undefined : truths[file];
+    const highlight = t && !t.unsupported ? highlightProblems(source, t) : [];
+    if (t && !t.unsupported) compared++;
+    const diag = diagnosticProblems(source);
+    report.push({ file: name, errors: diag.errors, warnings: diag.warnings, parsed: t?.parsed ?? null, lex_error: t?.lex_error ?? null, highlight, diagnostics: diag.problems });
+    for (const p of [...highlight, ...diag.problems]) failures.push(`${name}: ${p}`);
+  }
+  if (process.env.MIM_CORPUS_REPORT) writeFileSync(process.env.MIM_CORPUS_REPORT, JSON.stringify(report, null, 1));
+  if (truths.unsupported) console.log(`# تُخطّيت مقارنة التلوين بشجرة المجمّع: ${truths.unsupported}`);
+  console.log(`# ${files.length} ملفاً؛ قورن تلوين ${compared} منها برموز المجمّع؛ ${tables().info.keywords.length} كلمة مفتاحية`);
+  assert.deepEqual(failures, []);
+});

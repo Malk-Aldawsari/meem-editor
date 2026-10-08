@@ -10,7 +10,7 @@ import { LanguageTables } from "./info";
  * بوسومه هو، فلا تصلها ألواننا لو استعملناها.
  */
 export const TOKEN_KINDS = [
-  "langKeyword", "langLogicOperator", "langType", "langConstant", "langBuiltin", "langCall", "langDefinition", "langVariable", "langString", "langEscape", "langCharacter", "langNumber", "langComment", "langOperator", "langPunctuation", "langInvalid",
+  "langKeyword", "langLogicOperator", "langType", "langConstant", "langBuiltin", "langCall", "langDefinition", "langVariable", "langField", "langString", "langEscape", "langCharacter", "langNumber", "langComment", "langOperator", "langPunctuation", "langInvalid",
 ] as const;
 export type TokenKind = (typeof TOKEN_KINDS)[number];
 
@@ -25,6 +25,7 @@ export const highlightStyle = HighlightStyle.define([
   { tag: tags.langCall, color: "#dcdcaa" },
   { tag: tags.langDefinition, color: "#ffb86c", fontWeight: "bold" },
   { tag: tags.langVariable, color: "#9cdcfe" },
+  { tag: tags.langField, color: "#f29fc5" },
   { tag: tags.langString, color: "#ce9178" },
   { tag: tags.langEscape, color: "#d7ba7d", fontWeight: "bold" },
   { tag: tags.langCharacter, color: "#e8a87c" },
@@ -35,13 +36,42 @@ export const highlightStyle = HighlightStyle.define([
   { tag: tags.langInvalid, color: "#f44747", textDecoration: "underline wavy" },
 ]);
 
+/**
+ * قوس مفتوح في السطر الحالي:
+ *   call   قوسا استدعاء أو تجميع: «اسم =» بداخلهما اسم حقل (إنشاء هيكل بالأسماء)
+ *   params معاملات تعريف دالة: اسم ثم نوع
+ *   type   وسائط نوع: قائمة[عدد] — كل اسم بداخلها نوع
+ *   other  فهرسة أو قائمة أو قاموس
+ */
+type BracketKind = "call" | "params" | "type" | "other";
+
 interface ModeState {
   inString: boolean;
   /** الاسم التالي هو اسم دالة أو هيكل يُعرَّف الآن. */
   expectDefinition: boolean;
+  /** الاسم التالي نوع (بعد اسم متغير أو معامل أو حقل، أو نوع إرجاع الدالة). */
+  expectType: boolean;
+  /** القوس المربع التالي يفتح وسائط نوع لا فهرسة. */
+  typeArgsNext: boolean;
+  /** القوس التالي يفتح معاملات الدالة التي تُعرَّف في هذا السطر. */
+  paramsNext: boolean;
+  /** الاسم التالي في قوسي المعاملات اسم معامل. */
+  expectParam: boolean;
+  /** ما زلنا في بداية الجملة (لم يأتِ رمز بعد، أو بعد كلمة تصريح مثل ثابت). */
+  atStart: boolean;
+  /** الرمز السابق نقطة: الاسم التالي حقل. */
+  afterDot: boolean;
+  /** آخر رمز ترقيم ('(' أو ',' ...) إن كان هو الرمز السابق مباشرة. */
+  prev: string;
+  brackets: BracketKind[];
+  /** إزاحة سطر «هيكل الاسم:» الذي نحن داخل جسمه؛ -1 خارج أي هيكل. */
+  structIndent: number;
+  /** السطر الحالي حقل في جسم هيكل. */
+  inStructBody: boolean;
 }
 
 const DIGIT = "[0-9\\u0660-\\u0669\\u06F0-\\u06F9]";
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export function buildMode(tables: LanguageTables) {
   const ident = new RegExp(`^${tables.identChars}+`);
@@ -49,9 +79,7 @@ export function buildMode(tables: LanguageTables) {
   const number = new RegExp(`^${DIGIT}+(?:\\.(?!\\.)${DIGIT}*)?`);
   const character = /^'(?:\\.|[^'\\])'/;
   const comment = tables.info.comment;
-  const defining = new Set(
-    tables.info.keywords.filter((k) => k.kind === "definition").flatMap((k) => [k.word, ...k.aliases]),
-  );
+  const blankOrComment = new RegExp(`^[ \\t]*(?:${escapeRegExp(comment)}|$)`);
   // "غير ذلك": كلمتان بينهما فراغ تُلوَّنان كرمز واحد (وما بعدها، مثل "اذا"، كلمة مفتاحية عادية)
   const compoundPatterns = tables.compounds
     .map((c) => c.words.split(" ").slice(0, 2))
@@ -61,32 +89,131 @@ export function buildMode(tables: LanguageTables) {
   const contextualFollow = new RegExp(
     `^[ \\t]+${tables.identChars}+(?:[ \\t]*,[ \\t]*${tables.identChars}+)*[ \\t]*(?:${comment}|$)`,
   );
+  const nextWord = new RegExp(`^[ \\t]+(${tables.identChars}+)`);
+  const startsNumber = new RegExp(`^${DIGIT}`);
 
   const followedByCall = (stream: StringStream) => stream.match(/^[ \t]*\(/, false);
+  const followedByTypeArgs = (stream: StringStream) => stream.match(/^[ \t]*\[/, false);
+  const followedByAssign = (stream: StringStream) => stream.match(/^[ \t]*=(?!=)/, false);
+  /** هل يلي الاسمَ اسمٌ آخر (لا عدد ولا كلمة مفتاحية)؟ هذا شكل التصريح: «اسم نوع». */
+  const followedByType = (stream: StringStream): boolean => {
+    const m = stream.match(nextWord, false) as RegExpMatchArray | null;
+    if (!m || startsNumber.test(m[1])) return false;
+    const kw = tables.keywords.get(m[1]);
+    return !kw || kw.contextual;
+  };
 
   function word(stream: StringStream, state: ModeState): TokenKind {
     const text = stream.current();
+    const { atStart, afterDot } = state;
+    const top = state.brackets[state.brackets.length - 1];
+    const prev = state.prev;
+    state.atStart = false;
+    state.afterDot = false;
+    state.prev = "";
+
+    if (afterDot) return "langField";                 // ع.التالي.قيمة
     if (state.expectDefinition) {
       state.expectDefinition = false;
+      // «داله اسم(» تعريف دالة؛ وغيره (هيكل اسم:) يفتح جسماً من الحقول
+      if (followedByCall(stream)) state.paramsNext = true;
+      else state.structIndent = stream.indentation();
       return "langDefinition";
     }
+    if (state.expectType || top === "type") {
+      state.expectType = false;
+      state.typeArgsNext = Boolean(followedByTypeArgs(stream));
+      return "langType";
+    }
+    if (state.expectParam && top === "params") {
+      state.expectParam = false;
+      state.expectType = followedByType(stream);
+      return "langVariable";
+    }
+
+    // معامل منطقي (و، او) لا يبدأ جملة: في أولها هو اسم عادي عند المجمّع (و قاموس[نص] = {})
+    const known = tables.keywords.get(text);
+    const kw = atStart && known?.kind === "logic" ? undefined : known;
+    // حقل في جسم هيكل: «اسم نوع [= قيمة]» (أو الصيغة القديمة بلا نوع)
+    if (atStart && state.inStructBody && !(kw && !kw.contextual)) {
+      state.expectType = followedByType(stream);
+      return "langField";
+    }
     if (tables.constants.has(text)) return "langConstant";
-    const kw = tables.keywords.get(text);
     if (kw && (!kw.contextual || stream.match(contextualFollow, false))) {
-      if (defining.has(text)) state.expectDefinition = true;
+      if (tables.definitionWords.has(text)) state.expectDefinition = true;
+      if (atStart && kw.kind === "declaration") state.atStart = true;       // ثابت اسم نوع = ...
       return kw.kind === "logic" ? "langLogicOperator" : "langKeyword";
+    }
+    // الإنشاء بالأسماء: لاعب(اسم = "علي", صحه = 80) — ما قبل '=' اسم حقل لا متغير
+    if (top === "call" && (prev === "(" || prev === ",") && followedByAssign(stream)) return "langField";
+    // تصريح متغير بنوعه: «م مؤشر[عدد] = ...»
+    if (atStart && followedByType(stream)) {
+      state.expectType = true;
+      return "langVariable";
     }
     const builtin = tables.builtins.get(text);
     if (builtin && (builtin.reserved || followedByCall(stream))) return "langBuiltin";
-    if (tables.types.has(text)) return "langType";
     return followedByCall(stream) ? "langCall" : "langVariable";
+  }
+
+  function punctuation(p: string, stream: StringStream, state: ModeState) {
+    const top = state.brackets[state.brackets.length - 1];
+    if (p === "(") {
+      state.brackets.push(state.paramsNext ? "params" : "call");
+      state.expectParam = state.paramsNext;
+      state.paramsNext = false;
+    } else if (p === "[") {
+      state.brackets.push(state.typeArgsNext ? "type" : "other");
+    } else if (p === "{") {
+      state.brackets.push("other");
+    } else if (p === ")" || p === "]" || p === "}") {
+      state.brackets.pop();
+      // بعد قوس المعاملات يأتي نوع الإرجاع:  داله ف(...) قائمة[عدد]:
+      if (top === "params" && stream.match(new RegExp(`^[ \\t]*${tables.identChars}`), false)) state.expectType = true;
+    } else if (p === "," && top === "params") {
+      state.expectParam = true;
+    } else if (p === ":" && state.brackets.length === 0) {
+      state.atStart = true;            // جملة في السطر نفسه:  اذا شرط: جملة
+      state.prev = p;
+      state.afterDot = false;
+      state.typeArgsNext = false;
+      return;
+    }
+    state.typeArgsNext = false;
+    state.atStart = false;
+    state.afterDot = p === ".";
+    state.prev = p;
+  }
+
+  const fresh = (): ModeState => ({
+    inString: false, expectDefinition: false, expectType: false, typeArgsNext: false, paramsNext: false,
+    expectParam: false, atStart: true, afterDot: false, prev: "", brackets: [], structIndent: -1, inStructBody: false,
+  });
+
+  /** اللغة سطرية: لا نص ولا قوس ولا نوع يمتد إلى السطر التالي؛ يبقى فقط «نحن في جسم هيكل». */
+  function startLine(stream: StringStream, state: ModeState) {
+    let { structIndent } = state;
+    if (structIndent >= 0 && !stream.match(blankOrComment, false) && stream.indentation() <= structIndent) {
+      structIndent = -1;
+    }
+    Object.assign(state, fresh(), { structIndent, inStructBody: structIndent >= 0 });
+  }
+
+  /** رمز غير الأسماء وعلامات الترقيم: ينهي بداية الجملة وكل توقّع معلّق. */
+  function other(state: ModeState) {
+    state.atStart = false;
+    state.afterDot = false;
+    state.expectType = false;
+    state.typeArgsNext = false;
+    state.prev = "";
   }
 
   return StreamLanguage.define<ModeState>({
     name: "arabic-lang",
-    startState: () => ({ inString: false, expectDefinition: false }),
+    startState: fresh,
     token(stream, state): TokenKind | null {
-      if (stream.sol()) state.inString = false;     // النص لا يمتد عبر الأسطر
+      if (stream.sol()) startLine(stream, state);
       if (state.inString) {
         if (stream.match(/^\\./)) return "langEscape";
         if (stream.eat('"')) {
@@ -103,37 +230,50 @@ export function buildMode(tables: LanguageTables) {
         return "langComment";
       }
       if (stream.eat('"')) {
+        other(state);
         state.inString = true;
         return "langString";
       }
       if (stream.peek() === "'") {
+        other(state);
         if (stream.match(character)) return "langCharacter";
         stream.next();
         return "langInvalid";
       }
-      if (stream.match(number)) return "langNumber";
+      if (stream.match(number)) {
+        other(state);
+        return "langNumber";
+      }
 
       for (const pattern of compoundPatterns) {
         if (stream.match(pattern)) {
+          other(state);
           state.expectDefinition = false;
           return "langKeyword";
         }
       }
       for (const op of tables.symbolOperators) {
-        if (stream.match(op)) return "langOperator";
+        if (stream.match(op)) {
+          other(state);
+          return "langOperator";
+        }
       }
       for (const p of tables.info.punctuation) {
-        if (stream.match(p)) return "langPunctuation";
+        if (stream.match(p)) {
+          punctuation(p, stream, state);
+          return "langPunctuation";
+        }
       }
       if (stream.match(ident)) return word(stream, state);
 
       const ch = stream.next();
+      other(state);
       return ch && !identChar.test(ch) ? "langInvalid" : null;    // رمز لا تعرفه اللغة (مثل ؛ أو @)
     },
     blankLine(state) {
       state.inString = false;
     },
-    copyState: (s) => ({ ...s }),
+    copyState: (s) => ({ ...s, brackets: s.brackets.slice() }),
     tokenTable: tags,
     languageData: { commentTokens: { line: comment } },
   });
