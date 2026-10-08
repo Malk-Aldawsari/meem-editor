@@ -165,7 +165,9 @@ const cases: Case[] = [
     await waitText(/print/, 20000);
     const expected = "العدد 42 من items يساوي 3.14 تقريبا";
     const clean = (t: string) => t.replace(/\u200F/g, "").replace(/\u00A0/g, " ").trimEnd();
-    const row = [...document.querySelectorAll<HTMLElement>('[data-testid="dom-terminal"] .trow')].find((r) => r.textContent!.includes("items"))!;
+    const row = await waitFor("رسم سطر الناتج", () =>
+      [...document.querySelectorAll<HTMLElement>('[data-testid="dom-terminal"] .trow')].find((r) => r.textContent!.includes("items")));
+    await sleep(300);
     const box = row.querySelector<HTMLElement>(".trun")!.getBoundingClientRect();
     const y = Math.round(box.top + box.height / 2);
     // سحب بالفأرة على السطر كله (من أقصى يساره المرئي إلى أقصى يمينه)

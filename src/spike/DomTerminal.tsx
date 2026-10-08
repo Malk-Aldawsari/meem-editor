@@ -86,7 +86,12 @@ const Row = memo(({ line, cursor, cw, height, grid }: RowProps) => {
   const last = runs[runs.length - 1];
   // المؤشر بعد آخر النص مباشرة وقبله حرف عربي: يُلحق بالمقطع نفسه بعد علامة RLM، فيرسمه المتصفح حيث
   // سيظهر الحرف العربي التالي (يسار الكلمة) لا في الخلية الفارغة يمينها.
-  const attach = cursor !== null && cursor === end && last !== undefined && RTL.test(last.t.slice(-1));
+  // وكذلك حين المقطع الأخير كله يمين-يسار (أول حرف قوي فيه عربي) والمؤشر بعده بفراغات: سطر مثل «ما اسمك؟ »
+  // ينتظر إدخالاً، وما سيُكتب يظهر يسار النص لا يمينه.
+  const gap = cursor !== null ? cursor - end : 0;
+  const rtlRun = last !== undefined && RTL.test((/[A-Za-z\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/.exec(last.t) ?? [""])[0]);
+  const attach = cursor !== null && last !== undefined && !grid &&
+    ((gap === 0 && RTL.test(last.t.slice(-1))) || (gap >= 0 && gap <= 2 && rtlRun));
   return (
     <div className="trow" style={{ height, lineHeight: `${height}px` }} data-y={line?.y}>
       {runs.map((run, i) => {
@@ -97,9 +102,9 @@ const Row = memo(({ line, cursor, cw, height, grid }: RowProps) => {
           const [from, to] = cellRange(run, cursor - run.c);
           content = <>{run.t.slice(0, from)}<span className="tcur">{run.t.slice(from, to) || " "}</span>{run.t.slice(to)}</>;
         } else if (tail) {
-          content = <>{run.t}{RLM}<span className="tcur">{" "}</span>{RLM}</>;
+          content = <>{run.t}{" ".repeat(gap)}{RLM}<span className="tcur">{" "}</span>{RLM}</>;
         }
-        return <span key={i} className="trun" dir={grid ? "ltr" : "auto"} style={runStyle(run, cw, tail ? 1 : 0)}>{content}</span>;
+        return <span key={i} className="trun" dir={grid ? "ltr" : "auto"} style={runStyle(run, cw, tail ? gap + 1 : 0)}>{content}</span>;
       })}
       {cursor !== null && cursor >= end && !attach && (
         <>
