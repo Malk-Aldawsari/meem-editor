@@ -401,3 +401,21 @@ body, #root {
 .sidebar-files::-webkit-scrollbar-thumb,
 .preset-text::-webkit-scrollbar-thumb { background: #4a4a4a; border-radius: 5px; }
 .cm-scroller::-webkit-scrollbar-corner { background: #1e1e1e; }
+
+/* علامات المجمّع في المحرر: الخطأ خط أحمر متموج، والتحذير خط كهرماني منقّط (شكل ولون مختلفان) */
+.cm-lintRange-error {
+  background-image: none;
+  text-decoration: underline wavy #f44747;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+}
+.cm-lintRange-warning {
+  background-image: none;
+  text-decoration: underline dotted #e2b93d;
+  text-decoration-thickness: 2px;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+}
+.cm-diagnostic-error { border-inline-start: 4px solid #f44747; border-left: none; }
+.cm-diagnostic-warning { border-inline-start: 4px solid #e2b93d; border-left: none; }
+.cm-diagnostic-info { border-inline-start: 4px solid #6cb6ff; border-left: none; }

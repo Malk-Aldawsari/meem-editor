@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Text } from "@codemirror/state";
+import { parseTextDiagnostics, positionOf, toEditorDiagnostics } from "../src/language/diagnostics";
+import { check, compiler } from "./helpers";
+
+/** العلامات كما تظهر في المحرر: «النص المعلَّم | الشدة | أول سطر من الرسالة». */
+function marks(source: string, extra: string[] = []) {
+  const doc = Text.of(source.split("\n"));
+  const result = check(source, extra);
+  return toEditorDiagnostics(doc, result.diagnostics).map((m, i) => ({
+    text: doc.sliceString(m.from, m.to),
+    severity: m.severity,
+    line: doc.lineAt(m.from).number,
+    wantLine: result.diagnostics[i].line,
+    message: m.message.split("\n")[0],
+  }));
+}
+
+test("العمود لا ينزاح مع التشكيل والأحرف خارج المستوى الأساسي", () => {
+  // قبل الخطأ: تشكيل (كل حركة حرف مستقل عند المجمّع) ووجه تعبيري (وحدتا UTF-16 في المحرر، حرف واحد عند المجمّع)
+  const cases: [string, string][] = [
+    ['نَصٌّ = "مَرْحَبًا 😀 بِكُمْ" .. غير_معرف', "غير_معرف"],
+    ['س = "😀😀😀" .. "𝒳" .. مجهول', "مجهول"],
+    ["اطبع(عَدَدٌ)", "عَدَدٌ"],
+    ['اطبع("ـــ ﷺ ‏ ‎", ناقص)', "ناقص"],
+    ['حرّك = 1\nس = "😀" .. (حرّك + "مَدّ")', "+"],
+  ];
+  for (const [source, expected] of cases) {
+    const got = marks(source);
+    assert.ok(got.length >= 1, source);
+    assert.ok(got.some((m) => m.text === expected && m.severity === "error"), `${source}\n← ${JSON.stringify(got)}`);
+    for (const m of got) assert.equal(m.line, m.wantLine, source);
+  }
+});
+
+test("التحذيرات تقع على موضعها وتُميَّز عن الأخطاء", () => {
+  const source = [
+    "هيكل شخص:",
+    "    اسم",                               // صيغة قديمة: حقل بلا نوع
+    "داله طول(س عدد) عدد:",                 // حجب دالة مدمجة
+    "    ارجع س",
+    "جديد(5)",                              // نتيجة جديد مهملة
+    "م[3] = [1, 2, 3]",                     // صيغة قديمة للمصفوفة
+    'ش = شخص("ع")',
+    "اطبع(ش, م, غير_معرف)",
+  ].join("\n");
+  const got = marks(source);
+  const at = (line: number) => got.filter((m) => m.line === line);
+  assert.deepEqual(at(2).map((m) => [m.text, m.severity]), [["اسم", "warning"]]);
+  assert.equal(at(3).length, 1);
+  assert.equal(at(3)[0].severity, "warning");
+  assert.deepEqual(at(5).map((m) => [m.text, m.severity]), [["جديد", "warning"]]);
+  assert.equal(at(6)[0].severity, "warning");
+  assert.deepEqual(at(8).map((m) => [m.text, m.severity]), [["غير_معرف", "error"]]);
+  assert.ok(got.every((m) => m.message.startsWith(m.severity === "warning" ? "[تحذير" : "[خطأ")));
+  // مع --strict يصير كل تحذير خطأ في الموضع نفسه
+  const strict = marks(source, ["--strict"]);
+  assert.ok(strict.length >= got.length && strict.every((m) => m.severity === "error"));
+  assert.deepEqual(strict.filter((m) => m.line === 5).map((m) => m.text), ["جديد"]);
+});
+
+test("أخطاء لفظية ونحوية: موضع في نهاية السطر أو بعده لا يخرج عن السطر", () => {
+  for (const source of ['س = "نص غير مغلق', "اذا س > 1\n    اطبع(1)", "اطبع(1,)", "س = 1 ؛", "   س = 1\n س = 2"]) {
+    const doc = Text.of(source.split("\n"));
+    const result = check(source);
+    assert.ok(result.diagnostics.length > 0, source);
+    for (const [i, m] of toEditorDiagnostics(doc, result.diagnostics).entries()) {
+      const d = result.diagnostics[i];
+      const line = doc.line(Math.min(Math.max(d.line, 1), doc.lines));
+      assert.ok(m.from >= line.from && m.to <= line.to && m.from <= m.to, `${source} ← ${d.line}:${d.column}`);
+    }
+  }
+});
+
+test("علامة BOM في أول الملف لا تزيح عمود السطر الأول", () => {
+  const source = "﻿اطبع(مجهول)\nاطبع(اخر)";
+  assert.deepEqual(marks(source).map((m) => m.text), ["مجهول", "اخر"]);
+  assert.equal(positionOf(Text.of(source.split("\n")), 1, 1), 1);
+});
+
+test("شدة لا يعرفها المحرر تُعرض ملاحظة، وموضع بلا سطر يُعرض في أول الملف", () => {
+  const doc = Text.of(["اطبع(1)"]);
+  const base = { phase: "x", phase_label: "تجريبي", message: "م", column: 1, length: 1, hint: null, notes: [] };
+  const got = toEditorDiagnostics(doc, [
+    { ...base, severity: "hint" as never, line: 1 },
+    { ...base, severity: "error", line: 0, column: 0 },
+    { ...base, severity: "warning", line: 99, column: 99 },
+  ]);
+  assert.deepEqual(got.map((m) => [m.from, m.to, m.severity]), [[0, 1, "info"], [0, 0, "error"], [7, 7, "warning"]]);
+});
+
+test("التحليل النصي الاحتياطي يقرأ رسائل المجمّع النصية الحالية", () => {
+  const source = 'نَصٌّ = "😀" .. غير_معرف\nجديد(1)\n';
+  const text = compiler(["--check", "--stdin", "اختبار.م"], source);
+  const parsed = parseTextDiagnostics(text.stdout + "\n" + text.stderr);
+  const json = check(source).diagnostics;
+  assert.deepEqual(
+    parsed.map((d) => [d.severity, d.line, d.column, d.length, d.message]),
+    json.map((d) => [d.severity, d.line, d.column, d.length, d.message]),
+  );
+});

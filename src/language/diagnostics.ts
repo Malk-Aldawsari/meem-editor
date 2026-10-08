@@ -36,7 +36,12 @@ function unitsForChars(text: string, chars: number): number {
 export function positionOf(doc: Text, line: number, column: number): number {
   if (line < 1) return 0;
   const l = doc.line(Math.min(line, doc.lines));
-  return l.from + unitsForChars(l.text, Math.max(0, column - 1));
+  return l.from + unitsForChars(l.text, Math.max(0, column - 1) + bomShift(doc, l.number));
+}
+
+/** المجمّع يحذف علامة BOM من أول الملف قبل العدّ، وهي في مستند المحرر حرف في السطر الأول. */
+function bomShift(doc: Text, line: number): number {
+  return line === 1 && doc.sliceString(0, 1) === "\uFEFF" ? 1 : 0;
 }
 
 export function toEditorDiagnostics(doc: Text, items: CompilerDiagnostic[]): Diagnostic[] {
@@ -46,14 +51,16 @@ export function toEditorDiagnostics(doc: Text, items: CompilerDiagnostic[]): Dia
     if (d.line >= 1) {
       const l = doc.line(Math.min(d.line, doc.lines));
       const startUnits = from - l.from;
-      to = l.from + unitsForChars(l.text, Math.max(0, d.column - 1) + Math.max(1, d.length));
+      to = l.from + unitsForChars(l.text, Math.max(0, d.column - 1) + bomShift(doc, l.number) + Math.max(1, d.length));
       to = Math.min(Math.max(to, Math.min(from + 1, l.to)), l.to);
       if (startUnits >= l.text.length) to = from;      // موضع بعد نهاية السطر (مثل ':' ناقصة)
     }
     const lines = [`[${d.severity === "warning" ? "تحذير" : "خطأ"} ${d.phase_label}] ${d.message}`];
     for (const note of d.notes ?? []) lines.push(`ملاحظة: ${note}`);
     if (d.hint) lines.push(`تلميح: ${d.hint}`);
-    return { from, to, severity: d.severity, message: lines.join("\n"), source: "المجمّع" };
+    // شدة لا يعرفها المحرر (من مجمّع أحدث) تُعرض ملاحظة لا خطأ
+    const severity = d.severity === "error" || d.severity === "warning" ? d.severity : "info";
+    return { from, to, severity, message: lines.join("\n"), source: "المجمّع" };
   });
 }
 
