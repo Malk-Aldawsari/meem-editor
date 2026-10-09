@@ -21,6 +21,17 @@ export interface Doc {
   savedInput: string;
   /** يزداد عند إعادة تحميل المحتوى من القرص، فيُعاد إنشاء المحرر بسجل تراجع جديد. */
   revision: number;
+  /** الملف حُذف من القرص (من خارج المحرر) والتبويب ما زال مفتوحاً بمحتواه؛ الحفظ يعيد إنشاءه. */
+  missing?: boolean;
+}
+
+/** ما يُحفظ لكل مشروع في إعدادات المحرر. */
+export interface ProjectState {
+  /** الملف الرئيسي للبرنامج: ما يشغّله زر التشغيل ولو كان المعروض ملفاً آخر. */
+  main_file: string | null;
+  /** المجلدات المفتوحة في شجرة الملفات، وهل تُعرض الملفات المخفية. */
+  expanded: string[];
+  show_hidden: boolean;
 }
 
 export interface Settings {
@@ -43,6 +54,8 @@ export interface Settings {
   terminal_hidden: boolean;
   /** جهة واجهة اللوحة: "rtl" من اليمين (الافتراضي) أو "ltr". */
   terminal_side: string;
+  /** حالة كل مشروع فُتح، بمسار مجلده. */
+  projects?: Record<string, ProjectState>;
 }
 
 /** خيار تشغيل يعلن عنه المجمّع الحالي في نص مساعدته. */
@@ -98,22 +111,6 @@ export interface RunStatus {
   /** idle لم يُشغَّل شيء، running برنامج يعمل في الطرفية، finished عاد سطر الصدفة، failed تعذّر البدء. */
   kind: "idle" | "running" | "finished" | "failed";
   label: string;
-}
-
-/** يطابق قواعد الخلفية (files.rs)؛ الخلفية هي المرجع والواجهة تعطي الرسالة مبكراً. */
-export function validateFileName(name: string): string | null {
-  if (!name.endsWith(SOURCE_EXT)) return "اسم الملف يجب أن ينتهي بالامتداد .م";
-  const stem = name.slice(0, -SOURCE_EXT.length);
-  if (stem.slice(stem.lastIndexOf("/") + 1).trim() === "") return "اكتب اسماً للملف قبل الامتداد .م";
-  if (name.includes("\\") || name.includes("..") || name.startsWith("/")) {
-    return "اسم الملف مسار نسبي داخل المشروع: بلا '\\' ولا '..' ولا '/' في أوله";
-  }
-  for (const part of name.split("/")) {
-    if (part.trim() === "") return "في اسم الملف مجلد بلا اسم ('//')";
-    if (part.startsWith("-") || part.startsWith(".")) return "اسم الملف أو المجلد لا يجوز أن يبدأ بـ '-' أو '.'";
-  }
-  if (/[\u0000-\u001f:*?"<>|]/.test(name)) return "اسم الملف يحتوي رمزاً غير مسموح";
-  return null;
 }
 
 export function isDirty(doc: Doc): boolean {

@@ -3,12 +3,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Header } from "./components/Header";
 import { CodeEditor, CodeEditorHandle } from "./components/CodeEditor";
-import { Sidebar, SidebarItem } from "./components/Sidebar";
+import { Tabs } from "./components/Tabs";
+import { Explorer, ExplorerHandle } from "./explorer/Explorer";
+import { TabsState, closeTab, isWithin, openTab, parentOf, remapPath } from "./explorer/tree";
 import { StatusBar } from "./components/StatusBar";
 import { Modal } from "./components/Modal";
 import {
-  CompilerOption, Doc, EnvInfo, FileEntry, FixResult, LoadedFile, RunOptions, RunStatus, SOURCE_EXT, SaveResult, Settings,
-  isDirty, validateFileName,
+  CompilerOption, Doc, EnvInfo, FileEntry, FixResult, LoadedFile, ProjectState, RunOptions, RunStatus, SOURCE_EXT, SaveResult, Settings,
+  isDirty,
 } from "./types";
 import { EMPTY_LANGUAGE, LanguageInfo, LanguageTables, buildTables } from "./language/info";
 import { CheckResult, CompilerDiagnostic } from "./language/diagnostics";
@@ -27,12 +29,14 @@ const CHECK_DELAY_MS = 1000;
 const NO_DIAGNOSTICS: CompilerDiagnostic[] = [];
 const NO_PROBLEMS: Problem[] = [];
 const EMPTY_TABLES = buildTables(EMPTY_LANGUAGE);
+const NO_TABS: TabsState = { tabs: [], preview: null };
+const NO_PROJECT_STATE: ProjectState = { main_file: null, expanded: [], show_hidden: false };
 
 /** ما يُنفَّذ بعد نجاح الحفظ. */
 type AfterSave = "nothing" | "run";
 
 type ModalState =
-  | { type: "new-file" }
+  | { type: "close-tab"; name: string }
   | { type: "conflict"; name: string; then: AfterSave }
   | { type: "exists"; name: string; then: AfterSave }
   | { type: "close" }
@@ -46,6 +50,11 @@ export default function App() {
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [docs, setDocs] = useState<Record<string, Doc>>({});
   const [active, setActive] = useState<string | null>(null);
+  /** تبويبات الملفات المفتوحة بترتيبها، وتبويب المعاينة منها (نقرة واحدة في الشجرة). */
+  const [tabs, setTabs] = useState<TabsState>(NO_TABS);
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  const explorerRef = useRef<ExplorerHandle>(null);
   const [status, setStatus] = useState<RunStatus>(IDLE);
   const [modal, setModal] = useState<ModalState | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -97,6 +106,14 @@ export default function App() {
 
   const isRunning = status.kind === "running";
   const activeDoc = active ? docs[active] : undefined;
+  /** حالة المشروع المحفوظة، وملفه الرئيسي المعيَّن (زر التشغيل يشغّله ولو كان المعروض ملفاً آخر). */
+  const projectState = (settings?.project_dir ? settings.projects?.[settings.project_dir] : undefined) ?? NO_PROJECT_STATE;
+  const pinnedMain = projectState.main_file ?? null;
+  const pinnedMainRef = useRef(pinnedMain);
+  pinnedMainRef.current = pinnedMain;
+  /** ما يُشغَّل بعد الحفظ (الملف الرئيسي، أو ملف اختير من الشجرة)، ومؤقّت تحديث قائمة المصادر بعد تغيّر القرص. */
+  const pendingRun = useRef<string | null>(null);
+  const filesTimer = useRef(0);
   const anyDirty = useMemo(() => Object.values(docs).some(isDirty), [docs]);
 
   const fail = (err: unknown) => setNotice(typeof err === "string" ? err : String((err as Error)?.message ?? err));
@@ -144,6 +161,8 @@ export default function App() {
     setTermHidden(Boolean(next.terminal_hidden));
     setDocs({});
     setActive(null);
+    tabsRef.current = NO_TABS;
+    setTabs(NO_TABS);
     editorStates.current.clear();
     if (next.project_dir) {
       await refreshFiles();
@@ -154,7 +173,7 @@ export default function App() {
       setTables(EMPTY_TABLES);
     }
     setProblems(null);
-    setMainFile(null);
+    setMainFile((next.project_dir && next.projects?.[next.project_dir]?.main_file) || null);
     contextOf.current.clear();
   }, [refreshFiles, refreshEnv]);
 
@@ -188,39 +207,151 @@ export default function App() {
     if (name && snap) editorStates.current.set(name, snap);
   };
 
-  const selectFile = async (name: string) => {
-    if (name === activeRef.current) return;
+  const dirtyName = (name: string) => {
+    const doc = docsRef.current[name];
+    return doc ? isDirty(doc) : false;
+  };
+  const isSource = (name: string | null | undefined): name is string => Boolean(name) && name!.endsWith(extensionRef.current);
+
+  const applyTabs = (next: TabsState) => {
+    tabsRef.current = next;
+    setTabs(next);
+  };
+
+  /** يغلق ملفات مفتوحة (تبويباتها ومحتواها في الذاكرة). المعروض بعدها هو التبويب المجاور. */
+  const closeDocs = (names: string[]) => {
+    let state = tabsRef.current;
+    let shown = activeRef.current;
+    for (const name of names) {
+      const next = closeTab(state, name, shown);
+      state = { tabs: next.tabs, preview: next.preview };
+      shown = next.active;
+    }
+    applyTabs(state);
+    for (const name of names) editorStates.current.delete(name);
+    setDocs((prev) => Object.fromEntries(Object.entries(prev).filter(([name]) => !names.includes(name))));
+    if (shown !== activeRef.current) {
+      if (activeRef.current && !names.includes(activeRef.current)) snapshotActive();
+      activeRef.current = shown;
+      setActive(shown);
+    }
+  };
+
+  /**
+   * يفتح ملفاً من المشروع. pinned = false معاينة (نقرة واحدة في الشجرة): تبويب مائل يحلّ محله ما يُعاين بعده.
+   * pinned = true (نقر مزدوج، Enter، روابط الأخطاء) تبويب دائم.
+   */
+  const selectFile = async (name: string, pinned = true) => {
     try {
       if (!docsRef.current[name]) {
         const f = await invoke<LoadedFile>("read_file", { name });
         const input = f.input ?? "";
-        setDocs((prev) => ({
-          ...prev,
-          [name]: {
-            name, content: f.content, saved: f.content, stamp: f.stamp, replaceExisting: false,
-            input, savedInput: input, revision: 0,
-          },
-        }));
+        const doc: Doc = {
+          name, content: f.content, saved: f.content, stamp: f.stamp, replaceExisting: false,
+          input, savedInput: input, revision: 0,
+        };
+        docsRef.current = { ...docsRef.current, [name]: docsRef.current[name] ?? doc };
+        setDocs((prev) => (prev[name] ? prev : { ...prev, [name]: doc }));
       }
-      snapshotActive();
-      setActive(name);
+      const next = openTab(tabsRef.current, name, pinned, dirtyName);
+      applyTabs({ tabs: next.tabs, preview: next.preview });
+      if (name !== activeRef.current) {
+        if (activeRef.current !== next.replaced) snapshotActive();
+        activeRef.current = name;
+        setActive(name);
+      }
+      if (next.replaced && next.replaced !== name) {
+        const gone = next.replaced;
+        editorStates.current.delete(gone);
+        setDocs((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => key !== gone)));
+      }
     } catch (err) {
       fail(err);
     }
   };
 
-  const createFile = (name: string, replaceExisting: boolean) => {
+  const requestCloseTab = (name: string) => {
+    if (dirtyName(name)) setModal({ type: "close-tab", name });
+    else closeDocs([name]);
+  };
+
+  /** ما يُحفظ للمشروع الحالي (ملفه الرئيسي وحالة شجرته). */
+  const saveProjectState = useCallback((patch: Partial<ProjectState>) => {
+    const current = settingsRef.current;
+    if (!current?.project_dir) return;
+    const next: ProjectState = { ...NO_PROJECT_STATE, ...current.projects?.[current.project_dir], ...patch };
+    settingsRef.current = { ...current, projects: { ...current.projects, [current.project_dir]: next } };
+    setSettings(settingsRef.current);
+    invoke<Settings>("set_project_state", { project: next }).catch(fail);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const setProjectMain = (path: string | null) => {
+    saveProjectState({ main_file: path });
+    if (path) setMainFile(path);
+  };
+
+  /** بعد إعادة تسمية أو نقل على القرص: التبويبات المفتوحة تتبع مسارها الجديد بمحتواها وتعديلاتها غير المحفوظة وسجل تراجعها. */
+  const handleRenamed = (from: string, to: string) => {
+    const map = (name: string) => remapPath(name, from, to);
     snapshotActive();
-    editorStates.current.delete(name);
-    setDocs((prev) => ({
-      ...prev,
-      [name]: {
-        name, content: "", saved: "", stamp: null, replaceExisting, input: "", savedInput: "",
-        revision: (prev[name]?.revision ?? -1) + 1,
-      },
+    for (const [key, snap] of [...editorStates.current]) {
+      if (map(key) !== key) {
+        editorStates.current.delete(key);
+        editorStates.current.set(map(key), snap);
+      }
+    }
+    const moved = (prev: Record<string, Doc>) => Object.fromEntries(Object.values(prev).map((doc) => {
+      const name = map(doc.name);
+      // ملف الإدخال (.in) لا يتبع الملف عند إعادة تسميته: يُحفظ من جديد بجوار الاسم الجديد عند التشغيل
+      return [name, name === doc.name ? doc : { ...doc, name, savedInput: "", missing: false }];
     }));
-    setActive(name);
-    setModal(null);
+    docsRef.current = moved(docsRef.current);
+    setDocs(moved);
+    applyTabs({ tabs: tabsRef.current.tabs.map(map), preview: tabsRef.current.preview === null ? null : map(tabsRef.current.preview) });
+    if (activeRef.current && map(activeRef.current) !== activeRef.current) {
+      activeRef.current = map(activeRef.current);
+      setActive(activeRef.current);
+    }
+    setMainFile((main) => (main ? map(main) : main));
+    const pinned = pinnedMainRef.current;
+    if (pinned && map(pinned) !== pinned) saveProjectState({ main_file: map(pinned) });
+    contextOf.current = new Map([...contextOf.current].map(([file, main]) => [map(file), map(main)]));
+    void refreshFiles();
+  };
+
+  /** بعد حذف من الشجرة: تبويبات المحذوف تُغلق (المستخدم أُنذر بما فيها من تعديلات غير محفوظة قبل التأكيد). */
+  const handleRemoved = (paths: string[]) => {
+    const gone = (name: string) => paths.some((p) => isWithin(name, p));
+    closeDocs(Object.keys(docsRef.current).filter(gone));
+    setMainFile((main) => (main && gone(main) ? null : main));
+    if (pinnedMainRef.current && gone(pinnedMainRef.current)) saveProjectState({ main_file: null });
+    void refreshFiles();
+  };
+
+  /**
+   * القرص تغيّر في هذه المجلدات (من الطرفية أو برنامج آخر): قائمة المصادر تُحدَّث، والملف المفتوح بلا تعديلات
+   * يأخذ محتواه الجديد؛ ما فيه تعديلات غير محفوظة لا يُمسّ (الحفظ يسأل عند التعارض)، وما حُذف يبقى تبويبه معلَّماً.
+   */
+  const handleDiskChange = (dirs: string[]) => {
+    window.clearTimeout(filesTimer.current);
+    filesTimer.current = window.setTimeout(() => void refreshFiles(), 500);
+    for (const doc of Object.values(docsRef.current)) {
+      if (!dirs.includes(parentOf(doc.name))) continue;
+      const name = doc.name;
+      invoke<LoadedFile>("read_file", { name }).then((f) => {
+        const current = docsRef.current[name];
+        if (!current) return;
+        if (f.stamp === current.stamp || isDirty(current)) {
+          if (current.missing) updateDoc(name, { missing: false });
+          return;
+        }
+        editorStates.current.delete(name);
+        updateDoc(name, { content: f.content, saved: f.content, stamp: f.stamp, revision: current.revision + 1, missing: false });
+      }).catch(() => {
+        if (docsRef.current[name] && !docsRef.current[name].missing) updateDoc(name, { missing: true });
+      });
+    }
   };
 
   const reloadDoc = async (name: string) => {
@@ -242,8 +373,7 @@ export default function App() {
       name, content, expectedStamp: doc.stamp, force: force || doc.replaceExisting,
     });
     if (res.status === "saved") {
-      updateDoc(name, { saved: content, stamp: res.stamp, replaceExisting: false });
-      if (doc.stamp === null) await refreshFiles();
+      updateDoc(name, { saved: content, stamp: res.stamp, replaceExisting: false, missing: false });
     }
     return res.status;
   };
@@ -259,8 +389,8 @@ export default function App() {
       const { command, args } = await invoke<{ command: string; args: string[] }>("run_command", { name });
       const words = [command, name, ...args].map(shellQuote);
       // الإدخال الجاهز (ملف اسم.in بجوار الملف): يُوجَّه إلى البرنامج كما في الطرفية
-      if (doc && doc.input.trim() !== "") {
-        if (doc.input !== doc.savedInput) {
+      if (doc ? doc.input.trim() !== "" : filesRef.current.some((f) => f.name === name && f.has_input)) {
+        if (doc && doc.input !== doc.savedInput) {
           await invoke("save_input", { name, content: doc.input });
           updateDoc(name, { savedInput: doc.input });
         }
@@ -298,7 +428,14 @@ export default function App() {
       const result = await saveDoc(name, force);
       if (result === "saved") {
         setModal(null);
-        if (then === "run") await startRun(name);
+        if (then !== "run") return;
+        // المشغَّل قد يكون غير المحفوظ الآن (الملف الرئيسي للمشروع): إن كان مفتوحاً بتعديلات حُفظ هو أيضاً
+        const target = pendingRun.current ?? name;
+        if (target !== name && dirtyName(target)) {
+          const other = await saveDoc(target, false);
+          if (other !== "saved") return setModal({ type: other, name: target, then });
+        }
+        await startRun(target);
       } else {
         setModal({ type: result, name, then });
       }
@@ -312,9 +449,21 @@ export default function App() {
     if (activeRef.current) void saveThen(activeRef.current, "nothing");
   };
 
-  // «تشغيل» = حفظ ثم تشغيل؛ الحفظ يتحقق أولاً أن الملف لم يتغير على القرص
+  /** ما يشغّله زر التشغيل: الملف الرئيسي المعيَّن للمشروع، وإلا الملف المعروض إن كان مصدرياً. */
+  const runTargetOf = (shown: string | null) => pinnedMainRef.current ?? (isSource(shown) ? shown : null);
+
+  /** يحفظ المعروض (والمشغَّل إن كان مفتوحاً بتعديلات) ثم يشغّل target؛ الحفظ يتحقق أن الملف لم يتغير على القرص. */
+  const runFile = (target: string) => {
+    if (isRunning) return;
+    pendingRun.current = target;
+    const first = activeRef.current && docsRef.current[activeRef.current] ? activeRef.current : docsRef.current[target] ? target : null;
+    if (first) void saveThen(first, "run");
+    else void startRun(target);
+  };
+
   const handleRun = () => {
-    if (activeRef.current && !isRunning) void saveThen(activeRef.current, "run");
+    const target = runTargetOf(activeRef.current);
+    if (target) runFile(target);
   };
 
   // «إصلاح الصيغة القديمة»: المجمّع يصحّح نسخة مؤقتة من نص المحرر، والناتج يُطبَّق على المحرر
@@ -392,11 +541,14 @@ export default function App() {
   }, [anyDirty]);
 
   // الفحص أثناء الكتابة: بعد توقف ثانية يُفحص محتوى المحرر (دون حفظ ولا تنفيذ) وتُحدَّث العلامات
-  const checkName = activeDoc?.name ?? null;
+  const extension = tables.info.file_extension ?? SOURCE_EXT;
+  const extensionRef = useRef(extension);
+  extensionRef.current = extension;
+  // الفحص واللغة للملفات المصدرية فقط؛ غيرها (نص، إدخال...) يُحرَّر نصاً عادياً
+  const checkName = activeDoc && activeDoc.name.endsWith(extension) ? activeDoc.name : null;
   const checkContent = activeDoc?.content ?? "";
   // الفحص يتبع خيار --strict: تغييره في الإعدادات يعيد الفحص
   const strictCheck = Boolean(settings?.run_flags?.["--strict"]);
-  const extension = tables.info.file_extension ?? SOURCE_EXT;
 
   // ما يسأل عنه الإكمالُ المجمّعَ عن الوحدات، للملف المعروض وبمحتوى المحرر الحالي. الجواب يُحفظ
   // لحظات (الإكمال يسأل مع كل حرف) ثم يُسأل من جديد، فتعديل الوحدة يظهر بعد قليل.
@@ -506,6 +658,8 @@ export default function App() {
       pendingJump.current = null;
       window.setTimeout(() => editorRef.current?.jumpTo(jump.line, jump.column), 80);
     }
+    // الملف المعروض يُكشف في الشجرة (تُفتح مجلداته ويُحدَّد)
+    if (active) void explorerRef.current?.reveal(active);
   }, [active]);
 
   useEffect(() => {
@@ -573,6 +727,10 @@ export default function App() {
         e.preventDefault();
         handleSave();
       }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyW" && activeRef.current) {
+        e.preventDefault();
+        requestCloseTab(activeRef.current);
+      }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -584,6 +742,12 @@ export default function App() {
     if (import.meta.env.DEV && import.meta.env.VITE_E2E === "1") {
       (window as unknown as Record<string, unknown>).__mce = {
         openProject: openProjectDir,
+        openFile: (name: string, pinned = true) => selectFile(name, pinned),
+        explorer: () => explorerRef.current,
+        tabs: () => tabsRef.current,
+        docs: () => docsRef.current,
+        active: () => activeRef.current,
+        settings: () => settingsRef.current,
         view: () => editorRef.current?.view() ?? null,
         tables: () => tables,
         problems: () => problems,
@@ -593,15 +757,19 @@ export default function App() {
 
   // ---------------------------------------------------------------- العرض
 
-  const sidebarItems: SidebarItem[] = useMemo(() => {
-    const byName = new Map<string, SidebarItem>();
-    for (const f of files) byName.set(f.name, { name: f.name, hasInput: f.has_input, dirty: false });
-    for (const doc of Object.values(docs)) {
-      const item = byName.get(doc.name) ?? { name: doc.name, hasInput: false, dirty: false };
-      byName.set(doc.name, { ...item, dirty: isDirty(doc) });
-    }
-    return [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  }, [files, docs]);
+  const dirtyNames = useMemo(() => new Set(Object.values(docs).filter(isDirty).map((d) => d.name)), [docs]);
+  const tabItems = useMemo(
+    () => tabs.tabs.filter((name) => docs[name]).map((name) => ({
+      name, dirty: isDirty(docs[name]), preview: tabs.preview === name, missing: Boolean(docs[name].missing),
+    })),
+    [tabs, docs],
+  );
+  const explorerInitial = useMemo(
+    () => ({ expanded: projectState.expanded ?? [], showHidden: Boolean(projectState.show_hidden) }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [settings?.project_dir],
+  );
+  const activeIsSource = isSource(activeDoc?.name);
 
   /** مشاكل آخر فحص للملف المعروض (ومعه الملف الرئيسي إن كان يستورده)، وعلامات هذا الملف منها. */
   const shownProblems = useMemo(
@@ -619,12 +787,22 @@ export default function App() {
   return (
     <div className="app-root">
       <div className="app-container">
-        <Sidebar
-          items={sidebarItems}
-          activeName={active}
-          hasProject={hasProject}
-          onSelect={(name) => void selectFile(name)}
-          onNewFile={() => setModal({ type: "new-file" })}
+        <Explorer
+          ref={explorerRef}
+          projectDir={settings?.project_dir ?? null}
+          sourceExt={extension}
+          initial={explorerInitial}
+          active={active}
+          dirty={dirtyNames}
+          mainFile={pinnedMain}
+          onOpen={(path, pinned) => void selectFile(path, pinned)}
+          onRenamed={handleRenamed}
+          onRemoved={handleRemoved}
+          onRun={runFile}
+          onSetMain={setProjectMain}
+          onPersist={saveProjectState}
+          onDiskChange={handleDiskChange}
+          onError={fail}
         />
 
         <div className="main-content" ref={mainRef}>
@@ -638,7 +816,7 @@ export default function App() {
             warnings={shownProblems.filter((p) => p.file === activeDoc?.name && p.diag.severity === "warning").length}
             onFix={() => void handleFix()}
             onOpenFolder={() => (anyDirty ? setModal({ type: "switch-project" }) : void pickFolder())}
-            onNewFile={() => setModal({ type: "new-file" })}
+            onNewFile={() => explorerRef.current?.create("file")}
             onSave={handleSave}
             onRun={handleRun}
             onStop={handleStop}
@@ -647,6 +825,8 @@ export default function App() {
             onToggleTerminal={toggleTerminal}
             onPreset={() => setModal({ type: "preset" })}
             hasPreset={Boolean(activeDoc?.input.trim())}
+            isSource={activeIsSource}
+            runTarget={runTargetOf(active)}
           />
 
           {notice && (
@@ -671,6 +851,14 @@ export default function App() {
             </div>
           )}
 
+          {!(termMaximized && !termHidden && hasProject) && (
+            <Tabs
+              tabs={tabItems} active={active}
+              onSelect={(name) => void selectFile(name, tabsRef.current.preview !== name)}
+              onPin={(name) => void selectFile(name, true)}
+              onClose={requestCloseTab}
+            />
+          )}
           <div className="editor-area" hidden={termMaximized && !termHidden && hasProject}>
             {activeDoc ? (
               <CodeEditor
@@ -678,16 +866,20 @@ export default function App() {
                 docKey={`${activeDoc.name}#${activeDoc.revision}`}
                 value={activeDoc.content}
                 savedState={editorStates.current.get(activeDoc.name) ?? null}
-                tables={tables}
+                tables={activeIsSource ? tables : EMPTY_TABLES}
                 services={moduleServices}
                 diagnostics={activeMarkers}
-                onChange={(text) => updateDoc(activeDoc.name, { content: text })}
+                onChange={(text) => {
+                  // التعديل يثبّت تبويب المعاينة
+                  if (tabsRef.current.preview === activeDoc.name) applyTabs({ ...tabsRef.current, preview: null });
+                  updateDoc(activeDoc.name, { content: text });
+                }}
               />
             ) : (
               <div className="no-file-selected">
                 <p>
                   {hasProject
-                    ? "اختر ملفاً من القائمة الجانبية أو أنشئ ملفاً جديداً"
+                    ? "اختر ملفاً من شجرة الملفات أو أنشئ ملفاً جديداً"
                     : "افتح مجلد المشروع أولاً (📂 فتح مجلد)"}
                 </p>
               </div>
@@ -736,16 +928,27 @@ export default function App() {
         onToggleProblems={() => setProblemsOpen((v) => !v)}
       />
 
-      {modal?.type === "new-file" && (
-        <NewFileModal
-          existing={sidebarItems.map((i) => i.name)}
-          onCreate={createFile}
-          onOpenExisting={(name) => {
-            setModal(null);
-            void selectFile(name);
-          }}
+      {modal?.type === "close-tab" && (
+        <Modal
+          title="تعديلات غير محفوظة"
+          testId="close-tab-modal"
           onCancel={cancelModal}
-        />
+          actions={[
+            {
+              label: "حفظ ثم إغلاق", kind: "primary", testId: "close-tab-save",
+              onClick: () => {
+                saveDoc(modal.name, false).then((result) => {
+                  if (result === "saved") { setModal(null); closeDocs([modal.name]); }
+                  else setModal({ type: result, name: modal.name, then: "nothing" });
+                }).catch((err) => { setModal(null); fail(err); });
+              },
+            },
+            { label: "إغلاق دون حفظ", kind: "danger", testId: "close-tab-discard", onClick: () => { setModal(null); closeDocs([modal.name]); } },
+            { label: "إلغاء", testId: "close-tab-cancel", onClick: cancelModal },
+          ]}
+        >
+          <p>في «<bdi>{modal.name}</bdi>» تعديلات لم تُحفظ.</p>
+        </Modal>
       )}
 
       {modal?.type === "conflict" && (
@@ -872,60 +1075,6 @@ export default function App() {
 }
 
 // ---------------------------------------------------------------- نوافذ فرعية
-
-interface NewFileModalProps {
-  existing: string[];
-  onCreate: (name: string, replaceExisting: boolean) => void;
-  onOpenExisting: (name: string) => void;
-  onCancel: () => void;
-}
-
-function NewFileModal({ existing, onCreate, onOpenExisting, onCancel }: NewFileModalProps) {
-  const [name, setName] = useState("جديد.م");
-  const trimmed = name.trim();
-  const error = validateFileName(trimmed);
-  const exists = !error && existing.includes(trimmed);
-
-  return (
-    <Modal
-      title="ملف جديد"
-      testId="new-file-modal"
-      onCancel={onCancel}
-      actions={
-        exists
-          ? [
-              { label: "فتح الملف الموجود", kind: "primary", testId: "new-open-existing", onClick: () => onOpenExisting(trimmed) },
-              { label: "استبداله بملف فارغ", kind: "danger", testId: "new-replace", onClick: () => onCreate(trimmed, true) },
-              { label: "إلغاء", onClick: onCancel },
-            ]
-          : [
-              { label: "إنشاء", kind: "primary", testId: "new-create", disabled: Boolean(error), onClick: () => onCreate(trimmed, false) },
-              { label: "إلغاء", onClick: onCancel },
-            ]
-      }
-    >
-      <label className="field-label" htmlFor="new-file-name">اسم الملف (بالامتداد .م):</label>
-      <input
-        id="new-file-name"
-        className="field-input"
-        dir="auto"
-        autoFocus
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !error && !exists) onCreate(trimmed, false);
-        }}
-        data-testid="new-file-name"
-      />
-      {error && <p className="field-error" data-testid="new-file-error">{error}</p>}
-      {exists && (
-        <p className="field-error" data-testid="new-file-exists">
-          يوجد ملف بهذا الاسم. الاستبدال لا يُكتب على القرص إلا عند الحفظ.
-        </p>
-      )}
-    </Modal>
-  );
-}
 
 interface SettingsModalProps {
   settings: Settings;

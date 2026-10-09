@@ -6,6 +6,7 @@ mod language;
 mod options;
 mod settings;
 mod terminal;
+mod tree;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -19,6 +20,8 @@ pub struct AppState {
     pub settings: Mutex<Settings>,
     /// تجربة الطرفية (spike): الطرفيات المفتوحة.
     pub terminals: terminal::Terminals,
+    /// مراقبة ملفات المشروع (شجرة المستكشف).
+    pub tree: tree::TreeWatch,
     /// هل في الواجهة تعديلات غير محفوظة؟ (تحدّثها الواجهة؛ تُفحص عند طلب إغلاق النافذة)
     pub dirty: AtomicBool,
     pub allow_close: AtomicBool,
@@ -56,6 +59,7 @@ fn main() {
             app.manage(AppState {
                 settings: Mutex::new(loaded),
                 terminals: terminal::Terminals::default(),
+                tree: tree::TreeWatch::default(),
                 dirty: AtomicBool::new(false),
                 allow_close: AtomicBool::new(false),
             });
@@ -76,6 +80,7 @@ fn main() {
             settings::set_settings,
             settings::pick_project_dir,
             settings::open_project,
+            settings::set_project_state,
             settings::env_info,
             language::language_info,
             language::check_code,
@@ -96,6 +101,15 @@ fn main() {
             files::read_file,
             files::save_file,
             files::save_input,
+            tree::tree_list,
+            tree::tree_create,
+            tree::tree_rename,
+            tree::tree_copy,
+            tree::tree_trash,
+            tree::tree_delete,
+            tree::tree_find,
+            tree::tree_reveal,
+            tree::tree_watch,
             set_dirty,
             confirm_close,
             e2e_report,

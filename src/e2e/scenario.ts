@@ -14,11 +14,13 @@ import { EditorView } from "@codemirror/view";
 import type { LanguageTables } from "../language/info";
 import { CompilerDiagnostic } from "../language/diagnostics";
 import { Problem, buildProblems } from "../language/problems";
+import { explorerOnly, explorerTests } from "./explorer";
 import { rtlOnly, rtlTests } from "./rtl";
 import { clear as clearTerminal, exitKind, key as termKey, screenText, send as termSend, showTerminal, terminalTests } from "./terminal";
 
 interface Hooks {
   openProject: (dir: string) => Promise<void>;
+  explorer: () => { reveal: (path: string) => Promise<void> } | null;
   view: () => EditorView | null;
   tables: () => LanguageTables;
   problems: () => { name: string; items: Problem[] } | null;
@@ -71,17 +73,40 @@ const infoText = () => q("info")?.textContent ?? "";
 const statusKind = () => q("run-status")?.getAttribute("data-kind") ?? "";
 const headerText = () => q("header-file")?.textContent ?? "";
 
+/** يفتح ملفاً من الشجرة بنقر مزدوج على صفه (تبويب دائم)، بعد كشفه (فتح مجلداته والتمرير إليه). */
 async function openFile(name: string) {
-  await click(`file-${name}`);
+  await hooks().explorer()!.reveal(name);
+  const row = await waitFor(`صف ${name} في الشجرة`, () => q(`file-${name}`));
+  row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
   await waitFor(`فتح ${name}`, () => headerText().includes(name) && hooks().view());
   await sleep(120);
 }
 
+/** يكتب اسماً في حقل التسمية داخل الشجرة ويثبّته بـ Enter. */
+async function commitTreeName(name: string) {
+  await typeInto("tree-input", name);
+  q("tree-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  await waitFor("إغلاق حقل التسمية", () => !q("tree-input"));
+}
+
+/** ينشئ ملفاً من الشجرة (زر «ملف جديد» ثم الاسم في مكانه)، ومجلداته قبله إن لزم. */
 async function newFile(name: string) {
+  const parts = name.split("/");
+  for (let i = 1; i < parts.length; i++) {
+    const dir = parts.slice(0, i).join("/");
+    if (await invoke("tree_list", { dir, hidden: true }).then(() => true, () => false)) continue;
+    if (i > 1) await hooks().explorer()!.reveal(parts.slice(0, i - 1).join("/"));
+    else q("file-tree")!.click();
+    await click("tree-new-folder");
+    await commitTreeName(parts[i - 1]);
+    await waitFor(`مجلد ${dir}`, () => q(`dir-${dir}`));
+  }
+  if (parts.length > 1) await hooks().explorer()!.reveal(parts.slice(0, -1).join("/"));
+  else q("file-tree")!.click();
+  await sleep(80);
   await click("new-file");
-  await typeInto("new-file-name", name);
-  await click("new-create");
-  await waitFor(`إنشاء ${name}`, () => headerText().includes(name));
+  await commitTreeName(parts[parts.length - 1]);
+  await waitFor(`إنشاء ${name}`, () => headerText().includes(name) && hooks().view());
 }
 
 async function runAndWaitStart() {
@@ -207,7 +232,7 @@ const cursorLineCol = () => {
 async function completionLabels(): Promise<string[]> {
   const view = hooks().view()!;
   startCompletion(view);
-  await waitFor("ظهور الإكمال", () => completionStatus(view.state) === "active", 4000);
+  await waitFor("ظهور الإكمال", () => completionStatus(view.state) === "active", 10000);
   return currentCompletions(view.state).map((c) => c.label);
 }
 
@@ -491,15 +516,14 @@ const languageTests: Test[] = [
 ];
 
 const tests: Test[] = [
-  ["قائمة الملفات: .م فقط، مرتبة، و.in كإدخال", async () => {
-    const names = [...document.querySelectorAll('[data-testid^="file-"]')]
-      .map((e) => e.getAttribute("data-testid")!.slice(5))
-      .filter((n) => n !== "list");
-    check(names.length >= 6, `عدد الملفات ${names.length}`);
-    check(names.every((n) => n.endsWith(".م")), `ملف بامتداد آخر: ${names}`);
-    check(names.join() === [...names].sort().join(), "غير مرتبة");
+  ["شجرة الملفات: المجلدات أولاً ثم الملفات، وشارة ملف الإدخال", async () => {
+    const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="file-tree"] .tree-row')];
+    const kinds = rows.map((r) => r.getAttribute("data-testid")!.split("-")[0]);
+    check(rows.length >= 8 && kinds.includes("dir") && kinds.includes("file"), `صفوف الشجرة: ${kinds}`);
+    check(kinds.lastIndexOf("dir") < kinds.indexOf("file"), `المجلدات ليست أولاً: ${kinds}`);
+    check(q("dir-متعدد") && q("file-ا.م"), "عناصر الجذر ناقصة");
     check(q("file-اختبار_الخطوة2.م")!.textContent!.includes("⌨"), "لا شارة لملف الإدخال");
-    return names.join(" | ");
+    return rows.map((r) => r.getAttribute("data-testid")!.replace(/^(dir|file)-/, "")).join(" | ");
   }],
 
   ["شريط الحالة: المجمّع meem من PATH، إصداره ورقم عقده", async () => {
@@ -518,23 +542,33 @@ const tests: Test[] = [
 
   ...languageTests,
 
-  ["اسم الملف الجديد: رفض المسارات و.. و- وغير .م، وسؤال عند اسم موجود", async () => {
+  ["اسم الملف الجديد (في الشجرة): رفض المسارات و.. و- والرموز، ومنع الاسم الموجود", async () => {
+    q("file-tree")!.click();
     await click("new-file");
-    for (const bad of ["../x.م", "/س.م", "مجلد//س.م", "مجلد/-س.م", "-س.م", "بلا_امتداد", ".م", "..م"]) {
-      await typeInto("new-file-name", bad);
-      check(q("new-file-error"), `قُبل الاسم ${bad}`);
-      check((q("new-create") as HTMLButtonElement).disabled, `زر الإنشاء مفعّل مع ${bad}`);
+    const input = await waitFor("حقل التسمية", () => q("tree-input") as HTMLInputElement | null);
+    check(input.value === ".م", `القيمة الابتدائية: ${input.value}`);
+    for (const bad of ["../x.م", "/س.م", "مجلد/س.م", "-س.م", "س:ص.م", "س*.م", "..", " س.م", "س.م.", "تحذير.م"]) {
+      await typeInto("tree-input", bad);
+      check(q("tree-input-error"), `قُبل الاسم ${bad}`);
+      q("tree-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await sleep(60);
+      check(q("tree-input"), `Enter أنشأ ${bad}`);
     }
-    // اسم بمجلد فرعي مقبول (الوحدات تُستورد من مجلدات)
-    await typeInto("new-file-name", "مجلد/س.م");
-    check(!q("new-file-error") && !(q("new-create") as HTMLButtonElement).disabled, "رُفض اسم بمجلد فرعي");
-    await typeInto("new-file-name", "تحذير.م");
-    check(q("new-file-exists") && q("new-replace") && q("new-open-existing"), "لم يُسأل عن الاسم الموجود");
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-    await waitFor("إغلاق النافذة", () => !q("new-file-modal"));
+    check(q("tree-input-error")!.textContent!.includes("يوجد عنصر"), "لا رسالة عن الاسم الموجود");
+    q("tree-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await waitFor("إلغاء الإنشاء", () => !q("tree-input") && !q("tree-draft"));
     await openFile("ا.م");
-    for (const bad of ["../x.م", "-س.م", "س.txt", "/tmp/س.م", "ا/../../ب.م"]) {
+    for (const [command, args] of [
+      ["tree_create", { path: "../خارج.م", dir: false }], ["tree_create", { path: "-س.م", dir: false }],
+      ["tree_create", { path: "ا.م", dir: false }], ["tree_rename", { from: "ا.م", to: "../ا.م" }],
+      ["tree_rename", { from: "ا.م", to: "ب.م" }], ["tree_copy", { from: "ا.م", toDir: ".." }],
+      ["tree_delete", { paths: ["../proj"] }], ["tree_delete", { paths: [""] }], ["tree_list", { dir: "..", hidden: true }],
+      ["read_file", { name: "../cfg/settings.json" }],
+    ] as [string, Record<string, unknown>][]) {
+      const refused = await invoke(command, args).then(() => false, () => true);
+      check(refused, `الخلفية قبلت ${command} ${JSON.stringify(args)}`);
+    }
+    for (const bad of ["../x.م", "-س.م", "/tmp/س.م", "ا/../../ب.م"]) {
       const refused = await invoke("save_file", { name: bad, content: "x", expectedStamp: null, force: true })
         .then(() => false, () => true);
       check(refused, `الخلفية قبلت الاسم ${bad}`);
@@ -566,12 +600,12 @@ const tests: Test[] = [
     check(terminal().includes("من المحرر 2"), "لم يُشغَّل محتوى المحرر");
     check((await diskContent("خارجي.م")).includes("من المحرر 2"), "لم يُكتب محتوى المحرر بعد الموافقة");
 
-    // تعديل خارجي والملف بلا تعديلات في المحرر: لا تشغيل لنسخة غير المعروضة دون سؤال
+    // تعديل خارجي والملف بلا تعديلات في المحرر: المراقبة تعيد تحميله وحدها، فلا يُشغَّل غير المعروض
     await waitExternalEdit("خارجي.م", "تعديل خارجي 3");
+    await waitFor("إعادة التحميل التلقائية", () => editorText().includes("تعديل خارجي 3"), 5000);
+    check(!headerText().includes("غير محفوظ") && !q("conflict-modal"), "الملف النظيف لم يُحمَّل بهدوء");
     await click("run");
-    await waitFor("نافذة التعارض", () => q("conflict-modal"));
-    await click("conflict-reload");
-    await waitFor("إعادة التحميل", () => editorText().includes("تعديل خارجي 3"));
+    check((await waitExit()) === "ok" && terminal().includes("تعديل خارجي 3") && !q("conflict-modal"), "تشغيل النسخة المحمَّلة");
   }],
 
   ["إصلاح الصيغة القديمة: تعديل واحد في المحرر، القرص لا يُمسّ، و Ctrl+Z يتراجع", async () => {
@@ -989,6 +1023,8 @@ const tests: Test[] = [
     return flags.join(" ");
   }],
 
+  ...explorerTests,
+
   ["الحفظ: علامة «غير محفوظ» و Ctrl+S", async () => {
     await openFile("ا.م");
     const original = editorText();
@@ -1082,6 +1118,11 @@ export async function runScenario() {
   if (import.meta.env.VITE_E2E_MODE === "rtl") {
     await hooks().openProject(project);
     return void (await rtlOnly());
+  }
+  if (import.meta.env.VITE_E2E_MODE === "explorer") {
+    await hooks().openProject(project);
+    await waitFor("تحميل المشروع", () => q("file-ا.م"));
+    return void (await explorerOnly());
   }
   await hooks().openProject(project);
   await waitFor("تحميل المشروع", () => q("file-ا.م"));

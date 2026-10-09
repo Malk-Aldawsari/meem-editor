@@ -37,6 +37,34 @@ pub struct Settings {
     pub terminal_side: String,
     /// وضع التشغيل: "dev" (تطوير، الافتراضي) أو "final" (نهائي: بلا خيارات التطوير).
     pub run_profile: String,
+    /// حالة كل مشروع فُتح (مفتاحها مسار مجلده): ملفه الرئيسي وحالة شجرة ملفاته.
+    pub projects: BTreeMap<String, ProjectState>,
+}
+
+/// ما يُحفظ لكل مشروع. يُحفظ في إعدادات المحرر لا في مجلد المشروع، فلا يُضاف إليه ملف.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectState {
+    /// الملف الرئيسي للبرنامج (نسبي للمشروع): ما يشغّله زر التشغيل ولو كان المعروض ملفاً آخر.
+    pub main_file: Option<String>,
+    /// المجلدات المفتوحة في شجرة الملفات، وهل تُعرض الملفات المخفية.
+    pub expanded: Vec<String>,
+    pub show_hidden: bool,
+}
+
+/// يحفظ حالة المشروع الحالي وحدها (لا يمسّ بقية الإعدادات).
+#[tauri::command]
+pub fn set_project_state(app: AppHandle, state: State<AppState>, project: ProjectState) -> Result<Settings, String> {
+    let mut settings = state.settings.lock().unwrap().clone();
+    let dir = settings.project_dir.clone().ok_or("لم يُفتح مجلد مشروع بعد")?;
+    let mut clean = project;
+    clean.main_file = clean.main_file.filter(|f| crate::files::validate_name(f).is_ok());
+    clean.expanded.retain(|d| !d.is_empty() && crate::tree::check_relative(d).is_ok());
+    clean.expanded.truncate(2000);
+    settings.projects.insert(dir, clean);
+    persist(&app, &settings)?;
+    *state.settings.lock().unwrap() = settings.clone();
+    Ok(settings)
 }
 
 fn settings_path(app: &AppHandle) -> Option<PathBuf> {

@@ -11,7 +11,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 EDITOR_ROOT="$(cd "$HERE/../.." && pwd)"
 ROOT="${MIM_COMPILER_ROOT:-$(cd "$EDITOR_ROOT/.." && pwd)}"
 PY="${MIM_PYTHON:-$ROOT/.env/bin/python}"
-MODE=full; if [ "$1" = "--no-meem" ]; then MODE=nomeem; shift; elif [ "$1" = "--rtl" ]; then MODE=rtl; shift; fi
+MODE=full; if [ "$1" = "--no-meem" ]; then MODE=nomeem; shift; elif [ "$1" = "--rtl" ]; then MODE=rtl; shift; elif [ "$1" = "--explorer" ]; then MODE=explorer; shift; fi
 W="${1:-$(mktemp -d)}"
 # مجلد العمل يُفرَّغ قبل كل تشغيل: لا نقبل إلا مجلداً أنشأه هذا السكربت (فيه العلامة) أو مجلداً بلا proj
 if [ -e "$W/proj" ] && [ ! -e "$W/.mce-e2e" ]; then
@@ -45,8 +45,8 @@ printf 'قبل-الاختبار' | xclip -i -selection clipboard 2>/dev/null
 
 cd "$EDITOR_ROOT" || exit 1
 ("$HERE/orchestrate.sh" "$W" > /dev/null 2>&1 &)
-MCE_CONFIG_DIR="$W/cfg" MCE_E2E_LOG="$W/e2e.log" VITE_E2E=1 VITE_E2E_PROJECT="$W/proj" VITE_E2E_MODE="$MODE" VITE_E2E_FAKE_MEEM="$W/fake/meem" \
-  timeout 900 npm run tauri dev > "$W/tauri.log" 2>&1
+MCE_TRASH_DIR="$W/trash" MCE_CONFIG_DIR="$W/cfg" MCE_E2E_LOG="$W/e2e.log" VITE_E2E=1 VITE_E2E_PROJECT="$W/proj" VITE_E2E_MODE="$MODE" VITE_E2E_FAKE_MEEM="$W/fake/meem" \
+  timeout 1300 npm run tauri dev > "$W/tauri.log" 2>&1
 echo "tauri dev exit=$?  (مجلد العمل: $W)"
 sleep 5
 echo "PASS=$(grep -ac '^PASS' "$W/e2e.log")"

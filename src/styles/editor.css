@@ -72,63 +72,14 @@ body, #root {
   align-items: center;
 }
 
-.new-file-btn {
-  background: transparent;
-  border: none;
-  color: #cccccc;
-  cursor: pointer;
-  font-size: 14px;
-  padding: 4px 8px;
-  border-radius: 4px;
-  transition: all 0.2s;
-}
 
-.new-file-btn:hover {
-  background-color: #3c3c3c;
-  color: #ffffff;
-}
 
-.sidebar-files {
-  flex: 1;
-  overflow-y: auto;
-}
 
-.sidebar-file-item {
-  padding: 8px 15px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  border-bottom: 1px solid #2d2d2d;
-  transition: background 0.2s;
-}
 
-.sidebar-file-item:hover {
-  background-color: #2a2d2e;
-}
 
-.sidebar-file-item.active {
-  background-color: #37373d;
-  border-right: 3px solid #007acc; 
-}
 
-.file-icon {
-  font-size: 16px;
-}
 
-.file-details {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
 
-.file-name {
-  font-size: 13px;
-  color: #e0e0e0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 
 .sidebar-empty {
   padding: 30px 20px;
@@ -183,12 +134,8 @@ body, #root {
 }
 
 
-/* ترتيب عناصر الملف في القائمة */
-.sidebar-file-item .file-name { flex: 1; }
-.file-badge { font-size: 12px; opacity: 0.7; }
 .dirty-dot { color: #e2c08d; }
 .dirty-label { color: #e2c08d; font-size: 12px; }
-.new-file-btn:disabled { opacity: 0.4; cursor: default; }
 
 /* الشريط العلوي */
 .app-header {
@@ -342,13 +289,13 @@ body, #root {
 
 /* أشرطة التمرير بلون الواجهة الداكن (كانت تظهر شريطاً أبيض بجانب المحرر) */
 .cm-scroller::-webkit-scrollbar,
-.sidebar-files::-webkit-scrollbar,
+.tree-list::-webkit-scrollbar,
 .preset-text::-webkit-scrollbar { width: 10px; height: 10px; }
 .cm-scroller::-webkit-scrollbar-track,
-.sidebar-files::-webkit-scrollbar-track,
+.tree-list::-webkit-scrollbar-track,
 .preset-text::-webkit-scrollbar-track { background: #1e1e1e; }
 .cm-scroller::-webkit-scrollbar-thumb,
-.sidebar-files::-webkit-scrollbar-thumb,
+.tree-list::-webkit-scrollbar-thumb,
 .preset-text::-webkit-scrollbar-thumb { background: #4a4a4a; border-radius: 5px; }
 .cm-scroller::-webkit-scrollbar-corner { background: #1e1e1e; }
 

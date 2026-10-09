@@ -1,0 +1,70 @@
+/* مستكشف الملفات: شجرة بسلوك VS Code. الخصائص منطقية (inline-start/end) فتنعكس مع اتجاه الواجهة. */
+.explorer { user-select: none; -webkit-user-select: none; min-width: 0; }
+.explorer .sidebar-header { padding: 6px 10px; gap: 6px; }
+.explorer-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.explorer-tools { display: flex; gap: 2px; flex-shrink: 0; }
+.tool-btn { background: transparent; border: none; color: #c5c5c5; cursor: pointer; padding: 3px; border-radius: 4px; display: flex; align-items: center; line-height: 1; }
+.tool-btn:hover:not(:disabled) { background: #3c3c3c; color: #ffffff; }
+.tool-btn:disabled { opacity: 0.35; cursor: default; }
+.tool-btn.on { background: #094771; color: #ffffff; }
+.explorer-filter { display: flex; gap: 4px; padding: 6px 8px; border-bottom: 1px solid #2d2d2d; }
+.explorer-filter .field-input { flex: 1; min-width: 0; padding: 3px 8px; font-size: 12px; }
+
+.tree-list { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; outline: none; position: relative; }
+.tree-list.drop-root { box-shadow: inset 0 0 0 1px #007acc; background: #062f4a55; }
+.tree-space { position: relative; }
+.tree-row { position: absolute; inset-inline: 0; display: flex; align-items: center; gap: 4px; padding-inline-end: 8px; box-sizing: border-box;
+  cursor: pointer; font-size: 13px; color: #cccccc; white-space: nowrap; }
+.tree-row:hover { background: #2a2d2e; }
+.tree-row.active .tree-name { color: #ffffff; font-weight: 600; }
+.tree-row.selected { background: #37373d; }
+.tree-list:focus .tree-row.selected { background: #04395e; color: #ffffff; }
+.tree-list:focus .tree-row.focused { box-shadow: inset 0 0 0 1px #007fd4; }
+.tree-row.cut { opacity: 0.5; }
+.tree-row.drop { background: #062f4a; }
+/* خطوط الإرشاد: خط لكل مستوى فوق الصف */
+.tree-guide { position: absolute; top: 0; bottom: 0; width: 1px; background: #404040; pointer-events: none; }
+.tree-chevron { width: 14px; height: 14px; flex-shrink: 0; display: flex; color: #c5c5c5; }
+/* السهم المطوي يشير إلى اتجاه القراءة (يساراً في الواجهة اليمينية)، والمفتوح إلى الأسفل */
+.tree-rtl .tree-chevron:not(.open) svg { transform: scaleX(-1); }
+.tree-chevron.open svg { transform: rotate(90deg); }
+.tree-icon { flex-shrink: 0; }
+.tree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tree-badge { font-size: 11px; opacity: 0.7; flex-shrink: 0; }
+.tree-main { font-size: 10px; color: #73c991; border: 1px solid #2f6f4a; border-radius: 3px; padding: 0 4px; flex-shrink: 0; line-height: 15px; }
+.tree-where { font-size: 11px; color: #8b949e; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; }
+.tree-row.found { cursor: pointer; }
+
+.tree-edit { flex: 1; min-width: 0; position: relative; display: flex; }
+.tree-input { flex: 1; min-width: 0; background: #1e1e1e; color: #ffffff; border: 1px solid #007acc; font: inherit; padding: 0 4px; height: 20px; outline: none; box-sizing: border-box; }
+.tree-input.invalid { border-color: #be1100; }
+.tree-input-error { position: absolute; top: 100%; inset-inline: 0; z-index: 5; background: #5a1d1d; border: 1px solid #be1100; border-top: none; color: #ffffff;
+  font-size: 12px; padding: 3px 6px; white-space: normal; line-height: 1.5; }
+
+.tree-menu { position: fixed; z-index: 60; min-width: 230px; background: #252526; border: 1px solid #454545; border-radius: 5px; padding: 4px; box-shadow: 0 4px 16px #000000aa; direction: rtl; }
+.tree-menu-item { display: flex; justify-content: space-between; gap: 18px; width: 100%; background: transparent; border: none; color: #cccccc; font: inherit; font-size: 13px;
+  padding: 3px 10px; border-radius: 3px; cursor: pointer; text-align: start; }
+.tree-menu-item:hover:not(:disabled) { background: #04395e; color: #ffffff; }
+.tree-menu-item:disabled { opacity: 0.4; cursor: default; }
+.tree-menu-item kbd { font-family: inherit; font-size: 11px; opacity: 0.7; }
+.tree-menu-line { height: 1px; background: #454545; margin: 4px 0; }
+
+.tree-drag { position: fixed; z-index: 70; pointer-events: none; background: #094771; color: #ffffff; font-size: 12px; padding: 2px 8px; border-radius: 4px; white-space: nowrap; }
+.tree-drag.bad { background: #5a1d1d; }
+.delete-list { margin: 6px 0; padding-inline-start: 20px; max-height: 180px; overflow: auto; }
+
+/* تبويبات المحرر */
+.editor-tabs { display: flex; background: #252526; border-bottom: 1px solid #2d2d2d; overflow-x: auto; flex-shrink: 0; min-height: 32px; scrollbar-width: none; }
+.editor-tabs::-webkit-scrollbar { display: none; }
+.editor-tab { display: flex; align-items: center; gap: 6px; padding: 0 10px; height: 32px; font-size: 13px; color: #9d9d9d; cursor: pointer; white-space: nowrap;
+  border-inline-end: 1px solid #1e1e1e; border-top: 1px solid transparent; flex-shrink: 0; user-select: none; }
+.editor-tab:hover { color: #cccccc; }
+.editor-tab.active { background: #1e1e1e; color: #ffffff; border-top-color: #007acc; }
+.editor-tab.preview .editor-tab-name { font-style: italic; }
+.editor-tab.missing .editor-tab-name { text-decoration: line-through; color: #c74e39; }
+.editor-tab-dir { font-size: 11px; color: #8b949e; }
+.editor-tab-close { background: transparent; border: none; color: inherit; cursor: pointer; width: 18px; height: 18px; border-radius: 3px; padding: 0; font-size: 13px; line-height: 1; visibility: hidden; }
+.editor-tab:hover .editor-tab-close, .editor-tab.active .editor-tab-close, .editor-tab.dirty .editor-tab-close { visibility: visible; }
+.editor-tab-close:hover { background: #3c3c3c; }
+.editor-tab.dirty .editor-tab-close:not(:hover)::before { content: "●"; color: #e2c08d; }
+.editor-tab.dirty .editor-tab-close:not(:hover) .x { display: none; }
