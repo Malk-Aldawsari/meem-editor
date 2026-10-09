@@ -30,6 +30,11 @@ pub struct Settings {
     /// خط الطرفية (سلسلة خطوط CSS)؛ فارغ = السلسلة الافتراضية. وحجمه بالبكسل؛ 0 = الافتراضي.
     pub terminal_font: Option<String>,
     pub terminal_font_size: u32,
+    /// ارتفاع لوحة الطرفية بالبكسل (0 = الافتراضي)، وهل هي مخفية؛ يُحفظان بين الجلسات.
+    pub terminal_height: u32,
+    pub terminal_hidden: bool,
+    /// جهة واجهة اللوحة (التبويبات والأزرار): "rtl" من اليمين (الافتراضي) أو "ltr".
+    pub terminal_side: String,
     /// وضع التشغيل: "dev" (تطوير، الافتراضي) أو "final" (نهائي: بلا خيارات التطوير).
     pub run_profile: String,
 }
@@ -72,6 +77,9 @@ pub fn set_settings(app: AppHandle, state: State<AppState>, settings: Settings) 
     clean.terminal_font = clean.terminal_font.filter(|s| !s.trim().is_empty());
     clean.extra_args = clean.extra_args.trim().to_string();
     crate::options::extra_args(&clean)?;      // وسائط حرة غير صالحة تُرفض عند الحفظ لا عند التشغيل
+    if clean.terminal_side != "ltr" {
+        clean.terminal_side = "rtl".into();
+    }
     if clean.run_profile != "final" {
         clean.run_profile = "dev".into();
     }

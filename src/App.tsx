@@ -17,6 +17,7 @@ import { ModuleCandidate, ModuleInfo, ModuleServices } from "./language/assist";
 import { ProblemsPanel } from "./components/ProblemsPanel";
 import { DEFAULT_TERMINAL_FONT, DEFAULT_TERMINAL_FONT_SIZE, TerminalPanel, TerminalPanelHandle } from "./terminal/TerminalPanel";
 import { shellQuote } from "./terminal/keys";
+import { TERMINAL_HEIGHT, clampTerminalHeight } from "./terminal/layout";
 import "./styles/editor.css";
 
 const IDLE: RunStatus = { kind: "idle", label: "جاهز" };
@@ -52,6 +53,14 @@ export default function App() {
   /** رسالة إعلامية (تقرير الإصلاح...) تُعرض في شريط محايد، لا شريط الخطأ. */
   const [info, setInfo] = useState<string | null>(null);
   const terminalRef = useRef<TerminalPanelHandle>(null);
+  /** لوحة الطرفية: ارتفاعها (يُسحب فاصلها)، مكبَّرة على كل المساحة، أو مخفية. الارتفاع والإخفاء يُحفظان. */
+  const [termHeight, setTermHeight] = useState(TERMINAL_HEIGHT);
+  const [termMaximized, setTermMaximized] = useState(false);
+  const [termHidden, setTermHidden] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const mainRef = useRef<HTMLDivElement>(null);
+  const termHiddenRef = useRef(termHidden);
+  termHiddenRef.current = termHidden;
   /** جداول اللغة من المجمّع (فارغة إلى أن يصل الوصف). */
   const [tables, setTables] = useState<LanguageTables>(EMPTY_TABLES);
   /** نتيجة آخر فحص، مع الملف الذي تخصه. */
@@ -131,6 +140,8 @@ export default function App() {
 
   const loadProject = useCallback(async (next: Settings) => {
     setSettings(next);
+    setTermHeight(next.terminal_height || TERMINAL_HEIGHT);
+    setTermHidden(Boolean(next.terminal_hidden));
     setDocs({});
     setActive(null);
     editorStates.current.clear();
@@ -259,6 +270,7 @@ export default function App() {
       const unsaved = unsavedExcept(name).map((d) => d.name);
       if (unsaved.length) setInfo(`⚠ ملفات مفتوحة فيها تعديلات غير محفوظة لا يراها التشغيل: ${unsaved.join("، ")}`);
       setMainFile(name);
+      if (termHiddenRef.current) toggleTerminal();           // الطرفية هي وسيلة التشغيل الوحيدة: تُظهَر
       const terminal = await terminalRef.current!.runCommand(words.join(" "), "تشغيل");
       const started = Date.now();
       run.current.terminal = terminal;
@@ -510,8 +522,51 @@ export default function App() {
     };
   }, []);
 
+  /** يحفظ حجم اللوحة وحالتها في الإعدادات (بين الجلسات). */
+  const saveTerminalLayout = useCallback((patch: Partial<Settings>) => {
+    const current = settingsRef.current;
+    if (!current) return;
+    invoke<Settings>("set_settings", { settings: { ...current, ...patch } }).then(setSettings).catch(() => undefined);
+  }, []);
+
+  const toggleTerminal = useCallback(() => {
+    setTermHidden((hidden) => {
+      saveTerminalLayout({ terminal_hidden: !hidden });
+      if (hidden) window.setTimeout(() => terminalRef.current?.focus(), 60);
+      return !hidden;
+    });
+  }, [saveTerminalLayout]);
+
+  /** سحب الفاصل: ارتفاع اللوحة = المسافة من المؤشر إلى أسفل المساحة، بين حدّ أدنى وما يُبقي للمحرر حدّه الأدنى. */
+  const startDrag = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const box = mainRef.current!.getBoundingClientRect();
+    let latest = termHeight;
+    setDragging(true);
+    setTermMaximized(false);
+    const move = (ev: MouseEvent) => {
+      latest = clampTerminalHeight(box.bottom - ev.clientY, box.height);
+      setTermHeight(latest);
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      setDragging(false);
+      saveTerminalLayout({ terminal_height: Math.round(latest) });
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Ctrl+` (المفتاح نفسه أياً كان التخطيط): إظهار الطرفية أو إخفاؤها
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "Backquote") {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleTerminal();
+        return;
+      }
       // داخل الطرفية Ctrl+S للبرنامج الجاري فيها لا للمحرر
       if ((e.target as HTMLElement | null)?.closest?.(".tbox")) return;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "s") {
@@ -572,7 +627,7 @@ export default function App() {
           onNewFile={() => setModal({ type: "new-file" })}
         />
 
-        <div className="main-content">
+        <div className="main-content" ref={mainRef}>
           <Header
             fileName={activeDoc?.name ?? ""}
             dirty={activeDoc ? isDirty(activeDoc) : false}
@@ -588,6 +643,8 @@ export default function App() {
             onRun={handleRun}
             onStop={handleStop}
             onSettings={() => setModal({ type: "settings" })}
+            terminalHidden={termHidden}
+            onToggleTerminal={toggleTerminal}
             onPreset={() => setModal({ type: "preset" })}
             hasPreset={Boolean(activeDoc?.input.trim())}
           />
@@ -614,7 +671,7 @@ export default function App() {
             </div>
           )}
 
-          <div className="editor-area">
+          <div className="editor-area" hidden={termMaximized && !termHidden && hasProject}>
             {activeDoc ? (
               <CodeEditor
                 ref={editorRef}
@@ -646,6 +703,12 @@ export default function App() {
             />
           )}
 
+          {hasProject && !termHidden && !termMaximized && (
+            <div
+              className={`term-splitter ${dragging ? "dragging" : ""}`} role="separator" aria-orientation="horizontal"
+              title="اسحب لتغيير ارتفاع الطرفية" data-testid="term-splitter" onMouseDown={startDrag}
+            />
+          )}
           <TerminalPanel
             ref={terminalRef}
             projectDir={settings?.project_dir ?? null}
@@ -653,7 +716,12 @@ export default function App() {
             fontSize={settings?.terminal_font_size ?? 0}
             extension={extension}
             onLink={jumpFromTerminal}
-            visible={hasProject}
+            visible={hasProject && !termHidden}
+            height={termHeight}
+            maximized={termMaximized}
+            onToggleMaximize={() => setTermMaximized((m) => !m)}
+            onHide={toggleTerminal}
+            side={settings?.terminal_side === "ltr" ? "ltr" : "rtl"}
           />
 
         </div>

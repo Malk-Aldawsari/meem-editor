@@ -39,12 +39,22 @@ interface Props {
   onLink: LinkHandler;
   /** اللوحة معروضة الآن؟ (المخفية لا تقيس حجمها.) */
   visible: boolean;
+  /** ارتفاع اللوحة بالبكسل؛ يُتجاهل حين maximized (تأخذ كل المساحة). */
+  height: number;
+  maximized: boolean;
+  onToggleMaximize: () => void;
+  onHide: () => void;
+  /**
+   * جهة واجهة اللوحة (التبويبات والأزرار): "rtl" تبدأ من اليمين. مفصولة عن اتجاه محتوى الطرفية نفسه
+   * (shellMode في TerminalView)، فيُبدَّل كلٌّ منهما بلا إعادة بناء للآخر.
+   */
+  side: "rtl" | "ltr";
 }
 
 let nextKey = 1;
 
 export const TerminalPanel = forwardRef<TerminalPanelHandle, Props>(
-  ({ projectDir, fontFamily, fontSize, extension, onLink, visible }, ref) => {
+  ({ projectDir, fontFamily, fontSize, extension, onLink, visible, height, maximized, onToggleMaximize, onHide, side }, ref) => {
     const [tabs, setTabs] = useState<Tab[]>([]);
     const [activeKey, setActiveKey] = useState<number | null>(null);
     const [, setVersion] = useState(0);
@@ -216,8 +226,11 @@ export const TerminalPanel = forwardRef<TerminalPanelHandle, Props>(
     }
 
     return (
-      <div className="terminal-area" data-testid="terminal-panel" hidden={!visible}>
-        <div className="term-tabs" role="tablist">
+      <div
+        className="terminal-area" data-testid="terminal-panel" hidden={!visible}
+        style={{ height }} data-maximized={maximized} data-side={side}
+      >
+        <div className="term-tabs" role="tablist" dir={side}>
           {tabs.map((tab) => (
             <div
               key={tab.key}
@@ -259,6 +272,10 @@ export const TerminalPanel = forwardRef<TerminalPanelHandle, Props>(
           <button className="terminal-tool" onClick={() => setSearchOpen((v) => !v)} title="بحث في السجل (Ctrl+Shift+F)" data-testid="term-search-toggle">🔍</button>
           <button className="terminal-tool" onClick={() => setZoom((z) => z - 1)} title="تصغير الخط (Ctrl+-)" data-testid="term-zoom-out">A−</button>
           <button className="terminal-tool" onClick={() => setZoom((z) => z + 1)} title="تكبير الخط (Ctrl+=)" data-testid="term-zoom-in">A+</button>
+          <button className="terminal-tool" onClick={onToggleMaximize} title={maximized ? "استعادة حجم اللوحة" : "تكبير اللوحة"} data-testid="term-maximize">
+            {maximized ? "🗗" : "🗖"}
+          </button>
+          <button className="terminal-tool" onClick={onHide} title="إخفاء الطرفية (Ctrl+`)" data-testid="term-hide">▁</button>
         </div>
 
         {searchOpen && (

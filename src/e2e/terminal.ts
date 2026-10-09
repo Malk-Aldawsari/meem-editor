@@ -351,6 +351,70 @@ export const terminalTests: Test[] = [
     return `${px}px · ${family.slice(0, 60)}`;
   }],
 
+  ["طرفية: سحب الفاصل يغيّر الحجم ويبلّغ الصدفة، تكبير واستعادة، اختصار الإظهار والإخفاء، وحفظ الحجم", async () => {
+    // أشرطة الإشعارات (تقرير إصلاح سابق...) تأخذ من المساحة: تُغلق أولاً
+    document.querySelectorAll<HTMLElement>(".notice .terminal-close").forEach((b) => b.click());
+    await clear();
+    let asked = 0;
+    const rowsOf = async () => {
+      // علامة فريدة لكل سؤال، كي لا يُقرأ جواب سؤال سابق ما زال على الشاشة
+      const tag = `حجم${++asked}`;
+      await send(KILL_LINE + `clear; echo "${tag}=$(stty size)"\r`);
+      return Number(await waitFor("stty size", () => new RegExp(`^${tag}=(\\d+) \\d+$`, "m").exec(screenText())?.[1], 5000));
+    };
+    const panel = q("terminal-panel")!;
+    const before = { rows: term().screen()!.rows, height: panel.getBoundingClientRect().height };
+    check((await rowsOf()) === before.rows, "stty لا يطابق حجم اللوحة قبل السحب");
+    // سحب الفاصل لأعلى 120 بكسل
+    const splitter = q("term-splitter")!;
+    const at = splitter.getBoundingClientRect();
+    const point = (y: number) => ({ clientX: at.left + 200, clientY: y, bubbles: true, cancelable: true, button: 0 });
+    splitter.dispatchEvent(new MouseEvent("mousedown", point(at.top + 2)));
+    for (let step = 1; step <= 6; step++) window.dispatchEvent(new MouseEvent("mousemove", point(at.top + 2 - step * 20)));
+    window.dispatchEvent(new MouseEvent("mouseup", point(at.top - 118)));
+    await waitFor("ازدياد الأسطر", () => term().screen()!.rows > before.rows, 5000);
+    const grown = term().screen()!.rows;
+    check(Math.abs(panel.getBoundingClientRect().height - (before.height + 120)) < 9, `ارتفاع اللوحة ${panel.getBoundingClientRect().height}`);
+    check((await rowsOf()) === grown, "الصدفة لم تُبلَّغ بالحجم الجديد (SIGWINCH)");
+    await shot("t11-panel-resized");
+    // الحجم محفوظ في الإعدادات (بين الجلسات)
+    await sleep(400);
+    const settings = await invoke<{ terminal_height: number }>("get_settings");
+    check(Math.abs(settings.terminal_height - (before.height + 120)) < 9, `المحفوظ ${settings.terminal_height}`);
+    // الحدّان: سحب إلى أقصى الأعلى والأسفل لا يتجاوزهما
+    const drag = (toY: number) => {
+      const r = q("term-splitter")!.getBoundingClientRect();
+      q("term-splitter")!.dispatchEvent(new MouseEvent("mousedown", point(r.top + 2)));
+      window.dispatchEvent(new MouseEvent("mousemove", point(toY)));
+      window.dispatchEvent(new MouseEvent("mouseup", point(toY)));
+    };
+    drag(0);
+    await sleep(400);
+    check(q("header-file")!.getBoundingClientRect().bottom < panel.getBoundingClientRect().top - 100, "اللوحة غطّت المحرر كله");
+    drag(5000);
+    await sleep(400);
+    check(panel.getBoundingClientRect().height >= 100 && term().screen()!.rows >= 2, "اللوحة صغرت دون حدّها الأدنى");
+    // تكبير: اللوحة تأخذ كل المساحة، ثم استعادة
+    q("term-maximize")!.click();
+    await waitFor("تكبير اللوحة", () => term().screen()!.rows > grown + 3 && !q("term-splitter") && !document.querySelector(".editor-area:not([hidden])"), 5000);
+    await shot("t12-panel-maximized");
+    q("term-maximize")!.click();
+    await waitFor("استعادة اللوحة", () => q("term-splitter") && term().screen()!.rows < grown, 5000);
+    // الاختصار Ctrl+`: إخفاء ثم إظهار، والصدفة نفسها باقية
+    const id = term().id();
+    const toggle = () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "`", code: "Backquote", ctrlKey: true, bubbles: true, cancelable: true }));
+    toggle();
+    await waitFor("إخفاء الطرفية", () => panel.hidden && !q("term-splitter"), 3000);
+    check((await invoke<{ terminal_hidden: boolean }>("get_settings")).terminal_hidden, "الإخفاء لم يُحفظ");
+    toggle();
+    await waitFor("إظهار الطرفية", () => !panel.hidden && term().id() === id, 3000);
+    // إعادة الحجم الأصلي
+    drag(panel.getBoundingClientRect().bottom - before.height);
+    await waitFor("عودة الحجم", () => term().screen()!.rows === before.rows, 5000);
+    check(getComputedStyle(q("terminal-panel")!.querySelector(".term-tabs")!).direction === "rtl", "واجهة اللوحة ليست من اليمين");
+    return `${before.rows} سطراً ← ${grown} بعد السحب`;
+  }],
+
   ["طرفية: تبويبات (جديد، تسمية، إغلاق ينهي كل ما يعمل فيه)، وانتهاء الصدفة بنفسها", async () => {
     const first = term().id();
     q("term-new")!.click();

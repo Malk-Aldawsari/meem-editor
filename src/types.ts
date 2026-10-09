@@ -38,6 +38,11 @@ export interface Settings {
   /** خط الطرفية (سلسلة خطوط CSS) وحجمه بالبكسل؛ null و0 = الافتراضي. */
   terminal_font: string | null;
   terminal_font_size: number;
+  /** ارتفاع لوحة الطرفية بالبكسل (0 = الافتراضي)، وهل هي مخفية. */
+  terminal_height: number;
+  terminal_hidden: boolean;
+  /** جهة واجهة اللوحة: "rtl" من اليمين (الافتراضي) أو "ltr". */
+  terminal_side: string;
 }
 
 /** خيار تشغيل يعلن عنه المجمّع الحالي في نص مساعدته. */

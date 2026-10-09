@@ -19,11 +19,13 @@ interface HeaderProps {
   /** الإدخال الجاهز (ملف .in) للملف المعروض: فتح نافذته، وهل فيه محتوى. */
   onPreset: () => void;
   hasPreset: boolean;
+  terminalHidden: boolean;
+  onToggleTerminal: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   fileName, dirty, hasProject, isRunning, canFix, fixing, warnings, onFix,
-  onOpenFolder, onNewFile, onSave, onRun, onStop, onSettings, onPreset, hasPreset,
+  onOpenFolder, onNewFile, onSave, onRun, onStop, onSettings, onPreset, hasPreset, terminalHidden, onToggleTerminal,
 }) => (
   <header className="app-header">
     <button className="btn" onClick={onOpenFolder} data-testid="open-folder">📂 فتح مجلد</button>
@@ -61,6 +63,10 @@ export const Header: React.FC<HeaderProps> = ({
     <button className="btn btn-quiet" onClick={onPreset} disabled={!fileName} title="إدخال جاهز يُوجَّه إلى البرنامج عند التشغيل" data-testid="preset-toggle">
       ⌨ إدخال جاهز{hasPreset ? " ●" : ""}
     </button>
+    <button
+      className={`btn ${terminalHidden ? "" : "btn-quiet"}`} onClick={onToggleTerminal} disabled={!hasProject}
+      title="إظهار الطرفية أو إخفاؤها (Ctrl+`)" data-testid="toggle-terminal"
+    >{terminalHidden ? "⌨ إظهار الطرفية" : "⌨"}</button>
     <button className="btn btn-quiet" onClick={onSettings} title="الإعدادات" data-testid="settings">⚙</button>
   </header>
 );

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Text } from "@codemirror/state";
-import { parseTextDiagnostics, positionOf, toEditorDiagnostics } from "../src/language/diagnostics";
-import { check, compiler } from "./helpers";
+import { positionOf, toEditorDiagnostics } from "../src/language/diagnostics";
+import { check } from "./helpers";
 
 /** العلامات كما تظهر في المحرر: «النص المعلَّم | الشدة | أول سطر من الرسالة». */
 function marks(source: string, extra: string[] = []) {
@@ -88,15 +88,4 @@ test("شدة لا يعرفها المحرر تُعرض ملاحظة، وموضع
     { ...base, severity: "warning", line: 99, column: 99 },
   ]);
   assert.deepEqual(got.map((m) => [m.from, m.to, m.severity]), [[0, 1, "info"], [0, 0, "error"], [7, 7, "warning"]]);
-});
-
-test("التحليل النصي الاحتياطي يقرأ رسائل المجمّع النصية الحالية", () => {
-  const source = 'نَصٌّ = "😀" .. غير_معرف\nجديد(1)\n';
-  const text = compiler(["--check", "--stdin", "اختبار.م"], source);
-  const parsed = parseTextDiagnostics(text.stdout + "\n" + text.stderr);
-  const json = check(source).diagnostics;
-  assert.deepEqual(
-    parsed.map((d) => [d.severity, d.line, d.column, d.length, d.message]),
-    json.map((d) => [d.severity, d.line, d.column, d.length, d.message]),
-  );
 });

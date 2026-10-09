@@ -88,46 +88,6 @@ export function toEditorDiagnostics(doc: Text, items: CompilerDiagnostic[]): Dia
   });
 }
 
-const HEADER = /^\[(خطأ|تحذير) ([^\]]+)\] سطر (\d+):(\d+) - (.*)$/;
-
-/**
- * تحليل احتياطي لنص رسائل المجمّع (حين لا يدعم --check --json، أو لمخرجات تشغيل سابق):
- *   [خطأ دلالي] سطر 4:6 - الرسالة / سطر الكود / سهم ^~~~ / ملاحظة: / تلميح:
- */
-export function parseTextDiagnostics(text: string): CompilerDiagnostic[] {
-  const out: CompilerDiagnostic[] = [];
-  let current: CompilerDiagnostic | null = null;
-  for (const raw of text.split("\n")) {
-    const header = HEADER.exec(raw.trim());
-    if (header) {
-      current = {
-        severity: header[1] === "تحذير" ? "warning" : "error",
-        phase: "", phase_label: header[2], message: header[5],
-        line: Number(header[3]), column: Number(header[4]), length: 1, hint: null, notes: [],
-      };
-      out.push(current);
-      continue;
-    }
-    if (!current) continue;
-    const pointer = /^\s*\|\s*(\^~*)\s*$/.exec(raw);
-    const hint = /^\s*تلميح: (.*)$/.exec(raw);
-    const note = /^\s*ملاحظة: (.*)$/.exec(raw);
-    if (pointer) current.length = pointer[1].length;
-    else if (hint) current.hint = hint[1];
-    else if (note) current.notes.push(note[1]);
-    else if (raw.trim() === "") current = null;
-  }
-  return out;
-}
-
-/** مواضع «سطر N:M» في نص المخرجات، لجعلها روابط تنقل المؤشر. */
-export const LOCATION = /سطر (\d+):(\d+)/g;
-/**
- * في رسائل المجمّع (stderr) يُقبل أيضاً «سطر N» بلا عمود: تقرير ‎--debug-mem‎ («سطر 6: مؤشر[عدد] × 1»)
- * و«أُنشئت الخانة في السطر 4». لا يُطبَّق على مخرجات البرنامج نفسه، فقد يطبع المستخدم «سطر 1».
- */
-export const LOCATION_LOOSE = /سطر (\d+)(?::(\d+))?/g;
-
 export interface OutputLocation {
   index: number;
   length: number;

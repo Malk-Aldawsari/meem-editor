@@ -157,14 +157,6 @@ body, #root {
 }
 
 /* شاشة المخرجات */
-.terminal-panel {
-  height: 280px;
-  background-color: #141414;
-  border-top: 1px solid #333333;
-  display: flex;
-  flex-direction: column;
-  direction: rtl;
-}
 
 .terminal-header {
   height: 30px;
@@ -190,17 +182,6 @@ body, #root {
   color: #ffffff;
 }
 
-.terminal-body {
-  flex: 1;
-  padding: 10px 15px;
-  margin: 0;
-  font-family: 'Cairo', monospace;
-  font-size: 13px;
-  color: #d4d4d4;
-  overflow-y: auto;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
 
 /* ترتيب عناصر الملف في القائمة */
 .sidebar-file-item .file-name { flex: 1; }
@@ -275,20 +256,10 @@ body, #root {
 }
 .terminal-tool:disabled { opacity: 0.4; cursor: default; }
 
-.seg-stdout { color: #d4d4d4; }
-.seg-stderr { color: #f2a65a; }   /* تحذيرات وأخطاء المجمّع وأخطاء التشغيل */
-.seg-stdin { color: #6cb6ff; font-weight: 600; }   /* ما أرسله المستخدم */
-.seg-system { color: #8b949e; font-style: italic; }
+   /* تحذيرات وأخطاء المجمّع وأخطاء التشغيل */
+   /* ما أرسله المستخدم */
 
-.stdin-row {
-  display: flex;
-  gap: 6px;
-  padding: 6px 10px;
-  background-color: #1b1b1b;
-  border-top: 1px solid #2d2d2d;
-  flex-shrink: 0;
-}
-.stdin-input, .field-input, .preset-text {
+.field-input, .preset-text {
   background-color: #2a2a2a;
   color: #ffffff;
   border: 1px solid #3c3c3c;
@@ -298,20 +269,8 @@ body, #root {
   padding: 4px 8px;
 }
 .stdin-input { flex: 1; min-width: 0; }
-.stdin-input:disabled { opacity: 0.5; }
-.stdin-input:focus, .field-input:focus, .preset-text:focus { outline: 1px solid #007acc; }
+.field-input:focus, .preset-text:focus { outline: 1px solid #007acc; }
 
-.preset-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 8px 10px;
-  background-color: #1b1b1b;
-  border-bottom: 1px solid #2d2d2d;
-  flex-shrink: 0;
-}
-.preset-panel .terminal-tool { align-self: flex-start; }
-.preset-hint { font-size: 12px; color: #8b949e; }
 .preset-text { height: 70px; resize: vertical; }
 
 /* شريط الحالة */
@@ -331,13 +290,6 @@ body, #root {
 }
 .status-item { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .status-chip { flex-shrink: 0; }
-.out-block {
-  white-space: pre-wrap;
-  word-break: break-word;
-  /* الكتل خارج مجال الرؤية لا تُحسب تخطيطاتها (حيث يدعمه المتصفح) */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 300px;
-}
 .status-env-error { background-color: #b23b3b; padding: 0 8px; border-radius: 3px; }
 .status-chip { padding: 0 8px; border-radius: 3px; background-color: rgba(0, 0, 0, 0.25); font-weight: 600; }
 .status-ok { background-color: #1f883d; }
@@ -380,8 +332,6 @@ body, #root {
 .field-hint { color: #8b949e; font-size: 12px; }
 
 /* روابط مواضع الأخطاء في المخرجات، وملخص الفحص في شريط الحالة */
-.out-link { text-decoration: underline dotted; cursor: pointer; }
-.out-link:hover { color: #ffffff; text-decoration: underline; }
 .problems-clean { background-color: rgba(0, 0, 0, 0.25); }
 .problems-warnings { background-color: #9a6700; }
 .problems-errors { background-color: #b23b3b; }
@@ -392,15 +342,12 @@ body, #root {
 
 /* أشرطة التمرير بلون الواجهة الداكن (كانت تظهر شريطاً أبيض بجانب المحرر) */
 .cm-scroller::-webkit-scrollbar,
-.terminal-body::-webkit-scrollbar,
 .sidebar-files::-webkit-scrollbar,
 .preset-text::-webkit-scrollbar { width: 10px; height: 10px; }
 .cm-scroller::-webkit-scrollbar-track,
-.terminal-body::-webkit-scrollbar-track,
 .sidebar-files::-webkit-scrollbar-track,
 .preset-text::-webkit-scrollbar-track { background: #1e1e1e; }
 .cm-scroller::-webkit-scrollbar-thumb,
-.terminal-body::-webkit-scrollbar-thumb,
 .sidebar-files::-webkit-scrollbar-thumb,
 .preset-text::-webkit-scrollbar-thumb { background: #4a4a4a; border-radius: 5px; }
 .cm-scroller::-webkit-scrollbar-corner { background: #1e1e1e; }
@@ -482,3 +429,11 @@ select.field-input {
 /* المجمّع غير موجود أو عقده لا يوافق المحرر: خطوات واضحة، ثابتة حتى تُحل */
 .notice-setup { background-color: #3a2d0c; color: #f6dfa4; align-items: flex-start; }
 .notice-setup span { white-space: pre-wrap; flex: 1; direction: rtl; unicode-bidi: plaintext; }
+
+/* فاصل لوحة الطرفية: يُسحب بالفأرة لتغيير ارتفاعها */
+.term-splitter { height: 5px; flex-shrink: 0; cursor: row-resize; background: #2d2d2d; }
+.term-splitter:hover, .term-splitter.dragging { background: #007acc; }
+.terminal-area[data-maximized="true"] { flex: 1; height: auto !important; }
+
+/* الخاصية hidden تُخفي دائماً (عناصر flex تتجاوزها بلا هذا) */
+[hidden] { display: none !important; }

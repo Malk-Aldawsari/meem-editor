@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { encodeMouse, keyToBytes, shellQuote } from "../src/terminal/keys";
+import { EDITOR_MIN, TERMINAL_MIN, clampTerminalHeight } from "../src/terminal/layout";
 
 const key = (k: string, mods: Partial<{ ctrlKey: boolean; altKey: boolean; shiftKey: boolean; code: string }> = {}) =>
   ({ key: k, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods });
@@ -59,4 +60,14 @@ test("اقتباس المسارات لسطر أوامر الصدفة: فراغا
       assert.equal(out, arg, `${shell}: ${arg}`);
     }
   }
+});
+
+test("ارتفاع لوحة الطرفية عند السحب: حدّ أدنى للوحة وحدّ أدنى يبقى للمحرر", () => {
+  assert.equal(clampTerminalHeight(300, 700), 300);
+  assert.equal(clampTerminalHeight(10, 700), TERMINAL_MIN);
+  assert.equal(clampTerminalHeight(-50, 700), TERMINAL_MIN);
+  assert.equal(clampTerminalHeight(5000, 700), 700 - EDITOR_MIN);
+  assert.equal(clampTerminalHeight(333.4, 700), 333);
+  // نافذة أصغر من الحدّين معاً: اللوحة تأخذ حدّها الأدنى
+  assert.equal(clampTerminalHeight(300, 150), TERMINAL_MIN);
 });
