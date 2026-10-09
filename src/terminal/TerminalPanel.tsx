@@ -3,7 +3,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { LinkHandler, ScreenModel, Snapshot, TerminalView, focusTerminal, inputLog } from "./TerminalView";
+import { LinkHandler, ScreenModel, ShellMode, Snapshot, TerminalView, focusTerminal, inputLog } from "./TerminalView";
 import "./terminal.css";
 
 /** سلسلة الخطوط الافتراضية: ثابتة العرض وفيها حروف عربية بعرض الخلية، بترتيب التوفر على لينكس ثم ويندوز وماك. */
@@ -64,6 +64,8 @@ export const TerminalPanel = forwardRef<TerminalPanelHandle, Props>(
     const [found, setFound] = useState<{ total: number; current: number } | null>(null);
     const [renaming, setRenaming] = useState<number | null>(null);
     const [fontFits, setFontFits] = useState(true);
+    /** تجربة: اتجاه عرض أسطر الصدفة، يُبدَّل من الشريط ليُقارَن بالعين. */
+    const [shellMode, setShellMode] = useState<ShellMode>("ltr");
 
     const screens = useRef(new Map<number, ScreenModel>());
     const size = useRef({ cols: 80, rows: 24 });
@@ -269,6 +271,15 @@ export const TerminalPanel = forwardRef<TerminalPanelHandle, Props>(
           <button className="terminal-tool" onClick={() => addTab()} disabled={!projectDir} title="طرفية جديدة" data-testid="term-new">＋</button>
           <span className="header-spacer" />
           {!fontFits && <span className="term-warning" title="الخط المختار لا يعرض الحروف العربية بعرض الخلية؛ غيّره من الإعدادات">⚠ الخط لا يناسب العربية</span>}
+          <select
+            className="term-mode" value={shellMode} onChange={(e) => setShellMode(e.target.value as ShellMode)}
+            title="تجربة: اتجاه عرض أسطر الصدفة" data-testid="term-shell-mode"
+          >
+            <option value="ltr">يساري (الحالي)</option>
+            <option value="rtl-align">يميني أ: رصّ الصف</option>
+            <option value="rtl-flow">يميني ب: فقرة يمين-يسار</option>
+            <option value="rtl-anchor">يميني ب٢: محث مثبَّت</option>
+          </select>
           <button className="terminal-tool" onClick={() => setSearchOpen((v) => !v)} title="بحث في السجل (Ctrl+Shift+F)" data-testid="term-search-toggle">🔍</button>
           <button className="terminal-tool" onClick={() => setZoom((z) => z - 1)} title="تصغير الخط (Ctrl+-)" data-testid="term-zoom-out">A−</button>
           <button className="terminal-tool" onClick={() => setZoom((z) => z + 1)} title="تكبير الخط (Ctrl+=)" data-testid="term-zoom-in">A+</button>
@@ -308,6 +319,7 @@ export const TerminalPanel = forwardRef<TerminalPanelHandle, Props>(
               extension={extension}
               onLink={onLink}
               search={searchOpen ? query : ""}
+              shellMode={shellMode}
               onSize={onSize}
               onFontCheck={setFontFits}
               onShortcut={(e) => {

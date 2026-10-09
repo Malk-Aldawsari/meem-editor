@@ -75,6 +75,22 @@ function cellRange(run: Run, cell: number): [number, number] {
   return [run.t.length, run.t.length];
 }
 
+/**
+ * تجربة: اتجاه عرض أسطر الصدفة (الشاشة العادية). الشاشة البديلة (vim, htop) تبقى يسارية دائماً.
+ *   ltr         كما هو: الأسطر من اليسار.
+ *   rtl-align   (أ) الصف كما هو لكن مرصوص إلى الحافة اليمنى.
+ *   rtl-flow    (ب) الصف يمين-يسار: المقاطع تتتابع من اليمين وكل مقطع فقرة يمين-يسار، ورموز الصناديق تُقلب.
+ *   rtl-anchor  (ب٢) المقاطع من اليمين، لكن النص اللاتيني يبقى فقرة يسار-يمين؛ وسطر الإدخال يأخذ ما بقي من العرض.
+ */
+export type ShellMode = "ltr" | "rtl-align" | "rtl-flow" | "rtl-anchor";
+
+const MIRROR: Record<string, string> = {
+  "┌": "┐", "┐": "┌", "└": "┘", "┘": "└", "├": "┤", "┤": "├", "╭": "╮", "╮": "╭", "╰": "╯", "╯": "╰",
+  "╼": "╾", "╾": "╼", "╔": "╗", "╗": "╔", "╚": "╝", "╝": "╚", "╠": "╣", "╣": "╠", "▶": "◀", "◀": "▶", "→": "←", "←": "→",
+};
+/** رموز الصناديق لا يقلبها المتصفح (الأقواس يقلبها): تُبدَّل هنا للعرض فقط. */
+const mirrorBoxes = (text: string) => text.replace(/[┌┐└┘├┤╭╮╰╯╼╾╔╗╚╝╠╣▶◀→←]/g, (c) => MIRROR[c]);
+
 export type LinkHandler = (file: string | null, line: number, column: number) => void;
 
 interface Decor { extension: string; onLink?: LinkHandler; search: string }
@@ -128,37 +144,58 @@ interface RowProps {
   /** الشاشة البديلة (vim, htop): الاتجاه الأساسي يسار-يمين دائماً، كي لا ينقلب تخطيط برنامج يرسم الشاشة كلها. */
   grid: boolean;
   decor: Decor;
+  mode: ShellMode;
+  /** عدد أعمدة الطرفية (ليأخذ سطر الإدخال ما بقي من العرض في rtl-anchor). */
+  cols: number;
 }
 
 /**
  * سطر واحد. كل مقطع صندوق inline-block بعرض خلاياه (فتبقى الأعمدة بعده في مواضعها)، واتجاه نصه
  * dir="auto": المتصفح يرتّب ما بداخله. المؤشر span حول حرف خليته، فيظهر حيث يضع المتصفح ذلك الحرف.
  */
-const Row = memo(({ line, cursor, cw, height, grid, decor }: RowProps) => {
+const Row = memo(({ line, cursor, cw, height, grid, decor, mode, cols }: RowProps) => {
   const runs = line?.runs ?? [];
   const end = runs.length ? runs[runs.length - 1].c + runs[runs.length - 1].w : 0;
   const last = runs[runs.length - 1];
+  const flow = !grid && (mode === "rtl-flow" || mode === "rtl-anchor");        // المقاطع تتتابع من اليمين
+  const show = (text: string) => (flow ? mirrorBoxes(text) : text);
+  const runDir = (run: Run) =>
+    grid ? "ltr" : mode === "rtl-flow" ? "rtl" : mode === "rtl-anchor" ? (STRONG.test(run.t) ? "auto" : "rtl") : "auto";
   // المؤشر بعد آخر النص وقبله حرف عربي، أو المقطع الأخير كله يمين-يسار (سطر ينتظر إدخالاً مثل «ما اسمك؟ »):
   // يُلحق بالمقطع بين علامتي RLM، فيرسمه المتصفح حيث سيظهر الحرف العربي التالي (يسار النص) لا في الخلية الفارغة يمينه.
   const gap = cursor !== null ? cursor - end : 0;
   const rtlRun = last !== undefined && RTL.test((STRONG.exec(last.t) ?? [""])[0]);
+  // rtl-anchor: سطر الإدخال يأخذ مقطعه الأخير ما بقي من العرض، والمؤشر داخله عند آخر النص المنطقي
+  const fill = mode === "rtl-anchor" && !grid && cursor !== null && last !== undefined && gap >= 0;
   const attach = cursor !== null && last !== undefined && !grid &&
-    ((gap === 0 && RTL.test(last.t.slice(-1))) || (gap >= 0 && gap <= 2 && rtlRun));
+    (fill || (mode === "rtl-flow" && gap >= 0) || (gap === 0 && RTL.test(last.t.slice(-1))) || (gap >= 0 && gap <= 2 && rtlRun));
+  const wrapRtl = mode !== "rtl-flow" && (!fill || RTL.test(last?.t.slice(-1) ?? "") || (rtlRun && gap <= 2));
   return (
-    <div className="trow" style={{ height, lineHeight: `${height}px` }}>
+    <div
+      className="trow" dir={flow ? "rtl" : "ltr"}
+      style={{ height, lineHeight: `${height}px`, textAlign: !grid && mode !== "ltr" ? "right" : undefined }}
+    >
       {runs.map((run, i) => {
         const inside = cursor !== null && cursor >= run.c && cursor < run.c + run.w;
         const tail = attach && i === runs.length - 1;
         let content: React.ReactNode;
         if (inside) {
           const [from, to] = cellRange(run, cursor - run.c);
-          content = <>{decorate(run.t.slice(0, from), decor, "a")}<span className="tcur">{run.t.slice(from, to) || NBSP}</span>{decorate(run.t.slice(to), decor, "b")}</>;
+          content = <>{decorate(show(run.t.slice(0, from)), decor, "a")}<span className="tcur">{show(run.t.slice(from, to)) || NBSP}</span>{decorate(show(run.t.slice(to)), decor, "b")}</>;
         } else if (tail) {
-          content = <>{decorate(run.t, decor, "a")}{" ".repeat(gap)}{RLM}<span className="tcur">{NBSP}</span>{RLM}</>;
+          content = <>{decorate(show(run.t), decor, "a")}{" ".repeat(gap)}{wrapRtl ? RLM : ""}<span className="tcur">{NBSP}</span>{wrapRtl ? RLM : ""}</>;
         } else {
-          content = decorate(run.t, decor, "a");
+          content = decorate(show(run.t), decor, "a");
         }
-        return <span key={i} className="trun" dir={grid ? "ltr" : "auto"} style={runStyle(run, cw, tail ? gap + 1 : 0)}>{content}</span>;
+        const extra = tail ? (fill ? Math.max(gap + 1, cols - end) : gap + 1) : 0;
+        // في الوضعين اليمينيين المقاطع نص متصل في فقرة واحدة يمين-يسار (لا صناديق): المتصفح يرتّب السطر كله،
+        // فيبقى «geef@parrot» بترتيبه ولو تلوّنت أجزاؤه. الاستثناء: مقطع الإدخال الممتد في rtl-anchor.
+        if (flow && !(tail && fill)) {
+          const { width: _width, ...style } = runStyle(run, cw, 0);
+          void _width;
+          return <span key={i} className="trun-inline" style={style}>{content}</span>;
+        }
+        return <span key={i} className="trun" dir={runDir(run)} style={runStyle(run, cw, extra)}>{content}</span>;
       })}
       {cursor !== null && cursor >= end && !attach && (
         <>
@@ -180,6 +217,8 @@ export interface TerminalViewProps {
   onLink?: LinkHandler;
   /** نص البحث الجاري (يُميَّز في الأسطر المعروضة). */
   search: string;
+  /** اتجاه عرض أسطر الصدفة (تجربة). */
+  shellMode?: ShellMode;
   onSize: (cols: number, rows: number) => void;
   /** اختصارات تخص اللوحة لا الطرفية: يرجع true إن عالج المفتاح. */
   onShortcut?: (e: React.KeyboardEvent) => boolean;
@@ -190,7 +229,7 @@ export interface TerminalViewProps {
 /** سجل ما وصل حقل الإدخال من نص (لتشخيص أي إدخال لم يرسله أحد): آخر 200 حدث. */
 export const inputLog: { data: string; trusted: boolean; at: number }[] = [];
 
-export function TerminalView({ id, screen, fontFamily, fontSize, extension, onLink, search, onSize, onShortcut, onFontCheck }: TerminalViewProps) {
+export function TerminalView({ id, screen, fontFamily, fontSize, extension, onLink, search, shellMode = "ltr", onSize, onShortcut, onFontCheck }: TerminalViewProps) {
   const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const probe = useRef<HTMLSpanElement>(null);
@@ -360,7 +399,7 @@ export function TerminalView({ id, screen, fontFamily, fontSize, extension, onLi
         {lines.map((line, y) => (
           <Row
             key={y} line={line} cursor={y === cursorRow ? cursorCol : null} cw={cell.cw} height={cell.lh}
-            grid={screen?.alternate ?? false} decor={stableDecor.current.value}
+            grid={screen?.alternate ?? false} decor={stableDecor.current.value} mode={shellMode} cols={screen?.cols ?? 0}
           />
         ))}
       </div>

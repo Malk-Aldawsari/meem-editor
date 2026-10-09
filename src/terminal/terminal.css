@@ -30,3 +30,6 @@
 .tfound { background: #9a6700; color: #ffffff; }
 .tprobe { position: absolute; visibility: hidden; white-space: pre; }
 .tinput { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; padding: 0; border: 0; resize: none; }
+
+.term-mode { background: #1e1e1e; color: #cccccc; border: 1px solid #3c3c3c; border-radius: 3px; font: inherit; padding: 1px 4px; }
+.trun-inline { white-space: pre; }
