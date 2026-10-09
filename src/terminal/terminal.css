@@ -25,6 +25,9 @@
 .trow-rtl { direction: rtl; text-align: right; }
 .tisle { direction: ltr; unicode-bidi: isolate; }
 .tblock { display: inline-block; text-align: left; vertical-align: top; height: 100%; }
+/* مؤشر ثانوي رفيع بلا عرض: حيث يظهر الحرف التالي إن كان عربياً (بعد جزيرة يسارية تنتهي بفراغ) */
+.tcur2 { display: inline-block; width: 2px; margin-inline-end: -2px; height: 1.05em; vertical-align: text-bottom; background: #8b949e; }
+.tbox:not(:focus-within) .tcur2 { display: none; }
 .tflip { display: inline-block; direction: ltr; unicode-bidi: isolate; transform: scaleX(-1); vertical-align: top; height: 100%; }
 /* الشاشة البديلة: كل مقطع صندوق بعرض خلاياه، فما بعده يبقى في عموده مهما كان عرض حروفه الفعلي */
 .trun { display: inline-block; white-space: pre; overflow: visible; vertical-align: top; height: 100%; }

@@ -1,6 +1,6 @@
 // الوضع اليميني للطرفية: الحالات الثماني بلقطة لكل حالة، مع فحص الترتيب المرئي من مواضع الحروف في الصفحة.
 // تُشغَّل ضمن السيناريو الكامل، أو وحدها بـ tests/e2e/run.sh --rtl
-import { Test, check, clear, cursorLine, q, report, screenText, send, shot, showTerminal, sleep, term, waitFor } from "./terminal";
+import { Test, check, clear, cursorLine, key, q, report, screenText, send, shot, showTerminal, sleep, term, waitFor } from "./terminal";
 
 const LEFT = "\x1b[D";
 const KILL = "\x05\x15";
@@ -186,6 +186,123 @@ export const rtlTests: Test[] = [
     const linked = [...document.querySelectorAll<HTMLElement>(".tlink")].filter((l) => l.dataset.file === "main.م").map((l) => l.textContent).join("");
     check(linked.includes("main.م:4:6"), `نص الرابط: ${linked}`);
     await send(`cd ${JSON.stringify(import.meta.env.VITE_E2E_PROJECT)}\r`);
+    await clear();
+  }],
+
+  ["يميني 9: فراغ مرئي بعد علامة المحث الملتصقة (محث باروت)، والمؤشر لا يتحرك عند أول حرف", async () => {
+    await clear();
+    const cw = cellWidth();
+    let row = promptRow();
+    if (!/\$$/.test(cursorLine())) return `المحث ليس «$» ملتصقة: ${JSON.stringify(cursorLine())}`;
+    const sign = boxOf(row, "$");
+    const empty = cursorBox();
+    check(sign.left - empty.right >= cw * 0.8, `لا فراغ بين «$» والمؤشر: ${sign.left - empty.right}`);
+    await shot("r10a-prompt-gap-empty");
+    await send("ls");
+    await sleep(250);
+    row = promptRow();
+    check(cursorLine().endsWith("$ls"), `نص السطر تغيّر: ${cursorLine()}`);
+    check(boxOf(row, "$").left - boxOf(row, "$ls", 2).right >= cw * 1.8, "لا فراغ بين «$» وما كُتب (بعد المؤشر)");
+    check(Math.abs(cursorBox().left - empty.left) < 1.5, `المؤشر تحرك عند أول حرف: ${cursorBox().left} مقابل ${empty.left}`);
+    await shot("r10b-prompt-gap-latin");
+    await send(KILL + "مرحبا");
+    await sleep(250);
+    row = promptRow();
+    check(boxOf(row, "$").left - boxOf(row, "مرحبا").right >= cw * 0.8, "لا فراغ بين «$» والعربي");
+    await shot("r10c-prompt-gap-arabic");
+    await send(KILL);
+  }],
+
+  ["يميني 10: مؤشر ثانوي يدل على موضع الحرف العربي التالي بعد لاتيني وفراغ، ولا قفزة من العربي إلى اللاتيني", async () => {
+    await clear();
+    const cw = cellWidth();
+    const second = () => document.querySelector<HTMLElement>('[data-testid="terminal-view"] .tcur2');
+    await send("echo");
+    await sleep(250);
+    check(!second(), "مؤشر ثانوي والحرف التالي ملتصق بكلمة لاتينية");
+    await send(" ");
+    const ghost = (await waitFor("المؤشر الثانوي", second, 3000)).getBoundingClientRect();
+    let row = promptRow();
+    check(ghost.left < boxOf(row, "echo").left && cursorBox().left > boxOf(row, "echo", 3).right, "موضعا المؤشرين");
+    check(promptRow().textContent!.replace(/[‏ ]/g, "").trimEnd().endsWith("echo"), "المؤشر الثانوي أضاف نصاً");
+    await shot("r11a-split-caret");
+    await send("م");
+    await sleep(250);
+    row = promptRow();
+    check(!second(), "بقي المؤشر الثانوي بعد كتابة العربي");
+    const letter = boxOf(row, "م");
+    check(Math.abs(letter.right - ghost.left) < cw * 1.6, `الحرف العربي لم يظهر عند المؤشر الثانوي: ${letter.right} مقابل ${ghost.left}`);
+    await shot("r11b-arabic-at-ghost");
+    // من العربي إلى اللاتيني: المؤشر يبقى في مكانه
+    await send(KILL + "echo مرحبا ");
+    await sleep(250);
+    const before = cursorBox().left;
+    check(!second(), "مؤشر ثانوي بعد عربي");
+    await send("a");
+    await sleep(250);
+    check(Math.abs(cursorBox().left - before) < 1.5, `قفز المؤشر من العربي إلى اللاتيني: ${cursorBox().left} مقابل ${before}`);
+    await send(KILL);
+  }],
+
+  ["يميني 11: المحث الأيمن (RPROMPT في zsh) عند الحافة اليسرى، وسطر الإدخال يميني", async () => {
+    const zsh = import.meta.env.VITE_E2E_ZSH as string | undefined;
+    if (!zsh) return "zsh غير متاح (MCE_E2E_ZSH): لم تُجرَّب";
+    await clear();
+    await send(`${zsh}\r`);
+    await waitFor("محث zsh", () => /@zsh .* % +\[\d\d:\d\d\]/.test(cursorLine()), 10000);
+    await sleep(300);
+    const cw = cellWidth();
+    const view = q("terminal-view")!.querySelector(".tscreen")!.getBoundingClientRect();
+    const time = () => /\[\d\d:\d\d\]/.exec(promptRow().textContent!)![0];
+    const edges = () => ({ right: boxOf(promptRow(), time()).left - view.left, left: view.right - boxOf(promptRow(), "@zsh").right });
+    check(edges().right < cw * 2.5, `المحث الأيمن ليس عند الحافة اليسرى: ${edges().right}`);
+    check(edges().left < view.width / 2, "المحث ليس في الجهة اليمنى");
+    checkLtr(promptRow(), time());
+    await shot("r12a-zsh-rprompt");
+    await send("echo hello");
+    await sleep(300);
+    let row = promptRow();
+    checkLtr(row, "echo hello");
+    check(edges().right < cw * 2.5, "المحث الأيمن تحرك عند الكتابة");
+    check(Math.abs(cursorBox().left - boxOf(row, "hello", 4).right) < 1.5, "المؤشر ليس بعد آخر حرف");
+    await shot("r12b-zsh-typing");
+    await send(" مرحبا");
+    await sleep(300);
+    row = promptRow();
+    check(boxOf(row, "مرحبا").left < boxOf(row, "echo").left && boxOf(row, "مرحبا").left > boxOf(row, time()).right, "العربي ليس بين الأمر والمحث الأيمن");
+    check(edges().right < cw * 2.5 && row.scrollWidth <= view.width + 2, "المحث الأيمن أو عرض السطر");
+    await shot("r12c-zsh-mixed");
+    await send("\x15exit\r");
+    await waitFor("العودة إلى bash", () => !/@zsh/.test(cursorLine()), 8000);
+  }],
+
+  ["يميني 12: تقارير الفأرة في الشاشة العادية تعطي عمود الحرف المنطقي", async () => {
+    await clear();
+    await send("echo 'abc مرحبا xyz'; echo hello; printf '\\033[?1000h\\033[?1006h'; cat -v\r");
+    await waitFor("وضع الفأرة", () => term().screen()?.mouse === "cs", 5000);
+    await sleep(300);
+    const clickOn = async (text: string, needle: string, offset: number) => {
+      const all = rows();
+      const index = all.findIndex((r) => r.textContent === text);
+      check(index >= 0, `لا سطر نصه ${text}`);
+      const box = boxOf(all[index], needle, offset);
+      const init = { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2, button: 0, bubbles: true, cancelable: true };
+      q("terminal-view")!.dispatchEvent(new MouseEvent("mousedown", init));
+      q("terminal-view")!.dispatchEvent(new MouseEvent("mouseup", init));
+      const col = text.indexOf(needle) + offset + 1;
+      await waitFor(`تقرير النقر على «${needle[offset]}» (العمود ${col})`, () => screenText().includes(`^[[<0;${col};${index + 1}M^[[<0;${col};${index + 1}m`), 4000);
+    };
+    try {
+      await clickOn("abc مرحبا xyz", "abc", 1);       // في جزيرة يسارية
+      await clickOn("abc مرحبا xyz", "مرحبا", 2);     // في النص العربي
+      await clickOn("abc مرحبا xyz", "xyz", 2);       // الجزيرة الأخيرة (يسار السطر بصرياً)
+      await clickOn("hello", "hello", 3);             // سطر يساري خالص (كتلة)
+      await shot("r13-mouse-normal-screen");
+    } finally {
+      await key("c", { ctrlKey: true, code: "KeyC" });
+    }
+    await send("printf '\\033[?1000l\\033[?1006l'\r");
+    await waitFor("إيقاف وضع الفأرة", () => term().screen()?.mouse === "", 5000);
     await clear();
   }],
 ];

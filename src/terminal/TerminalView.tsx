@@ -5,7 +5,7 @@ import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { findLocations } from "../language/diagnostics";
-import { Piece, isPlainLtr, layoutRow } from "./bidi";
+import { Piece, RightPrompt, isPlainLtr, layoutPart, layoutRow, rightPrompt } from "./bidi";
 import { encodeMouse, keyToBytes } from "./keys";
 
 export interface Run { c: number; w: number; t: string; o?: number[]; fg?: string; bg?: string; a?: string }
@@ -156,7 +156,7 @@ function rowLayout(line: Line | undefined): RowLayout {
  * عرض كتلة كل سطر يساري خالص (بالخلايا): الأسطر اليسارية المتتالية (ناتج ls -l، جدول، شيفرة) تُرصّ كتلة واحدة
  * بعرض أطولها ثم تُحاذى الكتلة إلى اليمين، فتبقى أعمدتها متحاذية. الأسطر الفارغة لا تقطع الكتلة. 0 = ليس يسارياً خالصاً.
  */
-export function blockWidths(lines: (Line | undefined)[], cursorRow: number, cursorCol: number): number[] {
+export function blockWidths(lines: (Line | undefined)[], cursorRow: number, cursorCol: number, cols: number): number[] {
   const out = new Array<number>(lines.length).fill(0);
   let members: number[] = [];
   let width = 0;
@@ -168,7 +168,8 @@ export function blockWidths(lines: (Line | undefined)[], cursorRow: number, curs
   lines.forEach((line, y) => {
     const layout = rowLayout(line);
     if (layout.blank) return;
-    if (!layout.plain) return close();
+    // سطر الإدخال الذي فيه محث أيمن يملأ العرض كله: ليس من كتلة جيرانه
+    if (!layout.plain || (y === cursorRow && rightPromptOf(line, cursorCol, cols))) return close();
     members.push(y);
     width = Math.max(width, y === cursorRow ? Math.max(layout.end, cursorCol + 1) : layout.end);
   });
@@ -180,8 +181,9 @@ interface RowProps {
   line: Line | undefined; cursor: number | null; cw: number; height: number;
   /** الشاشة البديلة (vim, htop): شبكة يسارية دائماً، كي لا ينقلب تخطيط برنامج يرسم الشاشة كلها. */
   grid: boolean;
-  /** عرض كتلة السطر اليساري الخالص بالخلايا (0 لغيره). */
+  /** عرض كتلة السطر اليساري الخالص بالخلايا (0 لغيره)، وعدد أعمدة الطرفية. */
   block: number;
+  cols: number;
   decor: Decor;
 }
 
@@ -229,20 +231,58 @@ function GridRow({ line, cursor, cw, height, decor }: RowProps) {
   );
 }
 
+/** عمود الخانة التي فيها الحرف عند offset من نص السطر (عكس cellRange). بعد آخر النص: عمود نهاية السطر. */
+export function cellOfOffset(runs: Run[], starts: number[], offset: number): number {
+  for (let i = 0; i < runs.length; i++) {
+    const run = runs[i];
+    const local = offset - starts[i];
+    if (local < 0) return run.c;
+    if (local >= run.t.length) continue;
+    if (!run.o) return run.c + local;
+    let col = 0;
+    for (let k = 0; k < run.o.length; k++) {
+      const next = k + 1 < run.o.length ? run.o[k + 1] : run.t.length;
+      if (local < next) return run.c + col;
+      col += run.o.length < run.w && WIDE.test(run.t.slice(run.o[k], next)) ? 2 : 1;
+    }
+    return run.c + run.w - 1;
+  }
+  const last = runs[runs.length - 1];
+  return last ? last.c + last.w : 0;
+}
+
+/** المحث الأيمن في سطر المؤشر (إن وُجد). */
+function rightPromptOf(line: Line | undefined, cursor: number | null, cols: number): RightPrompt | null {
+  if (cursor === null || !line) return null;
+  const { text, starts, end } = rowLayout(line);
+  const at = cursorRange(line.runs, starts, cursor);
+  return rightPrompt(text, at ? at[0] : text.length, end, cols);
+}
+
+/** علامة محث وحدها في آخر السطر («$» بلون مستقل وبلا فراغ بعدها): المؤشر بعدها يُفصل عنها بفراغ مرئي. */
+const BARE_SIGN = /^[^\p{L}\p{N}\s]{1,2}$/u;
+
 /**
  * سطر من الشاشة العادية في الوضع اليميني (الوضع الوحيد): السطر فقرة يمين-يسار يرتّبها المتصفح، وقطعه من bidi.ts:
  * جزيرة يسارية معزولة لكل مقطع بلا عربي، وصناديق تُقلب بصرياً (transform) فيبقى نصها الأصلي للنسخ، وما عداهما
  * نص جارٍ. المؤشر span حول حرف خانته؛ وبعد آخر النص يوضع في آخر الجزيرة إن انتهى السطر بها (حيث يظهر الحرف
- * اللاتيني التالي)، وإلا في آخر الفقرة (حيث يظهر الحرف العربي التالي).
+ * اللاتيني التالي)، وإلا في آخر الفقرة (حيث يظهر الحرف العربي التالي). ما ليس من نص السطر (فراغات المؤشر،
+ * علامات الاتجاه) يحمل data-x كي لا يُحسب عند تحويل موضع الفأرة إلى خانة.
  */
-function FlowRow({ line, cursor, cw, height, block, decor }: RowProps) {
+function FlowRow({ line, cursor, cw, height, block, cols, decor }: RowProps) {
   const runs = line?.runs ?? [];
   const layout = rowLayout(line);
   const { text, starts, end } = layout;
   const marks = findMarks(text, decor);
   const at = cursorRange(runs, starts, cursor);
-  const tail = cursor !== null && at === null;
-  const gap = tail ? " ".repeat(Math.max(0, cursor - end)) : "";
+  const right = rightPromptOf(line, cursor, cols);
+  // مع محث أيمن: ما قبله هو سطر الإدخال، والمؤشر «بعد آخره» إن لم يكن على حرف منه
+  const mainEnd = right ? right.mainEnd : text.length;
+  const mainEndCol = right ? cellOfOffset(runs, starts, mainEnd) : end;
+  const inside = at !== null && at[0] < mainEnd ? at : null;
+  const tail = cursor !== null && inside === null;
+  const gapCells = tail ? Math.max(0, cursor - mainEndCol) : 0;
+  const gap = " ".repeat(gapCells);
 
   /** الجزء [from, to) من المقطع اللوني run، بألوانه وعلاماته والمؤشر إن وقع فيه. */
   const part = (run: number, from: number, to: number, key: string) => {
@@ -250,11 +290,11 @@ function FlowRow({ line, cursor, cw, height, block, decor }: RowProps) {
     const b = starts[run] + to;
     const { width: _width, ...style } = runStyle(runs[run], cw);
     void _width;
-    const inside = at !== null && at[0] >= a && at[0] < b;
+    const here = inside !== null && inside[0] >= a && inside[0] < b;
     return (
       <span key={key} style={style}>
-        {inside
-          ? <>{slice(text, a, at[0], marks, "a")}<span className="tcur">{text.slice(at[0], Math.min(at[1], b))}</span>{slice(text, Math.min(at[1], b), b, marks, "b")}</>
+        {here
+          ? <>{slice(text, a, inside[0], marks, "a")}<span className="tcur">{text.slice(inside[0], Math.min(inside[1], b))}</span>{slice(text, Math.min(inside[1], b), b, marks, "b")}</>
           : slice(text, a, b, marks, "a")}
       </span>
     );
@@ -262,44 +302,74 @@ function FlowRow({ line, cursor, cw, height, block, decor }: RowProps) {
 
   const rowStyle = { height, lineHeight: `${height}px` };
   // سطر يساري خالص: جزيرة واحدة بعرض كتلته (المسافات البادئة داخلها)
-  if (block > 0) {
+  if (block > 0 && !right) {
     return (
       <div className="trow trow-rtl" style={rowStyle}>
         <span className="tisle tblock" style={{ minWidth: block * cw }}>
           {runs.map((run, i) => part(i, 0, run.t.length, String(i)))}
-          {tail && <>{gap}{CURSOR}</>}
+          {tail && <span data-x="">{gap}{CURSOR}</span>}
         </span>
       </div>
     );
   }
 
-  let pieces = layout.pieces;
-  let solid = pieces.length - 1;
-  while (solid >= 0 && pieces[solid].text.trim() === "") solid--;
-  const inIsland = tail && solid >= 0 && pieces[solid].kind === "island";
-  // سطر المؤشر المنتهي بجزيرة: الفراغات بعدها تتبعها، فيبقى المؤشر بعد «echo » حيث يظهر الحرف اللاتيني التالي
-  if (cursor !== null && solid >= 0 && pieces[solid].kind === "island" && solid < pieces.length - 1) {
-    const rest = pieces.slice(solid + 1);
-    const merged: Piece = {
-      ...pieces[solid],
-      text: pieces[solid].text + rest.map((p) => p.text).join(""),
-      spans: [...pieces[solid].spans, ...rest.flatMap((p) => p.spans)],
-    };
-    pieces = [...pieces.slice(0, solid), merged];
+  /** قطع جزء من السطر، ومعها المؤشر إن كان بعد آخرها. */
+  const render = (source: Piece[], withTail: boolean, keyBase: string) => {
+    let pieces = source;
+    let solid = pieces.length - 1;
+    while (solid >= 0 && pieces[solid].text.trim() === "") solid--;
+    const island = solid >= 0 && pieces[solid].kind === "island";
+    // سطر المؤشر المنتهي بجزيرة: الفراغات بعدها تتبعها، فيبقى المؤشر بعد «echo » حيث يظهر الحرف اللاتيني التالي
+    if (cursor !== null && island && solid < pieces.length - 1) {
+      const rest = pieces.slice(solid + 1);
+      const merged: Piece = {
+        ...pieces[solid],
+        text: pieces[solid].text + rest.map((p) => p.text).join(""),
+        spans: [...pieces[solid].spans, ...rest.flatMap((p) => p.spans)],
+      };
+      pieces = [...pieces.slice(0, solid), merged];
+    }
+    const inIsland = withTail && island;
+    // بعد جزيرة تنتهي بفراغ لا يُعرف اتجاه الحرف التالي: المؤشر في الجزيرة (للاتيني)، ومؤشر ثانوي رفيع في آخر
+    // الفقرة حيث سيظهر الحرف إن كان عربياً، فلا يفاجئ الانتقال
+    const undecided = inIsland && (gapCells > 0 || /\s$/.test(pieces[solid].text));
+    const lastRun = runs[runs.length - 1];
+    const bare = withTail && !inIsland && gapCells === 0 && !right && lastRun !== undefined && runs.length > 1 && BARE_SIGN.test(lastRun.t);
+    const afterSign = (p: number) => p > 0 && pieces[p - 1].sign === true && !/^\s/.test(pieces[p].text);
+    return (
+      <>
+        {pieces.map((piece, p) => {
+          const key = `${keyBase}${p}`;
+          const content = piece.spans.map((s, k) => part(s.run, s.from, s.to, `${key}-${k}`));
+          const style = afterSign(p) ? { marginRight: cw } : undefined;
+          if (piece.kind === "island") {
+            return <span key={key} className="tisle" style={style}>{content}{inIsland && p === solid && <span data-x="">{gap}{CURSOR}</span>}</span>;
+          }
+          if (piece.kind === "box") return <span key={key} className="tflip" style={style}>{content}</span>;
+          return style ? <span key={key} style={style}>{content}</span> : content;
+        })}
+        {undecided && <span className="tcur2" data-x="" title="هنا يظهر الحرف التالي إن كان عربياً" />}
+        {withTail && !inIsland && (
+          <span data-x="" style={bare || (solid >= 0 && pieces[solid].sign && gapCells === 0) ? { marginRight: cw } : undefined}>{gap}{RLM}{CURSOR}{RLM}</span>
+        )}
+      </>
+    );
+  };
+
+  if (right) {
+    const texts = runs.map((r) => r.t);
+    // الفراغ بين سطر الإدخال والمحث الأيمن: ما بقي منه بعد خانات المؤشر، فيبقى المحث الأيمن عند الحافة اليسرى
+    const used = tail ? gapCells + 1 : 0;
+    const between = Math.max(1, cellOfOffset(runs, starts, right.from) - mainEndCol - used);
+    return (
+      <div className="trow trow-rtl" style={rowStyle}>
+        {render(layoutPart(texts, 0, right.mainEnd), tail, "m")}
+        <span data-x="">{" ".repeat(between)}</span>
+        <span className="tright">{render(layoutPart(texts, right.from, text.length), false, "r")}</span>
+      </div>
+    );
   }
-  return (
-    <div className="trow trow-rtl" style={rowStyle}>
-      {pieces.map((piece, p) => {
-        const content = piece.spans.map((s, k) => part(s.run, s.from, s.to, `${p}-${k}`));
-        if (piece.kind === "island") {
-          return <span key={p} className="tisle">{content}{inIsland && p === solid && <>{gap}{CURSOR}</>}</span>;
-        }
-        if (piece.kind === "box") return <span key={p} className="tflip">{content}</span>;
-        return content;
-      })}
-      {tail && !inIsland && <>{gap}{RLM}{CURSOR}{RLM}</>}
-    </div>
-  );
+  return <div className="trow trow-rtl" style={rowStyle}>{render(layout.pieces, tail, "p")}</div>;
 }
 
 const Row = memo((props: RowProps) => (props.grid ? <GridRow {...props} /> : <FlowRow {...props} />));
@@ -416,13 +486,51 @@ export function TerminalView({ id, screen, fontFamily, fontSize, extension, onLi
     }
   };
 
-  /** خلية الشبكة تحت مؤشر الفأرة (العمود المرئي = عمود الشبكة في البرامج التي تطلب الفأرة: الشاشة البديلة يسار-يمين). */
-  const cellAt = (e: React.MouseEvent) => {
-    const rect = box.current!.querySelector(".tscreen")!.getBoundingClientRect();
-    return {
-      col: Math.max(0, Math.floor((e.clientX - rect.left) / cell.cw)),
-      row: Math.max(0, Math.floor((e.clientY - rect.top) / cell.lh)),
-    };
+  /**
+   * خلية الشبكة تحت مؤشر الفأرة. في الشاشة البديلة (يسار-يمين) العمود المرئي هو عمود الشبكة. في الشاشة العادية
+   * (الوضع اليميني) يُسأل المتصفح عن الحرف تحت النقطة ثم يُحوَّل موضعه في نص السطر إلى عمود خانته المنطقي.
+   */
+  const cellAt = (e: { clientX: number; clientY: number }) => {
+    const screenEl = box.current!.querySelector(".tscreen")!;
+    const rect = screenEl.getBoundingClientRect();
+    const row = Math.max(0, Math.floor((e.clientY - rect.top) / cell.lh));
+    const gridCol = Math.max(0, Math.floor((e.clientX - rect.left) / cell.cw));
+    const rowEl = screenEl.children[row] as HTMLElement | undefined;
+    const line = lines[row];
+    if (modes.current.alternate || !rowEl) return { col: gridCol, row };
+    const cols = screen?.cols ?? 1;
+    const clamp = (col: number) => Math.max(0, Math.min(cols - 1, col));
+    // سطر فارغ: الخانة الأولى عند الحافة اليمنى
+    if (!line || line.runs.length === 0) return { col: clamp(Math.floor((rect.right - e.clientX) / cell.cw)), row };
+    const layout = rowLayout(line);
+    // كتلة يسارية: شبكة يسارية داخل الكتلة
+    const blockEl = rowEl.querySelector<HTMLElement>(".tblock");
+    if (blockEl) return { col: clamp(Math.floor((e.clientX - blockEl.getBoundingClientRect().left) / cell.cw)), row };
+    const caret = document.caretRangeFromPoint?.(e.clientX, e.clientY);
+    const node = caret?.startContainer;
+    const extra = (n: Node | null | undefined) => !n || !rowEl.contains(n) || Boolean((n.nodeType === 1 ? (n as Element) : n.parentElement)?.closest("[data-x]"));
+    if (caret && node && node.nodeType === 3 && !extra(node)) {
+      // موضع الحرف في نص السطر: مجموع أطوال نصوص السطر قبله (عدا ما ليس من نصه)
+      let offset = 0;
+      const walker = document.createTreeWalker(rowEl, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n && n !== node; n = walker.nextNode()) if (!extra(n)) offset += n.textContent!.length;
+      // المتصفح يعطي أقرب حدّ بين حرفين: الحرف المقصود هو الذي تقع النقطة داخل مستطيله
+      const length = node.textContent!.length;
+      let index = Math.min(caret.startOffset, length - 1);
+      for (const k of [caret.startOffset, caret.startOffset - 1]) {
+        if (k < 0 || k >= length) continue;
+        const probe = document.createRange();
+        probe.setStart(node, k);
+        probe.setEnd(node, k + 1);
+        const r = probe.getBoundingClientRect();
+        if (e.clientX >= r.left && e.clientX <= r.right) { index = k; break; }
+      }
+      return { col: clamp(cellOfOffset(line.runs, layout.starts, offset + index)), row };
+    }
+    // يسار آخر النص (الفقرة يمينية): خانات فارغة بعد نهاية السطر
+    const content = document.createRange();
+    content.selectNodeContents(rowEl);
+    return { col: clamp(layout.end + Math.max(0, Math.floor((content.getBoundingClientRect().left - e.clientX) / cell.cw))), row };
   };
   /** البرنامج طلب الفأرة و Shift غير مضغوط: الحدث له لا للتحديد. */
   const report = (e: React.MouseEvent, kind: "press" | "release" | "move" | "wheel", button: number): boolean => {
@@ -442,7 +550,7 @@ export function TerminalView({ id, screen, fontFamily, fontSize, extension, onLi
   else stableDecor.current.value.onLink = onLink;
 
   const grid = screen?.alternate ?? false;
-  const blocks = grid ? [] : blockWidths(lines, cursorRow, cursorCol);
+  const blocks = grid ? [] : blockWidths(lines, cursorRow, cursorCol, screen?.cols ?? 0);
 
   return (
     <div
@@ -497,7 +605,7 @@ export function TerminalView({ id, screen, fontFamily, fontSize, extension, onLi
         {lines.map((line, y) => (
           <Row
             key={y} line={line} cursor={y === cursorRow ? cursorCol : null} cw={cell.cw} height={cell.lh}
-            grid={grid} block={grid ? 0 : blocks[y]} decor={stableDecor.current.value}
+            grid={grid} block={grid ? 0 : blocks[y]} cols={screen?.cols ?? 0} decor={stableDecor.current.value}
           />
         ))}
       </div>

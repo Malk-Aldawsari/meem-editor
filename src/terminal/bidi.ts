@@ -19,6 +19,8 @@ export interface Piece {
   start: number;
   text: string;
   spans: Span[];
+  /** علامة المحث («$» ملتصقة بما يُكتب بعدها، كمحث باروت): قطعة مستقلة، وما بعدها يُفصل عنها بفراغ مرئي. */
+  sign?: boolean;
 }
 
 const ARABIC = /[֐-ࣿיִ-﷿ﹰ-﻿]/;
@@ -77,7 +79,7 @@ export function layoutRow(texts: string[]): Piece[] {
     // علامة في أول الكلمة من مقطع لوني غير مقطع حروفها (علامة المحث «$» قبل ما يُكتب): تُفصل عنها،
     // إلا إن كانت قوساً أو علامة اقتباس تخص الكلمة
     let wordFrom = from;
-    if (hasL && firstStrong > from && runOf(from) !== runOf(firstStrong) && !OPENERS.test(row.slice(from, firstStrong))) {
+    if ((hasL || hasA) && firstStrong > from && runOf(from) !== runOf(firstStrong) && !OPENERS.test(row.slice(from, firstStrong))) {
       const cut = Math.min(firstStrong, starts[runOf(from) + 1] ?? firstStrong);
       tokens.push({ kind: "N", from, to: cut, detached: true });
       wordFrom = cut;
@@ -102,7 +104,7 @@ export function layoutRow(texts: string[]): Piece[] {
       push("island", first.from, lastToken.to);
       push("flow", lastToken.to, row.length);
     } else push("flow", 0, row.length);
-    return pieces(row, ranges, starts);
+    return pieces(row, ranges, starts, []);
   }
 
   // 2) تجميع: الجزيرة تمتد على الكلمات اللاتينية المتتالية وما بينها من فراغات وعلامات وأرقام
@@ -147,11 +149,20 @@ export function layoutRow(texts: string[]): Piece[] {
   }
   closeIsland();
   push("flow", flowFrom, row.length);
-  return pieces(row, ranges, starts);
+  return pieces(row, ranges, starts, tokens.filter((t) => t.detached));
 }
 
-function pieces(row: string, ranges: { kind: PieceKind; from: number; to: number }[], starts: number[]): Piece[] {
-  return ranges.map(({ kind, from, to }) => {
+type Range = { kind: PieceKind; from: number; to: number; sign?: boolean };
+
+function pieces(row: string, whole: Range[], starts: number[], signs: Token[]): Piece[] {
+  // علامة المحث تُفرد قطعة مستقلة من النص الجاري الذي يحويها
+  let ranges = whole;
+  for (const sign of signs) {
+    ranges = ranges.flatMap((r) => (r.kind !== "flow" || sign.from < r.from || sign.to > r.to
+      ? [r]
+      : [{ ...r, to: sign.from }, { kind: "flow" as const, from: sign.from, to: sign.to, sign: true }, { ...r, from: sign.to }].filter((x) => x.to > x.from)));
+  }
+  return ranges.map(({ kind, from, to, sign }) => {
     const spans: Span[] = [];
     for (let r = 0; r < starts.length; r++) {
       const runFrom = starts[r];
@@ -160,8 +171,46 @@ function pieces(row: string, ranges: { kind: PieceKind; from: number; to: number
       const b = Math.min(to, runTo);
       if (b > a) spans.push({ run: r, from: a - runFrom, to: b - runFrom });
     }
-    return { kind, start: from, text: row.slice(from, to), spans };
+    return { kind, start: from, text: row.slice(from, to), spans, ...(sign ? { sign } : {}) };
   });
+}
+
+export interface RightPrompt {
+  /** نهاية الجزء الرئيسي من السطر، وبداية المحث الأيمن، في نص السطر. */
+  mainEnd: number;
+  from: number;
+}
+
+/**
+ * المحث الأيمن (RPROMPT في zsh): نص في آخر سطر الإدخال يفصله عما قبله فراغ واسع ويصل إلى آخر أعمدة الطرفية،
+ * والمؤشر قبله. يُعرض عند الحافة المقابلة (اليسرى) وحده، وما قبله سطر إدخال عادي.
+ * cursor: موضع المؤشر في نص السطر؛ endCol: عمود نهاية السطر؛ cols: أعمدة الطرفية.
+ */
+export function rightPrompt(row: string, cursor: number, endCol: number, cols: number): RightPrompt | null {
+  if (endCol < cols - 2) return null;
+  let found: RegExpExecArray | null = null;
+  const gaps = / {3,}(?=\S)/g;
+  for (let m = gaps.exec(row); m; m = gaps.exec(row)) found = m;
+  if (!found || found.index === 0 || cursor > found.index + found[0].length - 1) return null;
+  if (row.slice(0, found.index).trim() === "") return null;
+  return { mainEnd: found.index, from: found.index + found[0].length };
+}
+
+/** قطع جزء من السطر [from, to) بإحداثيات السطر كله (لعرض الجزء الرئيسي والمحث الأيمن كلاً على حدة). */
+export function layoutPart(texts: string[], from: number, to: number): Piece[] {
+  let at = 0;
+  const shifts: number[] = [];
+  const clipped = texts.map((t) => {
+    const a = Math.min(t.length, Math.max(0, from - at));
+    const b = Math.min(t.length, Math.max(0, to - at));
+    shifts.push(a);
+    at += t.length;
+    return t.slice(a, b);
+  });
+  return layoutRow(clipped).map((p) => ({
+    ...p, start: p.start + from,
+    spans: p.spans.map((s) => ({ run: s.run, from: s.from + shifts[s.run], to: s.to + shifts[s.run] })),
+  }));
 }
 
 /** هل السطر كله جزيرة يسارية واحدة (ناتج لاتيني أو رقمي بلا عربي)؟ يُرصّ مع جيرانه كتلة واحدة لتتحاذى أعمدته. */

@@ -319,9 +319,9 @@ export const terminalTests: Test[] = [
       `أقصى تجمّد للواجهة ${worst.toFixed(0)}ms`;
   }],
 
-  ["طرفية: تقارير الفأرة للبرنامج الذي يطلبها", async () => {
+  ["طرفية: تقارير الفأرة للبرنامج الذي يطلبها (الشاشة البديلة: شبكة يسارية)", async () => {
     await clear();
-    await send("printf '\\033[?1000h\\033[?1006h'; cat -v\r");
+    await send("printf '\\033[?1049h\\033[H\\033[?1000h\\033[?1006h'; cat -v\r");
     await waitFor("وضع الفأرة", () => term().screen()?.mouse === "cs", 5000);
     const view = q("terminal-view")!.querySelector(".tscreen")!.getBoundingClientRect();
     const cw = document.querySelector<HTMLElement>(".tprobe")!.getBoundingClientRect().width / 20;
@@ -333,8 +333,8 @@ export const terminalTests: Test[] = [
     } finally {
       await key("c", { ctrlKey: true, code: "KeyC" });       // cat لا يبقى يعمل إن فشل الاختبار
     }
-    await send("printf '\\033[?1000l\\033[?1006l'\r");
-    await waitFor("إيقاف وضع الفأرة", () => term().screen()?.mouse === "", 5000);
+    await send("printf '\\033[?1000l\\033[?1006l\\033[?1049l'\r");
+    await waitFor("إيقاف وضع الفأرة", () => term().screen()?.mouse === "" && !term().screen()?.alternate, 5000);
   }],
 
   ["طرفية: تكبير الخط وتصغيره", async () => {
