@@ -152,7 +152,9 @@ test("روابط المخرجات: الملف والسطر في أخطاء ال�
   // خطأ تشغيل داخل مكتبة: الرسالة تذكر ملف المكتبة وسطرها
   const crash = compiler([MAINS.find((f) => f.startsWith("15_"))!], "", MULTI);
   assert.equal(crash.code, 3);
-  assert.deepEqual(links(crash.stderr), [["عامة.م", 5, 12, "عامة.م:5:12"]]);
+  // (المجمّع قد يضيف بعده موضع الاستدعاء في الملف الرئيسي)
+  assert.deepEqual(links(crash.stderr)[0], ["عامة.م", 5, 12, "عامة.م:5:12"]);
+  assert.ok(links(crash.stderr).every((l) => l[0] === "عامة.م" || String(l[0]).startsWith("15_")));
   // خطأ ترجمة: موضع الاستدعاء في الرئيسي، وملاحظة بسطر المكتبة
   const main = MAINS.find((f) => f.startsWith("14_"))!;
   const failed = compiler([main], "", MULTI);

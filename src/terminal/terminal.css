@@ -1,0 +1,32 @@
+/* لوحة الطرفية */
+.terminal-area { height: 300px; flex-shrink: 0; display: flex; flex-direction: column; position: relative; background: #101010; border-top: 1px solid #333333; direction: rtl; }
+.term-tabs { display: flex; align-items: center; gap: 4px; padding: 2px 8px; background: #252526; border-bottom: 1px solid #2d2d2d; font-size: 12px; color: #cccccc; flex-shrink: 0; min-height: 30px; }
+.term-tab { display: flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 4px 4px 0 0; cursor: pointer; max-width: 240px; border: 1px solid transparent; }
+.term-tab:hover { background: #2f2f30; }
+.term-tab-active { background: #101010; border-color: #3c3c3c; border-bottom-color: #101010; color: #ffffff; }
+.term-tab-exited .term-tab-name { color: #8b949e; text-decoration: line-through; }
+.term-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.term-tab-close { background: transparent; border: none; color: #8b949e; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
+.term-tab-close:hover { color: #ffffff; }
+.term-rename { width: 120px; background: #1e1e1e; color: #ffffff; border: 1px solid #007acc; font: inherit; padding: 0 4px; }
+.term-warning { color: #e2b93d; }
+.term-search { display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: #1b1b1b; border-bottom: 1px solid #2d2d2d; flex-shrink: 0; }
+.term-search .field-input { width: 260px; }
+.term-search-count { font-size: 12px; color: #9aa0a6; }
+.term-exited { position: absolute; bottom: 0; inset-inline: 0; padding: 4px 12px; background: #3a2d0c; color: #f0c666; font-size: 13px; }
+.term-to-bottom { position: absolute; bottom: 8px; left: 16px; background: #0e639c; color: #ffffff; border: none; border-radius: 4px; padding: 2px 10px; font-size: 12px; cursor: pointer; }
+.term-empty { flex: 1; display: flex; align-items: center; justify-content: center; color: #8b949e; font-size: 13px; }
+
+.tbox { flex: 1; min-height: 0; position: relative; overflow: hidden; background: #101010; padding: 2px 4px; direction: ltr; text-align: left;
+  font-variant-ligatures: none; cursor: text; outline: none; }
+.tscreen { white-space: pre; }
+.trow { white-space: pre; overflow: hidden; }
+/* كل مقطع صندوق بعرض خلاياه: ما بعده يبقى في عموده مهما كان عرض حروفه الفعلي */
+.trun { display: inline-block; white-space: pre; overflow: visible; vertical-align: top; height: 100%; }
+.tcur { background: #d4d4d4; color: #101010; }
+.tbox:not(:focus-within) .tcur { background: transparent; color: inherit; outline: 1px solid #8b949e; outline-offset: -1px; }
+.tlink { text-decoration: underline dotted; }
+.tlink:hover { text-decoration: underline; cursor: pointer; }
+.tfound { background: #9a6700; color: #ffffff; }
+.tprobe { position: absolute; visibility: hidden; white-space: pre; }
+.tinput { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; padding: 0; border: 0; resize: none; }

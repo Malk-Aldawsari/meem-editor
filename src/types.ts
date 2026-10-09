@@ -34,6 +34,11 @@ export interface Settings {
   extra_args: string;
   /** "dev" تطوير (الافتراضي) أو "final" نهائي (بلا خيارات التطوير). */
   run_profile: string;
+  /** صدفة الطرفية؛ null = $SHELL. */
+  shell: string | null;
+  /** خط الطرفية (سلسلة خطوط CSS) وحجمه بالبكسل؛ null و0 = الافتراضي. */
+  terminal_font: string | null;
+  terminal_font_size: number;
 }
 
 /** خيار تشغيل يعلن عنه المجمّع الحالي في نص مساعدته. */

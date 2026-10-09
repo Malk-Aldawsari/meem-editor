@@ -15,6 +15,11 @@ while [ $SECONDS -lt $deadline ]; do
       case "$line" in
         "START "*) sleep 0.3; xwin resize 1340 730 >> "$OUT" 2>&1 ;;
         "SHOT "*) shot "${line#SHOT }" ;;
+        "RESIZE "*) xwin resize ${line#RESIZE } >> "$OUT" 2>&1 ;;
+        "XKEY "*) /usr/bin/python3 "$HERE/xinput.py" key "${line#XKEY }" >> "$OUT" 2>&1 ;;
+        "XDRAG "*) /usr/bin/python3 "$HERE/xinput.py" drag ${line#XDRAG } >> "$OUT" 2>&1 ;;
+        "XCLIP "*) echo "CLIPBOARD ${line#XCLIP }: $(xclip -o -selection clipboard 2>/dev/null)" >> "$OUT" ;;
+        "PROCS "*) set -- ${line#PROCS }; tag=$1; shift; echo "PROCS $tag: $(pgrep -fc "$*")" >> "$OUT" ;;
         "WAIT خارجي.م"*)
           marker=${line#WAIT خارجي.م }
           printf 'اطبع("%s")\n' "$marker" > "$PROJ/خارجي.م"; echo "EXTERNAL-EDIT $marker" >> "$OUT" ;;

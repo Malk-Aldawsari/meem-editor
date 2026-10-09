@@ -14,6 +14,7 @@ import { EditorView } from "@codemirror/view";
 import type { LanguageTables } from "../language/info";
 import { CompilerDiagnostic, parseTextDiagnostics } from "../language/diagnostics";
 import { Problem, buildProblems } from "../language/problems";
+import { terminalTests } from "./terminal";
 
 interface Hooks {
   openProject: (dir: string) => Promise<void>;
@@ -971,6 +972,12 @@ const tests: Test[] = [
     await click("fix");
     await waitFor("تقرير إصلاح ملف في مجلد فرعي", () => /هندسة\.م: لا صيغ قديمة/.test(terminal()), 10000);
     check(editorText() === nested, "تغيّر ملف بلا صيغ قديمة");
+  }],
+
+  ...terminalTests,
+  ["العودة إلى لوحة المخرجات", async () => {
+    if (!q("terminal-panel")!.hidden) await click("toggle-terminal");
+    await waitFor("لوحة المخرجات", () => q("terminal-body"));
   }],
 
   ["برنامج ينهار بعد أن طبع أسطراً: الأسطر والخطأ معاً", async () => {

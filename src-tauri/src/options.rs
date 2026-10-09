@@ -6,7 +6,10 @@ use serde::Serialize;
 use crate::settings::Settings;
 
 /// خيارات يديرها المحرر نفسه (الفحص، الإصلاح، وصف اللغة): لا تُعرض تبديلاً ولا تُقبل وسيطاً حراً.
-pub const MANAGED: [&str; 5] = ["--check", "--stdin", "--json", "--fix", "--list-keywords"];
+pub const MANAGED: [&str; 11] = [
+    "--check", "--stdin", "--json", "--fix", "--overlay", "--version", "--help", "--list-keywords", "--list-types",
+    "--list-modules", "--list-module",
+];
 
 /// خيارات تطوير: إن وُجدت في المجمّع فهي مفعّلة افتراضياً في وضع «تطوير» ولا تُمرَّر في «نهائي».
 /// (اسم هنا لا يعني أن الخيار موجود: لا يُمرَّر إلا ما يعلن عنه المجمّع.)

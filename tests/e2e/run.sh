@@ -24,12 +24,20 @@ find . -maxdepth 1 -type f -delete
 cp "$HERE"/fixtures/* . && cp my_compiler/tests/programs/كل_اللغة.م my_compiler/tests/programs/كل_اللغة.in .
 # ملفات القبول للوحدات، في مجلد فرعي من المشروع (نسخة؛ الأصل في المجمّع لا يُمسّ)
 rm -rf متعدد && cp -r my_compiler/tests/programs/متعدد متعدد && rm -f متعدد/*.out
+printf 'اطبع("مرحبا بالعالم")\n' > عربي.م
+printf 'اطبع("العدد 42 من items يساوي 3.14 تقريبا")\nاطبع("ملف main.م سطر 12: خطأ في الدالة print")\n' > مختلط.م
+printf 'اسم = اقرأ("ما اسمك؟ ")\nاطبع("اهلا يا ", اسم, " — تم")\n' > قراءة.م
 printf 'اطبع(غير_معرف)\n' > خطأ_كود.م
 printf '# ملف ا\nاطبع("ا")\n' > ا.م
 printf '# ملف ب\nاطبع("ب")\n' > ب.م
 printf 'اطبع("نسخة 1")\n' > خارجي.م
 rm -rf "$W"/cfg/* "$W"/shots/*.png "$W/e2e.log"
 printf '{"interpreter":"%s","timeout_secs":0}' "$PY" > "$W/cfg/settings.json"
+
+# الأمر meem: يُثبَّت من مصدر المجمّع في مجلد العمل (نسخ ملفات؛ لا يُمسّ المصدر) ويوضع في PATH للتطبيق وطرفيته
+(cd "$ROOT/my_compiler" && PYTHONDONTWRITEBYTECODE=1 "$PY" install.py --prefix "$W/meem" --bin "$W/meem/bin" > "$W/install.log" 2>&1) || { cat "$W/install.log"; exit 1; }
+export PATH="$W/meem/bin:$PATH"
+printf 'قبل-الاختبار' | xclip -i -selection clipboard 2>/dev/null
 
 cd "$EDITOR_ROOT" || exit 1
 ("$HERE/orchestrate.sh" "$W" > /dev/null 2>&1 &)
@@ -39,7 +47,8 @@ echo "tauri dev exit=$?  (مجلد العمل: $W)"
 sleep 5
 echo "PASS=$(grep -ac '^PASS' "$W/e2e.log")"
 grep -a "^FAIL\|^DONE" "$W/e2e.log" | cut -c1-700
-grep -a "عمليات\|المحرر\|FINISHED\|TIMEOUT" "$W/outside.log"
+grep -a "عمليات\|المحرر\|FINISHED\|TIMEOUT\|CLIPBOARD\|PROCS\|NOFOCUS\|NOWINDOW" "$W/outside.log"
+grep -a "^NOTE" "$W/e2e.log" | cut -c1-300
 # ملفات القبول: ما رآه المحرر (أسطر MULTI في السجل) يُقارن بما يعطيه المجمّع مباشرة على الملفات الأصلية
 PYTHONPATH="$ROOT" PYTHONDONTWRITEBYTECODE=1 PYTHONUTF8=1 "$PY" - "$W/e2e.log" "$ROOT/my_compiler/tests/programs/متعدد" <<'PYEOF'
 import json, subprocess, sys

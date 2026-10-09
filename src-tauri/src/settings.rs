@@ -27,6 +27,11 @@ pub struct Settings {
     pub run_flags: BTreeMap<String, bool>,
     /// وسائط إضافية حرة تُلحق بأمر التشغيل كما هي.
     pub extra_args: String,
+    /// صدفة الطرفية؛ فارغ = $SHELL.
+    pub shell: Option<String>,
+    /// خط الطرفية (سلسلة خطوط CSS)؛ فارغ = السلسلة الافتراضية. وحجمه بالبكسل؛ 0 = الافتراضي.
+    pub terminal_font: Option<String>,
+    pub terminal_font_size: u32,
     /// وضع التشغيل: "dev" (تطوير، الافتراضي) أو "final" (نهائي: بلا خيارات التطوير).
     pub run_profile: String,
 }
@@ -65,6 +70,8 @@ pub fn get_settings(state: State<AppState>) -> Settings {
 pub fn set_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> Result<Settings, String> {
     let mut clean = settings;
     clean.interpreter = clean.interpreter.filter(|s| !s.trim().is_empty());
+    clean.shell = clean.shell.filter(|s| !s.trim().is_empty());
+    clean.terminal_font = clean.terminal_font.filter(|s| !s.trim().is_empty());
     clean.extra_args = clean.extra_args.trim().to_string();
     crate::options::extra_args(&clean)?;      // وسائط حرة غير صالحة تُرفض عند الحفظ لا عند التشغيل
     if clean.run_profile != "final" {

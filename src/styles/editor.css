@@ -470,3 +470,5 @@ select.field-input {
 .problems-list::-webkit-scrollbar-track { background: #1e1e1e; }
 .problems-list::-webkit-scrollbar-thumb { background: #4a4a4a; border-radius: 5px; }
 .cm-lintRange-info { background-image: none; text-decoration: underline dashed #6cb6ff; text-underline-offset: 3px; }
+
+.field-narrow { width: 70px; flex-shrink: 0; }

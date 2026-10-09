@@ -17,6 +17,7 @@ import { Problem, buildProblems, countProblems, dirOf, markersFor, mergeProblems
 import { buildOutline } from "./language/outline";
 import { ModuleCandidate, ModuleInfo, ModuleServices } from "./language/assist";
 import { ProblemsPanel } from "./components/ProblemsPanel";
+import { DEFAULT_TERMINAL_FONT, DEFAULT_TERMINAL_FONT_SIZE, TerminalPanel, TerminalPanelHandle } from "./terminal/TerminalPanel";
 import { classifyExit, explainExit } from "./run/status";
 import "./styles/editor.css";
 
@@ -101,6 +102,9 @@ export default function App() {
   const [modal, setModal] = useState<ModalState | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [fixing, setFixing] = useState(false);
+  /** ما يُعرض أسفل المحرر: لوحة المخرجات القديمة، أو الطرفية الحقيقية. */
+  const [bottom, setBottom] = useState<"output" | "terminal">("output");
+  const terminalRef = useRef<TerminalPanelHandle>(null);
   /** جداول اللغة من المجمّع (فارغة إلى أن يصل الوصف). */
   const [tables, setTables] = useState<LanguageTables>(EMPTY_TABLES);
   /** نتيجة آخر فحص، مع الملف الذي تخصه. */
@@ -114,6 +118,8 @@ export default function App() {
   docsRef.current = docs;
   const activeRef = useRef(active);
   activeRef.current = active;
+  const filesRef = useRef(files);
+  filesRef.current = files;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   /** خيارات التشغيل التي يعلن عنها المجمّع الحالي (تُحدَّث مع معلومات البيئة). */
@@ -571,6 +577,23 @@ export default function App() {
     openAt(name, line, column);
   };
 
+  /**
+   * موضع في ناتج الطرفية: «ملف.م:N:M» نسبي لمجلد المشروع (حيث تعمل الصدفة) أو لمجلد الملف الرئيسي؛
+   * و«سطر N:M» بلا اسم ملف يخص الملف الرئيسي (آخر ما شُغّل)، وإلا الملف المعروض.
+   */
+  const jumpFromTerminal = (file: string | null, line: number, column: number) => {
+    const main = run.current.file ?? activeRef.current;
+    if (file === null) {
+      if (main) openAt(main, line, column);
+      return;
+    }
+    const known = new Set(filesRef.current.map((f) => f.name));
+    const candidates = [main ? resolvePath(dirOf(main), file) : null, resolvePath("", file)];
+    const name = candidates.find((c) => c !== null && known.has(c)) ?? candidates.find((c) => c !== null);
+    if (!name) return setNotice(`الملف ${file} خارج مجلد المشروع فلا يُفتح في المحرر.`);
+    openAt(name, line, column);
+  };
+
   useEffect(() => {
     const jump = pendingJump.current;
     if (jump && jump.name === active) {
@@ -623,6 +646,8 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // داخل الطرفية Ctrl+S للبرنامج الجاري فيها لا للمحرر
+      if ((e.target as HTMLElement | null)?.closest?.(".tbox")) return;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "s") {
         e.preventDefault();
         handleSave();
@@ -697,6 +722,8 @@ export default function App() {
             onRun={handleRun}
             onStop={handleStop}
             onSettings={() => setModal({ type: "settings" })}
+            terminalShown={bottom === "terminal"}
+            onToggleTerminal={() => setBottom((b) => (b === "terminal" ? "output" : "terminal"))}
           />
 
           {notice && (
@@ -738,7 +765,17 @@ export default function App() {
             />
           )}
 
-          <Terminal
+          <TerminalPanel
+            ref={terminalRef}
+            projectDir={settings?.project_dir ?? null}
+            fontFamily={settings?.terminal_font ?? null}
+            fontSize={settings?.terminal_font_size ?? 0}
+            extension={extension}
+            onLink={jumpFromTerminal}
+            visible={bottom === "terminal"}
+          />
+
+          {bottom === "output" && <Terminal
             extension={extension}
             blocks={output}
             isRunning={isRunning}
@@ -752,7 +789,7 @@ export default function App() {
             onCloseStdin={() => void closeStdin()}
             onClear={() => setOutput([])}
             onJump={jumpToLocation}
-          />
+          />}
         </div>
       </div>
 
@@ -949,6 +986,9 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
   const [profile, setProfile] = useState(settings.run_profile === "final" ? "final" : "dev");
   const [flags, setFlags] = useState<Record<string, boolean>>(settings.run_flags ?? {});
   const [extraArgs, setExtraArgs] = useState(settings.extra_args ?? "");
+  const [shell, setShell] = useState(settings.shell ?? "");
+  const [terminalFont, setTerminalFont] = useState(settings.terminal_font ?? "");
+  const [terminalSize, setTerminalSize] = useState(String(settings.terminal_font_size || ""));
   /** خيارات المجمّع الحالي: تُسأل عنها كل مرة تُفتح الإعدادات (null = لم تصل بعد). */
   const [options, setOptions] = useState<CompilerOption[] | null>(null);
   const [optionsError, setOptionsError] = useState<string | null>(null);
@@ -976,6 +1016,8 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
           onClick: () => onSave({
             ...settings, timeout_secs: timeout, interpreter: interpreter.trim() || null,
             run_profile: profile, run_flags: flags, extra_args: extraArgs.trim(),
+            shell: shell.trim() || null, terminal_font: terminalFont.trim() || null,
+            terminal_font_size: Math.min(40, Math.max(0, Math.round(Number(terminalSize)) || 0)),
           }),
         },
         { label: "إلغاء", onClick: onCancel },
@@ -1031,6 +1073,24 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
         id="set-extra" className="field-input" dir="ltr" value={extraArgs}
         onChange={(e) => setExtraArgs(e.target.value)} placeholder="--اسم-الخيار ..." data-testid="settings-extra"
       />
+
+      <label className="field-label" htmlFor="set-shell">صدفة الطرفية (فارغ = ‎$SHELL‎؛ تُطبَّق على الطرفيات الجديدة):</label>
+      <input
+        id="set-shell" className="field-input" dir="ltr" value={shell} placeholder="/bin/bash"
+        onChange={(e) => setShell(e.target.value)} data-testid="settings-shell"
+      />
+      <label className="field-label" htmlFor="set-term-font">خط الطرفية (سلسلة خطوط؛ فارغ = الافتراضية) وحجمه:</label>
+      <div className="field-row">
+        <input
+          id="set-term-font" className="field-input" dir="ltr" value={terminalFont} placeholder={DEFAULT_TERMINAL_FONT}
+          onChange={(e) => setTerminalFont(e.target.value)} data-testid="settings-term-font"
+        />
+        <input
+          className="field-input field-narrow" dir="ltr" inputMode="numeric" value={terminalSize}
+          placeholder={String(DEFAULT_TERMINAL_FONT_SIZE)} onChange={(e) => setTerminalSize(e.target.value)} data-testid="settings-term-size"
+        />
+      </div>
+      <p className="field-hint">الطرفية تحتاج خطاً ثابت العرض فيه حروف عربية بعرض الخلية نفسه، مثل DejaVu Sans Mono.</p>
 
       <label className="field-label" htmlFor="set-python">مفسّر بايثون (اتركه فارغاً للاكتشاف التلقائي):</label>
       <input

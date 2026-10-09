@@ -56,6 +56,7 @@ fn e2e_report(line: String) {
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let loaded = settings::load(app.handle());
             app.manage(AppState {
@@ -94,8 +95,10 @@ fn main() {
             terminal::term_write,
             terminal::term_resize,
             terminal::term_scroll,
+            terminal::term_search,
+            terminal::term_redraw,
+            terminal::term_busy,
             terminal::term_close,
-            terminal::term_clipboard,
             files::list_files,
             files::read_file,
             files::save_file,

@@ -72,7 +72,7 @@ fn compiler_stamp(settings: &Settings) -> Option<String> {
     Some(format!("{}|{}|{count}|{nanos}", interpreter.program, package.display()))
 }
 
-/// خيارات التشغيل التي يعلن عنها المجمّع الحالي في نص مساعدته (يطبعه حين يُشغَّل بلا ملف).
+/// خيارات التشغيل التي يعلن عنها المجمّع الحالي في نص مساعدته (--help).
 /// لا قائمة ثابتة في المحرر: خيار جديد في المجمّع يظهر دون تعديل المحرر. النتيجة تُحفظ ما دامت
 /// ملفات المجمّع لم تتغير، كي لا يُشغَّل المفسّر مرة إضافية قبل كل تشغيل وفحص.
 pub fn discover_options(settings: &Settings) -> Result<Vec<CompilerOption>, String> {
@@ -83,7 +83,7 @@ pub fn discover_options(settings: &Settings) -> Result<Vec<CompilerOption>, Stri
             return Ok(options.clone());
         }
     }
-    let output = compiler_command(settings, &[])?
+    let output = compiler_command(settings, &["--help"])?
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("تعذّر تشغيل المجمّع: {e}"))?;

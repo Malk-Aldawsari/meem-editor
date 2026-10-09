@@ -16,11 +16,13 @@ interface HeaderProps {
   onRun: () => void;
   onStop: () => void;
   onSettings: () => void;
+  terminalShown: boolean;
+  onToggleTerminal: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   fileName, dirty, hasProject, isRunning, canFix, fixing, warnings, onFix,
-  onOpenFolder, onNewFile, onSave, onRun, onStop, onSettings,
+  onOpenFolder, onNewFile, onSave, onRun, onStop, onSettings, terminalShown, onToggleTerminal,
 }) => (
   <header className="app-header">
     <button className="btn" onClick={onOpenFolder} data-testid="open-folder">📂 فتح مجلد</button>
@@ -55,6 +57,10 @@ export const Header: React.FC<HeaderProps> = ({
         "لا يوجد ملف محدد"
       )}
     </span>
+    <button
+      className={`btn ${terminalShown ? "" : "btn-quiet"}`} onClick={onToggleTerminal} disabled={!hasProject}
+      title="إظهار الطرفية أو إخفاؤها" data-testid="toggle-terminal"
+    >⌨ الطرفية</button>
     <button className="btn btn-quiet" onClick={onSettings} title="الإعدادات" data-testid="settings">⚙</button>
   </header>
 );
