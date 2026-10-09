@@ -501,12 +501,17 @@ const tests: Test[] = [
     return names.join(" | ");
   }],
 
-  ["شريط الحالة: المفسّر وإصدار llvmlite", async () => {
-    const text = await waitFor("معلومات البيئة", () => {
-      const t = q("env-info")?.textContent ?? "";
-      return t.includes("llvmlite") ? t : null;
+  ["شريط الحالة: المجمّع meem من PATH، إصداره ورقم عقده", async () => {
+    const info = await waitFor("معلومات المجمّع", () => {
+      const el = q("env-info");
+      return el?.getAttribute("data-ok") === "true" ? el : null;
     });
-    check(text.includes(".env"), `المفسّر ليس من .env: ${text}`);
+    const text = info.textContent ?? "";
+    check(/meem \d+\.\d+\.\d+/.test(text) && text.includes("من PATH") && /عقد 1/.test(text) && text.includes("llvmlite"), text);
+    check(!q("meem-problem"), "رسالة مشكلة المجمّع ظاهرة والمجمّع سليم");
+    // المشروع لا يحوي المجمّع: المحرر يعمل بالأمر meem وحده
+    const files = (await invoke<{ name: string }[]>("list_files")).map((f) => f.name);
+    check(!files.some((f) => f.includes("my_compiler")), "ملفات المجمّع في المشروع");
     return text;
   }],
 
@@ -630,13 +635,15 @@ const tests: Test[] = [
       const content = await diskContent(main);
       const result = await invoke<{ summary: { errors: number; warnings: number }; diagnostics: CompilerDiagnostic[] }>(
         "check_code", { name: main, content, others: [] });
-      const problems = buildProblems(main, result.diagnostics, ".م");
+      const problems = buildProblems(main, result.diagnostics, import.meta.env.VITE_E2E_PROJECT as string);
       for (const p of problems) {
-        check(p.file && files.includes(p.file), `${main}: تشخيص في ملف ليس في المشروع: ${p.label}`);
-        for (const r of p.related) check(r.file && files.includes(r.file), `${main}: موضع مرتبط في ملف ليس في المشروع: ${r.label}`);
+        // (ملف خارج المشروع — وحدة قياسية — يُعرض باسمه ولا يُفتح: label يبدأ بـ <stdlib>/)
+        const external = (label: string) => label.startsWith("<");
+        check((p.file && files.includes(p.file)) || external(p.label), `${main}: تشخيص في ملف ليس في المشروع: ${p.label}`);
+        for (const r of p.related) check((r.file && files.includes(r.file)) || external(r.label), `${main}: موضع مرتبط في ملف ليس في المشروع: ${r.label}`);
       }
       // السكربت الخارجي يقارن هذه الأعداد بما يعطيه المجمّع مباشرة على الملفات الأصلية
-      await report(`MULTI ${main.slice("متعدد/".length)} ${result.summary.errors} ${result.summary.warnings} ${[...new Set(problems.map((p) => p.file))].sort().join(",")}`);
+      await report(`MULTI ${main.slice("متعدد/".length)} ${result.summary.errors} ${result.summary.warnings} ${[...new Set(problems.map((p) => p.file).filter(Boolean))].sort().join(",")}`);
     }
     return `${mains.length} ملف قبول`;
   }],
@@ -726,8 +733,9 @@ const tests: Test[] = [
     await setEditorText("استورد ");
     cursorToEnd();
     labels = await completionLabels();
-    for (const name of ["مكتبه", "اسرار", "مشتركة", "ادوات/هندسة"]) check(labels.includes(name), `ناقص بعد استورد: ${name} (${labels})`);
-    check(!labels.includes("1_رئيسي") && !labels.includes("اطبع"), `غير الوحدات بعد استورد: ${labels}`);
+    // من --list-modules: القياسية، وما بجوار الملف، ومكتبات/ المشروع
+    for (const name of ["رياضيات", "مكتبه", "اسرار", "مشتركة"]) check(labels.includes(name), `ناقص بعد استورد: ${name} (${labels})`);
+    check(!labels.includes("اطبع") && !labels.includes("داله"), `غير الوحدات بعد استورد: ${labels}`);
     await setEditorText(main);
   }],
 
@@ -1025,10 +1033,50 @@ const tests: Test[] = [
   }],
 ];
 
+/**
+ * وضع «بلا مجمّع»: المحرر يُشغَّل و meem ليس في PATH. تُعرض خطوات التثبيت، والتحرير يبقى ممكناً؛ ثم مجمّع
+ * زائف بعقد أحدث (يكتبه سكربت الاختبار) يُختار من الإعدادات: رسالة عدم التوافق.
+ */
+async function withoutCompiler(project: string) {
+  const out: string[] = [];
+  try {
+    await hooks().openProject(project);
+    const message = await waitFor("رسالة غياب المجمّع", () => q("meem-problem"), 15000);
+    check(message.textContent!.includes("meem") && message.textContent!.includes("install.py") && message.textContent!.includes("PATH"), message.textContent!);
+    check(q("env-info")!.getAttribute("data-ok") === "false" && q("env-info")!.textContent!.includes("غير موجود"), q("env-info")!.textContent!);
+    await waitFor("قائمة الملفات", () => q("file-ا.م"));
+    await openFile("ا.م");
+    await setEditorText("# التحرير يعمل بلا مجمّع\nاطبع(1)\n");
+    check(editorText().includes("بلا مجمّع"), "التحرير معطّل بلا مجمّع");
+    await sleep(1500);
+    check(!q("problems") || problemsCount()?.join() === "0,0", "فحص بلا مجمّع");
+    await shot("no-meem");
+    out.push("PASS بلا meem في PATH: خطوات التثبيت معروضة، والتحرير يعمل");
+    // مجمّع عقده أحدث مما يدعمه المحرر
+    const settings = await invoke<Record<string, unknown>>("get_settings");
+    await invoke("set_settings", { settings: { ...settings, meem_path: import.meta.env.VITE_E2E_FAKE_MEEM } });
+    (q("meem-problem")!.querySelectorAll("button")[1] as HTMLButtonElement).click();
+    await waitFor("رسالة عدم توافق العقد", () => q("meem-problem")?.textContent?.includes("أحدث من المحرر"), 10000);
+    check(/عقد أدواته 99/.test(q("meem-problem")!.textContent!), q("meem-problem")!.textContent!);
+    await shot("contract-mismatch");
+    out.push("PASS مجمّع بعقد أحدث: رسالة عدم التوافق");
+    // مسار في الإعدادات لا يشير إلى ملف
+    await invoke("set_settings", { settings: { ...settings, meem_path: "/لا/وجود/له/meem" } });
+    (q("meem-problem")!.querySelectorAll("button")[1] as HTMLButtonElement).click();
+    await waitFor("رسالة المسار الخاطئ", () => q("meem-problem")?.textContent?.includes("لا يشير إلى ملف"), 10000);
+    out.push("PASS مسار meem خاطئ في الإعدادات: رسالة واضحة بلا رجوع صامت إلى PATH");
+  } catch (err) {
+    out.push(`FAIL بلا مجمّع — ${(err as Error).message}`);
+  }
+  for (const line of out) await report(line);
+  await report("DONE-NOMEEM");
+}
+
 export async function runScenario() {
   const project = import.meta.env.VITE_E2E_PROJECT as string;
   await waitFor("جاهزية الواجهة", () => (window as unknown as { __mce?: Hooks }).__mce && q("open-folder"));
   await report(`START ${new Date().toISOString()}`);
+  if (import.meta.env.VITE_E2E_MODE === "nomeem") return void (await withoutCompiler(project));
   await hooks().openProject(project);
   await waitFor("تحميل المشروع", () => q("file-ا.م"));
 

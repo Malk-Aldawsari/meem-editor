@@ -1,5 +1,5 @@
 import React from "react";
-import { Problem } from "../language/problems";
+import { Problem, RELATED_LABEL } from "../language/problems";
 
 interface ProblemsPanelProps {
   problems: Problem[];
@@ -38,15 +38,18 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({ problems, activeNa
           {p.related.map((r, j) => (
             <div
               key={j}
-              className={`problem-related ${r.file ? "problem-link" : ""}`}
+              className={`problem-related ${r.file && r.line > 0 ? "problem-link" : ""}`}
               data-testid="problem-related"
               data-file={r.file ?? ""}
               data-line={r.line}
-              onClick={() => r.file && onOpen(r.file, r.line, 1)}
+              data-kind={r.kind}
+              onClick={() => r.file && r.line > 0 && onOpen(r.file, r.line, Math.max(1, r.column))}
             >
-              ↳ <span className="problem-where"><bdi>{r.label}</bdi> <span dir="ltr">{r.line}</span></span> {r.note}
+              ↳ {RELATED_LABEL[r.kind] ?? r.kind}:{" "}
+              <span className="problem-where"><bdi>{r.label}</bdi>{r.line > 0 && <> <span dir="ltr">{r.line}:{r.column}</span></>}</span>
             </div>
           ))}
+          {(p.diag.notes ?? []).map((note, j) => <div key={`n${j}`} className="problem-related">{note}</div>)}
         </div>
       ))}
     </div>

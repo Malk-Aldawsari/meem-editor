@@ -25,8 +25,8 @@ export interface Doc {
 
 export interface Settings {
   project_dir: string | null;
-  compiler_root: string | null;
-  interpreter: string | null;
+  /** مسار الأمر meem؛ null = يُبحث عنه في PATH. */
+  meem_path: string | null;
   /** اختيار المستخدم الصريح لكل خيار تشغيل (--strict ...)؛ ما لم يُذكر يأخذ افتراضه. */
   run_flags: Record<string, boolean>;
   /** وسائط إضافية حرة تُلحق بأمر التشغيل. */
@@ -61,12 +61,20 @@ export interface FixResult {
 }
 
 
+/** المجمّع كما وجده المحرر: أين هو، إصداره، وهل يوافق عقد أدواته المحرر. */
 export interface EnvInfo {
-  interpreter: string;
+  meem: string;
+  /** "settings" من الإعدادات، "path" من PATH. */
   source: string;
-  python_version: string;
-  llvmlite_version: string;
-  compiler_found: boolean;
+  version: string;
+  contract: number | null;
+  supported_contract: number;
+  python: string;
+  llvmlite: string;
+  /** المجمّع موجود وعقده يوافق المحرر. */
+  ok: boolean;
+  /** meem غير موجود أصلاً: تُعرض خطوات التثبيت. */
+  missing: boolean;
   error: string | null;
 }
 

@@ -9,9 +9,8 @@ import { test } from "node:test";
 import { Text } from "@codemirror/state";
 import { toEditorDiagnostics } from "../src/language/diagnostics";
 import { buildProblems } from "../src/language/problems";
-import { COMPILER_ROOT, Tok, check, python, tables, tokenize } from "./helpers";
+import { HAS_PROGRAMS, PROGRAMS, Tok, check, compilerInternals, tables, tokenize } from "./helpers";
 
-const PROGRAMS = join(COMPILER_ROOT, "my_compiler", "tests", "programs");
 
 function sources(path: string): string[] {
   if (!existsSync(path)) return [];
@@ -30,9 +29,11 @@ interface Truth {
 }
 
 function truth(files: string[]): Record<string, Truth> & { unsupported?: string } {
-  const r = spawnSync(python(), [join(process.cwd(), "tests", "ast_truth.py")], {
-    cwd: COMPILER_ROOT, input: files.join("\n"), encoding: "utf-8", maxBuffer: 256 * 1024 * 1024,
-    env: { ...process.env, PYTHONUTF8: "1", PYTHONPATH: COMPILER_ROOT, PYTHONDONTWRITEBYTECODE: "1" },
+  const internals = compilerInternals();
+  if (!internals) return { unsupported: "مشغّل meem ليس بصيغة install.py، فلا يُعرف مكان حزمة المجمّع" } as never;
+  const r = spawnSync(internals.python, [join(process.cwd(), "tests", "ast_truth.py")], {
+    input: files.join("\n"), encoding: "utf-8", maxBuffer: 256 * 1024 * 1024,
+    env: { ...process.env, PYTHONUTF8: "1", PYTHONPATH: internals.lib, PYTHONDONTWRITEBYTECODE: "1" },
   });
   if (r.status !== 0) return { unsupported: (r.stderr || "تعذّر تشغيل ast_truth.py").trim().split("\n").pop()! } as never;
   return JSON.parse(r.stdout);
@@ -119,15 +120,17 @@ function diagnosticProblems(file: string, source: string): { errors: number; war
     }
     return docs.get(name) ?? null;
   };
-  for (const p of buildProblems(main, result.diagnostics, tables().info.file_extension ?? ".م")) {
+  for (const p of buildProblems(main, result.diagnostics, dirname(file))) {
     const d = p.diag;
     const where = `${p.label}:${d.line}:${d.column} ${d.message}`;
     const doc = p.file ? docOf(p.file) : null;
+    if (!doc && d.path && !d.path.startsWith(dirname(file))) continue;       // وحدة قياسية أو ملف من خارج مجلد البرنامج
     if (!doc) {
       problems.push(`تشخيص في ملف لا يُعثر عليه: ${where}`);
       continue;
     }
     for (const r of p.related) {
+      if (r.line === 0 || r.file === null) continue;               // يشير إلى ملف لا إلى سطر، أو إلى وحدة قياسية خارج المجلد
       const other = r.file ? docOf(r.file) : null;
       if (!other || r.line < 1 || r.line > other.lines) problems.push(`موضع مرتبط لا يُعثر عليه (${r.label}، سطر ${r.line}): ${where}`);
     }
@@ -152,9 +155,9 @@ function diagnosticProblems(file: string, source: string): { errors: number; war
   return { errors: result.summary.errors, warnings: result.summary.warnings, problems };
 }
 
-test("الملفات المرجعية: لا تلوين خاطئ ولا تشخيص في غير موضعه", () => {
+test("الملفات المرجعية: لا تلوين خاطئ ولا تشخيص في غير موضعه", { skip: !HAS_PROGRAMS && !process.env.MIM_CORPUS }, () => {
   const extra = (process.env.MIM_CORPUS ?? "").split(":").filter(Boolean);
-  const files = [...sources(PROGRAMS), ...extra.flatMap(sources)];
+  const files = [...(HAS_PROGRAMS ? sources(PROGRAMS) : []), ...extra.flatMap(sources)];
   assert.ok(files.length > 0, `لا ملفات مرجعية في ${PROGRAMS}`);
   const truths = truth(files);
   const report: Record<string, unknown>[] = [];

@@ -1,36 +1,44 @@
 // أدوات مشتركة للاختبارات: وصف اللغة من المجمّع الحقيقي، وتقطيع نص بمحلل المحرر.
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 import { LanguageInfo, LanguageTables, buildTables } from "../src/language/info";
 import { StringStream } from "@codemirror/language";
 import { buildMode } from "../src/language/mode";
 import { CheckResult } from "../src/language/diagnostics";
 
-/** المجلد الذي يحتوي حزمة my_compiler (الافتراضي: المجلد الأب للمحرر). */
-export const COMPILER_ROOT = resolve(process.env.MIM_COMPILER_ROOT ?? join(process.cwd(), ".."));
+/** الأمر meem الذي تُجرى عليه الاختبارات (يحدده tests/run.mjs). */
+export const MEEM = process.env.MIM_MEEM ?? "meem";
+/** البرامج المرجعية في مصدر المجمّع (tests/programs)، إن توفّر المصدر؛ وإلا تُتخطى الاختبارات التي تحتاجها. */
+export const PROGRAMS = process.env.MIM_PROGRAMS ?? "";
+export const HAS_PROGRAMS = PROGRAMS !== "" && existsSync(PROGRAMS);
 
-export function python(): string {
-  if (process.env.MIM_PYTHON) return process.env.MIM_PYTHON;
-  const venv = join(COMPILER_ROOT, ".env", "bin", "python");
-  return existsSync(venv) ? venv : "python3";
-}
-
-const ENV = { ...process.env, PYTHONUTF8: "1", PYTHONPATH: COMPILER_ROOT, PYTHONDONTWRITEBYTECODE: "1" };
+const ENV = { ...process.env, PYTHONUTF8: "1", PYTHONDONTWRITEBYTECODE: "1" };
 
 /** يشغّل المجمّع ويرجع مخرجاته ورمز خروجه (لا يرمي عند رمز خروج غير صفري). */
-export function compiler(args: string[], input = "", cwd = COMPILER_ROOT) {
-  const r = spawnSync(python(), ["-m", "my_compiler.main", ...args], { cwd, env: ENV, input, encoding: "utf-8" });
+export function compiler(args: string[], input = "", cwd = process.cwd()) {
+  const r = spawnSync(MEEM, args, { cwd, env: ENV, input, encoding: "utf-8" });
   return { code: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+}
+
+/**
+ * مفسّر بايثون ومجلد حزمة المجمّع المثبَّت، من مشغّل meem نفسه (لمقارنة التلوين برموز المجمّع الداخلية).
+ * null إن لم يكن المشغّل بالصيغة التي يكتبها install.py.
+ */
+export function compilerInternals(): { python: string; lib: string } | null {
+  try {
+    const launcher = readFileSync(MEEM, "utf-8");
+    const python = /^#!(.+)$/m.exec(launcher)?.[1].trim();
+    const lib = /sys\.path\.insert\(0, '([^']+)'\)/.exec(launcher)?.[1];
+    return python && lib ? { python, lib } : null;
+  } catch {
+    return null;
+  }
 }
 
 let cached: LanguageTables | null = null;
 
 export function languageInfo(): LanguageInfo {
-  const out = execFileSync(python(), ["-m", "my_compiler.main", "--list-keywords", "--json"], {
-    cwd: COMPILER_ROOT, env: ENV, encoding: "utf-8",
-  });
-  return JSON.parse(out) as LanguageInfo;
+  return JSON.parse(execFileSync(MEEM, ["--list-keywords", "--json"], { env: ENV, encoding: "utf-8" })) as LanguageInfo;
 }
 
 export function tables(): LanguageTables {

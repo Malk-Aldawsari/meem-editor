@@ -84,7 +84,10 @@ function decorate(text: string, decor: Decor, keyBase: string): React.ReactNode 
   type Mark = { from: number; to: number; node: (s: string, k: string) => React.ReactNode };
   const marks: Mark[] = [];
   if (decor.onLink) {
-    for (const loc of findLocations(text, decor.extension, true)) {
+    // «سطر N» بلا عمود يُقبل فقط في أسطر تقرير الذاكرة (مسافة بادئة ثم «سطر N:» أو «ملف.م، سطر N:»):
+    // الطرفية لا تفرّق مخرجات البرنامج عن رسائل المجمّع، وبرنامج المستخدم قد يطبع «سطر 1»
+    const loose = /^\s+(?:\S+[،,] )?سطر \d+: /.test(text);
+    for (const loc of findLocations(text, decor.extension, loose)) {
       marks.push({
         from: loc.index, to: loc.index + loc.length,
         node: (s, k) => (

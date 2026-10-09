@@ -15,13 +15,28 @@ export interface CompilerDiagnostic {
   notes: string[];
   /** نص السطر كما رآه المجمّع (في مخرجات --check --json الحديثة). */
   source_line?: string | null;
-  /** الملف الذي فيه التشخيص (نسخة 2): اسم الملف الرئيسي، أو مسار المستورَد نسبةً إلى مجلده. */
+  /** اسم الملف للعرض (نسخة 2)، ومساره الكامل الذي تعتمد عليه المطابقة مع الملفات المفتوحة. */
   file?: string | null;
+  path?: string | null;
+  /** تحذير استشاري: يبقى تحذيراً مع --strict. */
+  advisory?: boolean;
+  /** مواضع مرتبطة منظَّمة (عقد الأدوات): kind = origin، imported_from، first_definition ... */
+  related?: { kind: string; file: string; path: string | null; line: number; column: number }[];
   /** علامة مشتقة يضعها المحرر على سطر كامل (موضع مرتبط بتشخيص في ملف آخر). */
   wholeLine?: boolean;
 }
 
+export interface ProgramFile { file: string; path: string | null; standard: boolean; main: boolean }
+export interface ProgramImport {
+  target: string; quoted: boolean; alias: string; module: string; line: number; column: number;
+  file: string; path: string | null; standard: boolean;
+}
+
 export interface CheckResult {
+  /** المسار الكامل للملف المفحوص، وما يستورده مباشرة، وكل ملفات البرنامج (فارغتان إن فشل التحميل). */
+  path?: string | null;
+  imports?: ProgramImport[];
+  files?: ProgramFile[];
   ok: boolean;
   summary: { errors: number; warnings: number };
   diagnostics: CompilerDiagnostic[];

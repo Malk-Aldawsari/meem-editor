@@ -4,7 +4,6 @@
 mod files;
 mod language;
 mod options;
-mod overlay;
 mod settings;
 mod terminal;
 
@@ -18,8 +17,6 @@ use settings::Settings;
 /// الحالة المشتركة بين أوامر الواجهة.
 pub struct AppState {
     pub settings: Mutex<Settings>,
-    /// نسخة الظل المؤقتة لملفات المشروع (للفحص مع المحتوى غير المحفوظ).
-    pub overlay: Mutex<overlay::Overlay>,
     /// تجربة الطرفية (spike): الطرفيات المفتوحة.
     pub terminals: terminal::Terminals,
     /// هل في الواجهة تعديلات غير محفوظة؟ (تحدّثها الواجهة؛ تُفحص عند طلب إغلاق النافذة)
@@ -58,7 +55,6 @@ fn main() {
             let loaded = settings::load(app.handle());
             app.manage(AppState {
                 settings: Mutex::new(loaded),
-                overlay: Mutex::new(overlay::Overlay::default()),
                 terminals: terminal::Terminals::default(),
                 dirty: AtomicBool::new(false),
                 allow_close: AtomicBool::new(false),
@@ -109,8 +105,7 @@ fn main() {
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
-            // لا نترك برنامج المستخدم يتيماً بعد إغلاق المحرر
-            app_handle.state::<AppState>().overlay.lock().unwrap().clear();
+            // لا نترك صدفة ولا برنامجاً يتيماً بعد إغلاق المحرر
             app_handle.state::<AppState>().terminals.kill_all();
         }
     });

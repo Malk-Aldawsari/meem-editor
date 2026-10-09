@@ -12,8 +12,7 @@ import {
 } from "./types";
 import { EMPTY_LANGUAGE, LanguageInfo, LanguageTables, buildTables } from "./language/info";
 import { CheckResult, CompilerDiagnostic } from "./language/diagnostics";
-import { Problem, buildProblems, countProblems, dirOf, markersFor, mergeProblems, resolvePath } from "./language/problems";
-import { buildOutline } from "./language/outline";
+import { Problem, buildProblems, countProblems, dirOf, markersFor, mergeProblems, projectName, resolvePath } from "./language/problems";
 import { ModuleCandidate, ModuleInfo, ModuleServices } from "./language/assist";
 import { ProblemsPanel } from "./components/ProblemsPanel";
 import { DEFAULT_TERMINAL_FONT, DEFAULT_TERMINAL_FONT_SIZE, TerminalPanel, TerminalPanelHandle } from "./terminal/TerminalPanel";
@@ -102,10 +101,16 @@ export default function App() {
   // وصف اللغة يُطلب من المجمّع مع معلومات البيئة: عند الإقلاع وعند تغيير المشروع أو المفسّر
   const refreshEnv = useCallback(async () => {
     setEnv(null);
+    let found: EnvInfo | null = null;
     try {
-      setEnv(await invoke<EnvInfo>("env_info"));
+      found = await invoke<EnvInfo>("env_info");
+      setEnv(found);
     } catch (err) {
       fail(err);
+    }
+    if (!found?.ok) {
+      setTables(EMPTY_TABLES);          // بلا مجمّع متوافق: تحرير نصي فقط، والرسالة في الشريط تشرح
+      return;
     }
     try {
       setTables(buildTables(await invoke<LanguageInfo>("language_info")));
@@ -252,7 +257,7 @@ export default function App() {
       }
       // التشغيل يقرأ الملفات المستوردة من القرص: ما لم يُحفظ منها لا يراه البرنامج
       const unsaved = unsavedExcept(name).map((d) => d.name);
-      setNotice(unsaved.length ? `ملفات مفتوحة فيها تعديلات غير محفوظة لا يراها التشغيل: ${unsaved.join("، ")}` : null);
+      if (unsaved.length) setInfo(`⚠ ملفات مفتوحة فيها تعديلات غير محفوظة لا يراها التشغيل: ${unsaved.join("، ")}`);
       setMainFile(name);
       const terminal = await terminalRef.current!.runCommand(words.join(" "), "تشغيل");
       const started = Date.now();
@@ -402,7 +407,7 @@ export default function App() {
       availableModules: () => {
         const name = activeRef.current;
         if (!name) return Promise.resolve([]);
-        return cached(`list\u0000${name}`, () => invoke<ModuleCandidate[]>("available_modules", { name }));
+        return cached(`list\u0000${name}`, () => invoke<{ modules: ModuleCandidate[] }>("available_modules", { name }).then((r) => r.modules ?? []));
       },
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -412,13 +417,6 @@ export default function App() {
   const unsavedExcept = (except: string) =>
     Object.values(docsRef.current).filter((d) => d.name !== except && isDirty(d)).map((d) => ({ name: d.name, content: d.content }));
 
-  /** هل يستورد نص الملف main الملفَ target مباشرة؟ (من أسطر الاستيراد، بلا تتبّع ما تستورده الوحدات.) */
-  const importsDirectly = (main: string, source: string, target: string) =>
-    buildOutline(source, tables).imports.some((imp) => {
-      const path = imp.spec.endsWith(extension) ? imp.spec : imp.spec + extension;
-      return resolvePath(dirOf(main), path) === target || path.slice(path.lastIndexOf("/") + 1) === target.slice(target.lastIndexOf("/") + 1);
-    });
-
   useEffect(() => {
     if (!checkName || !supportsCheck) return;
     const seq = ++checkSeq.current;
@@ -427,18 +425,21 @@ export default function App() {
         const result = await invoke<CheckResult>("check_code", {
           name: checkName, content: checkContent, others: unsavedExcept(checkName),
         });
-        let items = buildProblems(checkName, result.diagnostics, extension);
+        const projectDir = settingsRef.current?.project_dir ?? "";
+        let items = buildProblems(checkName, result.diagnostics, projectDir);
         // هذا الملف جزء من برنامج ملفه الرئيسي غيره (آخر ما شُغّل، أو ملف ظهر في فحصه تشخيص يخص هذا
         // الملف): يُفحص البرنامج كله بالمحتوى الحالي، فتُرى فيه أخطاؤه هناك وأثر تعديله على البرنامج.
         const context = [contextOf.current.get(checkName), mainFile].filter((m): m is string => Boolean(m) && m !== checkName);
         for (const main of new Set(context)) try {
           const open = docsRef.current[main];
-          const source = open ? open.content : (await invoke<LoadedFile>("read_file", { name: main })).content;
-          const whole = buildProblems(main, (await invoke<CheckResult>("check_code", {
+          const program = await invoke<CheckResult>("check_code", {
             name: main, content: open ? open.content : null, others: unsavedExcept(main),
-          })).diagnostics, extension);
+          });
+          const whole = buildProblems(main, program.diagnostics, projectDir);
+          // هل هذا الملف من ملفات ذلك البرنامج؟ قائمة files من المجمّع (مباشرة وغير مباشرة)، أو ذُكر في تشخيص
+          const part = (program.files ?? []).some((f) => projectName(projectDir, f.path) === checkName);
           const mentions = whole.some((p) => p.file === checkName || p.related.some((r) => r.file === checkName));
-          if (mentions || importsDirectly(main, source, checkName)) items = mergeProblems(items, whole);
+          if (part || mentions) items = mergeProblems(items, whole);
           else if (contextOf.current.get(checkName) === main) contextOf.current.delete(checkName);
         } catch (err) {
           console.warn(`تعذّر فحص الملف الرئيسي ${main}:`, err);      // حُذف أو تعذّرت قراءته: يكفي فحص الملف نفسه
@@ -595,6 +596,14 @@ export default function App() {
             <div className="notice" data-testid="notice">
               <span>{notice}</span>
               <button className="terminal-close" onClick={() => setNotice(null)}>✕</button>
+            </div>
+          )}
+
+          {env?.error && (
+            <div className="notice notice-setup" data-testid="meem-problem">
+              <span>{env.error}</span>
+              <button className="btn btn-quiet" onClick={() => setModal({ type: "settings" })}>⚙ الإعدادات</button>
+              <button className="btn btn-quiet" onClick={() => void refreshEnv()} title="أعد البحث عن المجمّع">↻ أعد المحاولة</button>
             </div>
           )}
 
@@ -859,7 +868,7 @@ interface SettingsModalProps {
 }
 
 function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: SettingsModalProps) {
-  const [interpreter, setInterpreter] = useState(settings.interpreter ?? "");
+  const [meemPath, setMeemPath] = useState(settings.meem_path ?? "");
   const [profile, setProfile] = useState(settings.run_profile === "final" ? "final" : "dev");
   const [flags, setFlags] = useState<Record<string, boolean>>(settings.run_flags ?? {});
   const [extraArgs, setExtraArgs] = useState(settings.extra_args ?? "");
@@ -889,7 +898,7 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
         {
           label: "حفظ", kind: "primary", testId: "settings-save", 
           onClick: () => onSave({
-            ...settings, interpreter: interpreter.trim() || null,
+            ...settings, meem_path: meemPath.trim() || null,
             run_profile: profile, run_flags: flags, extra_args: extraArgs.trim(),
             shell: shell.trim() || null, terminal_font: terminalFont.trim() || null,
             terminal_font_size: Math.min(40, Math.max(0, Math.round(Number(terminalSize)) || 0)),
@@ -960,14 +969,13 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
       </div>
       <p className="field-hint">الطرفية تحتاج خطاً ثابت العرض فيه حروف عربية بعرض الخلية نفسه، مثل DejaVu Sans Mono.</p>
 
-      <label className="field-label" htmlFor="set-python">مفسّر بايثون (اتركه فارغاً للاكتشاف التلقائي):</label>
+      <label className="field-label" htmlFor="set-meem">مسار المجمّع meem (فارغ = يُبحث عنه في PATH):</label>
       <input
-        id="set-python" className="field-input" dir="ltr" value={interpreter}
-        onChange={(e) => setInterpreter(e.target.value)}
-        placeholder={env?.interpreter || "‎.env ثم python3 ثم python"}
+        id="set-meem" className="field-input" dir="ltr" value={meemPath} data-testid="settings-meem"
+        onChange={(e) => setMeemPath(e.target.value)} placeholder={env?.meem || "meem"}
       />
       <p className="field-hint">
-        التلقائي: بايثون البيئة ‎.env‎ داخل المشروع إن وُجدت، وإلا python3 أو python من PATH.
+        {env?.ok ? `المستعمل الآن: meem ${env.version} (عقد الأدوات ${env.contract})` : "المحرر يحتاج المجمّع مثبّتاً كأمر مستقل؛ خطوات التثبيت في docs/cli.md بمجلد المجمّع."}
       </p>
     </Modal>
   );

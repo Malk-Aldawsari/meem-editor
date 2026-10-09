@@ -478,3 +478,7 @@ select.field-input {
 .status-finished { background-color: #57606a; }
 .status-failed { background-color: #b23b3b; }
 .preset-text { width: 100%; min-height: 120px; box-sizing: border-box; }
+
+/* المجمّع غير موجود أو عقده لا يوافق المحرر: خطوات واضحة، ثابتة حتى تُحل */
+.notice-setup { background-color: #3a2d0c; color: #f6dfa4; align-items: flex-start; }
+.notice-setup span { white-space: pre-wrap; flex: 1; direction: rtl; unicode-bidi: plaintext; }

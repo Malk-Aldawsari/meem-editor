@@ -227,6 +227,11 @@ test("اسم الوحدة قبل النقطة له فئته، وعضوها دا�
 test("الكلمات السياقية: مفتاحية في صيغتها فقط، واسم عادي في غيرها", () => {
   const t = tables();
   assert.ok(t.importWords.size >= 1 && t.aliasWords.size >= 1 && t.modifierWords.size >= 1 && t.globalWords.size >= 1, "أدوار كلمات التصريح");
+  // الأدوار من حقل role في وصف المجمّع، وكل كلمة سياقية عنده لها دور يعرفه المحرر
+  for (const kw of t.info.keywords) {
+    assert.ok(kw.role, `كلمة بلا دور: ${kw.word}`);
+    if (kw.contextual) assert.ok(t.aliasWords.has(kw.word) || t.modifierWords.has(kw.word) || t.globalWords.has(kw.word), `سياقية بدور لا يعرفه المحرر: ${kw.word} (${kw.role})`);
+  }
   for (const imp of t.importWords) {
     for (const alias of t.aliasWords) {
       assert.deepEqual(kinds(`${imp} مكتبه ${alias} م`).map((k) => k.split(":")[1]), ["Keyword", "Module", "Keyword", "Module"]);
@@ -252,8 +257,14 @@ test("الكلمات السياقية: مفتاحية في صيغتها فقط،
 test("تصريح دالة خارجية: كلمة تعريف قبل كلمة تعريف، و«باسم» قبل نص", () => {
   // الصيغة من وصف المجمّع نفسه إن وُجدت (كلمة تعريف في مثالها كلمة تعريف أخرى)
   const t = tables();
-  const outer = t.info.keywords.find((k) => k.kind === "definition" && k.description.split(/\s+/).some((w) => w !== k.word && t.definitionWords.has(w)));
-  if (!outer) return;
+  const outer = t.info.keywords.find((k) => k.role === "extern_declaration")!;
+  assert.ok(outer && !outer.contextual, "خارجي كلمة محجوزة بدورها من عقد الأدوات");
+  // أنواع تواقيع «خارجي» أنواع داخل التوقيع، وأسماء عادية خارجه؛ و«مؤشر_خام» نوع لغة
+  const externOnly = [...t.externTypes.keys()].find((w) => !t.types.has(w))!;
+  assert.deepEqual(kinds(`${outer.word} داله ف(س ${externOnly}) ${externOnly}`).filter((k) => k.startsWith(externOnly)), [`${externOnly}:Type`, `${externOnly}:Type`]);
+  assert.equal(kindOf(`اطبع(${externOnly})`, externOnly), "Variable");
+  assert.equal(kindOf(`اطبع(${outer.word})`, outer.word), "Keyword", "محجوزة: لا تصلح اسماً");
+  assert.ok(t.types.has("مؤشر_خام") === t.info.types.some((x) => x.word === "مؤشر_خام"));
   const alias = [...t.aliasWords][0];
   assert.deepEqual(kinds(`${outer.word} "m" داله جذر(س كسر) كسر ${alias} "sqrt"`), [
     `${outer.word}:Keyword`, '"m":String', "داله:Keyword", "جذر:Definition", "(:Punctuation", "س:Variable", "كسر:Type",

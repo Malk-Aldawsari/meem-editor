@@ -15,6 +15,7 @@ while [ $SECONDS -lt $deadline ]; do
       case "$line" in
         "START "*) sleep 0.3; xwin resize 1340 730 >> "$OUT" 2>&1 ;;
         "SHOT "*) shot "${line#SHOT }" ;;
+        "DONE-NOMEEM") sleep 1; xwin close >> "$OUT" 2>&1; echo FINISHED >> "$OUT"; exit 0 ;;
         "RESIZE "*) xwin resize ${line#RESIZE } >> "$OUT" 2>&1 ;;
         "XKEY "*) /usr/bin/python3 "$HERE/xinput.py" key "${line#XKEY }" >> "$OUT" 2>&1 ;;
         "XDRAG "*) /usr/bin/python3 "$HERE/xinput.py" drag ${line#XDRAG } >> "$OUT" 2>&1 ;;

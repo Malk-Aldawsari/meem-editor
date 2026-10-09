@@ -18,11 +18,7 @@ function shortPath(path: string, parts: number): string {
   return pieces.length <= parts ? path : "…/" + pieces.slice(-parts).join("/");
 }
 
-const SOURCE_LABEL: Record<string, string> = {
-  env: "بيئة .env",
-  path: "من PATH",
-  custom: "من الإعدادات",
-};
+const SOURCE_LABEL: Record<string, string> = { path: "من PATH", settings: "من الإعدادات" };
 
 export const StatusBar: React.FC<StatusBarProps> = ({ projectDir, env, status, problems, mainFile, onToggleProblems }) => (
   <footer className="status-bar" data-testid="status-bar">
@@ -42,13 +38,13 @@ export const StatusBar: React.FC<StatusBarProps> = ({ projectDir, env, status, p
     {env === null ? (
       <span className="status-item">…</span>
     ) : env.error ? (
-      <span className="status-item status-env-error" data-testid="env-info" title={env.interpreter}>
-        ⚠ {env.error}
+      <span className="status-item status-env-error" data-testid="env-info" data-ok="false" title={env.error}>
+        ⚠ {env.missing ? "مجمّع ميم (meem) غير موجود" : env.error.split("\n")[0]}
       </span>
     ) : (
-      <span className="status-item" data-testid="env-info" title={env.interpreter}>
-        🐍 <span dir="ltr">{shortPath(env.interpreter, 3)}</span> ({SOURCE_LABEL[env.source] ?? env.source}) ·
-        Python {env.python_version} · llvmlite {env.llvmlite_version}
+      <span className="status-item" data-testid="env-info" data-ok="true" title={env.meem}>
+        <span dir="ltr">meem {env.version}</span> ({SOURCE_LABEL[env.source] ?? env.source}) · عقد {env.contract} ·
+        Python {env.python} · llvmlite {env.llvmlite}
       </span>
     )}
   </footer>
