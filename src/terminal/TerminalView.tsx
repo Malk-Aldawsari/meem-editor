@@ -1,9 +1,11 @@
-// عرض طرفية واحدة بعناصر نص عادية: كل سطر div، وكل مقطع بالسمات نفسها span بعرض خلاياه؛ فالمتصفح هو من
-// يصل الحروف العربية ويرتّب الاتجاه (BiDi). لا canvas. حالة الشاشة تأتي جاهزة من الخلفية (alacritty_terminal).
+// عرض طرفية واحدة بعناصر نص عادية: كل سطر div ومقاطعه span؛ فالمتصفح هو من يصل الحروف العربية ويرتّب
+// الاتجاه (BiDi). لا canvas. حالة الشاشة تأتي جاهزة من الخلفية (alacritty_terminal).
+// للشاشة العادية وضع واحد «يميني»: كل سطر فقرة يمين-يسار (FlowRow). الشاشة البديلة (vim, htop) شبكة يسارية (GridRow).
 import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { findLocations } from "../language/diagnostics";
+import { Piece, isPlainLtr, layoutRow } from "./bidi";
 import { encodeMouse, keyToBytes } from "./keys";
 
 export interface Run { c: number; w: number; t: string; o?: number[]; fg?: string; bg?: string; a?: string }
@@ -39,8 +41,6 @@ function cssColor(c: string | undefined, fallback: string): string {
   return `rgb(${g},${g},${g})`;
 }
 
-const RTL = /[֐-ࣿיִ-﷿ﹰ-﻿]/;
-const STRONG = /[A-Za-z֐-ࣿיִ-﷿ﹰ-﻿]/;
 const WIDE = /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]|[\uD83C-\uD83E][\uDC00-\uDFFF]/;
 const RLM = "‏";
 const NBSP = " ";
@@ -78,10 +78,10 @@ function cellRange(run: Run, cell: number): [number, number] {
 export type LinkHandler = (file: string | null, line: number, column: number) => void;
 
 interface Decor { extension: string; onLink?: LinkHandler; search: string }
+interface Mark { from: number; to: number; node: (s: string, k: string) => React.ReactNode }
 
-/** نص مقطع مع روابط مواضع الكود («ملف.م:4:6»، «ملف.م، سطر 3»، «سطر 4:6») وتمييز نص البحث. */
-function decorate(text: string, decor: Decor, keyBase: string): React.ReactNode {
-  type Mark = { from: number; to: number; node: (s: string, k: string) => React.ReactNode };
+/** علامات سطر كامل: روابط مواضع الكود («ملف.م:4:6»، «ملف.م، سطر 3»، «سطر 4:6») ونتائج البحث، بمواضعها في نص السطر. */
+function findMarks(text: string, decor: Decor): Mark[] {
   const marks: Mark[] = [];
   if (decor.onLink) {
     // «سطر N» بلا عمود يُقبل فقط في أسطر تقرير الذاكرة (مسافة بادئة ثم «سطر N:» أو «ملف.م، سطر N:»):
@@ -109,66 +109,200 @@ function decorate(text: string, decor: Decor, keyBase: string): React.ReactNode 
       }
     }
   }
-  if (marks.length === 0) return text;
-  marks.sort((a, b) => a.from - b.from);
+  return marks.sort((a, b) => a.from - b.from);
+}
+
+/** الجزء [from, to) من نص السطر بعلاماته (العلامة التي تقطعها حدود القطع تُرسم أجزاءً بالسلوك نفسه). */
+function slice(row: string, from: number, to: number, marks: Mark[], keyBase: string): React.ReactNode {
+  if (to <= from) return null;
+  const hit = marks.filter((m) => m.from < to && m.to > from);
+  if (hit.length === 0) return row.slice(from, to);
   const out: React.ReactNode[] = [];
-  let last = 0;
-  marks.forEach((m, i) => {
-    if (m.from < last) return;
-    if (m.from > last) out.push(text.slice(last, m.from));
-    out.push(m.node(text.slice(m.from, m.to), `${keyBase}-${i}`));
-    last = m.to;
+  let last = from;
+  hit.forEach((m, i) => {
+    const a = Math.max(m.from, last);
+    const b = Math.min(m.to, to);
+    if (b <= a) return;
+    if (a > last) out.push(row.slice(last, a));
+    out.push(m.node(row.slice(a, b), `${keyBase}-${i}`));
+    last = b;
   });
-  if (last < text.length) out.push(text.slice(last));
+  if (last < to) out.push(row.slice(last, to));
+  return out;
+}
+
+/** تخطيط السطر (نصه، بدايات مقاطعه، قطعه) محسوباً مرة لكل سطر: السطر الذي لم يتغير يحتفظ بهويته. */
+interface RowLayout { text: string; starts: number[]; end: number; pieces: Piece[]; plain: boolean; blank: boolean }
+const EMPTY_LAYOUT: RowLayout = { text: "", starts: [], end: 0, pieces: [], plain: false, blank: true };
+const layouts = new WeakMap<Line, RowLayout>();
+function rowLayout(line: Line | undefined): RowLayout {
+  if (!line || line.runs.length === 0) return EMPTY_LAYOUT;
+  let layout = layouts.get(line);
+  if (!layout) {
+    const texts = line.runs.map((r) => r.t);
+    const starts: number[] = [];
+    let at = 0;
+    for (const t of texts) { starts.push(at); at += t.length; }
+    const lastRun = line.runs[line.runs.length - 1];
+    const pieces = layoutRow(texts);
+    const text = texts.join("");
+    layout = { text, starts, end: lastRun.c + lastRun.w, pieces, plain: isPlainLtr(pieces), blank: text.trim() === "" };
+    layouts.set(line, layout);
+  }
+  return layout;
+}
+
+/**
+ * عرض كتلة كل سطر يساري خالص (بالخلايا): الأسطر اليسارية المتتالية (ناتج ls -l، جدول، شيفرة) تُرصّ كتلة واحدة
+ * بعرض أطولها ثم تُحاذى الكتلة إلى اليمين، فتبقى أعمدتها متحاذية. الأسطر الفارغة لا تقطع الكتلة. 0 = ليس يسارياً خالصاً.
+ */
+export function blockWidths(lines: (Line | undefined)[], cursorRow: number, cursorCol: number): number[] {
+  const out = new Array<number>(lines.length).fill(0);
+  let members: number[] = [];
+  let width = 0;
+  const close = () => {
+    for (const y of members) out[y] = width;
+    members = [];
+    width = 0;
+  };
+  lines.forEach((line, y) => {
+    const layout = rowLayout(line);
+    if (layout.blank) return;
+    if (!layout.plain) return close();
+    members.push(y);
+    width = Math.max(width, y === cursorRow ? Math.max(layout.end, cursorCol + 1) : layout.end);
+  });
+  close();
   return out;
 }
 
 interface RowProps {
   line: Line | undefined; cursor: number | null; cw: number; height: number;
-  /** الشاشة البديلة (vim, htop): الاتجاه الأساسي يسار-يمين دائماً، كي لا ينقلب تخطيط برنامج يرسم الشاشة كلها. */
+  /** الشاشة البديلة (vim, htop): شبكة يسارية دائماً، كي لا ينقلب تخطيط برنامج يرسم الشاشة كلها. */
   grid: boolean;
+  /** عرض كتلة السطر اليساري الخالص بالخلايا (0 لغيره). */
+  block: number;
   decor: Decor;
 }
 
-/**
- * سطر واحد. كل مقطع صندوق inline-block بعرض خلاياه (فتبقى الأعمدة بعده في مواضعها)، واتجاه نصه
- * dir="auto": المتصفح يرتّب ما بداخله. المؤشر span حول حرف خليته، فيظهر حيث يضع المتصفح ذلك الحرف.
- */
-const Row = memo(({ line, cursor, cw, height, grid, decor }: RowProps) => {
+const CURSOR = <span className="tcur">{NBSP}</span>;
+
+/** الخانة التي تحت المؤشر: مداها في نص السطر، أو null إن كان المؤشر بعد آخر النص. */
+function cursorRange(runs: Run[], starts: number[], cursor: number | null): [number, number] | null {
+  if (cursor === null) return null;
+  for (let i = 0; i < runs.length; i++) {
+    const run = runs[i];
+    if (cursor < run.c || cursor >= run.c + run.w) continue;
+    const [from, to] = cellRange(run, cursor - run.c);
+    return to > from ? [starts[i] + from, starts[i] + to] : null;
+  }
+  return null;
+}
+
+/** سطر من الشاشة البديلة: كل مقطع صندوق inline-block بعرض خلاياه، يساري الاتجاه، فتبقى الأعمدة في مواضعها. */
+function GridRow({ line, cursor, cw, height, decor }: RowProps) {
   const runs = line?.runs ?? [];
-  const end = runs.length ? runs[runs.length - 1].c + runs[runs.length - 1].w : 0;
-  const last = runs[runs.length - 1];
-  // المؤشر بعد آخر النص وقبله حرف عربي، أو المقطع الأخير كله يمين-يسار (سطر ينتظر إدخالاً مثل «ما اسمك؟ »):
-  // يُلحق بالمقطع بين علامتي RLM، فيرسمه المتصفح حيث سيظهر الحرف العربي التالي (يسار النص) لا في الخلية الفارغة يمينه.
-  const gap = cursor !== null ? cursor - end : 0;
-  const rtlRun = last !== undefined && RTL.test((STRONG.exec(last.t) ?? [""])[0]);
-  const attach = cursor !== null && last !== undefined && !grid &&
-    ((gap === 0 && RTL.test(last.t.slice(-1))) || (gap >= 0 && gap <= 2 && rtlRun));
+  const { text, starts, end } = rowLayout(line);
+  const marks = findMarks(text, decor);
+  const at = cursorRange(runs, starts, cursor);
   return (
     <div className="trow" style={{ height, lineHeight: `${height}px` }}>
       {runs.map((run, i) => {
-        const inside = cursor !== null && cursor >= run.c && cursor < run.c + run.w;
-        const tail = attach && i === runs.length - 1;
-        let content: React.ReactNode;
-        if (inside) {
-          const [from, to] = cellRange(run, cursor - run.c);
-          content = <>{decorate(run.t.slice(0, from), decor, "a")}<span className="tcur">{run.t.slice(from, to) || NBSP}</span>{decorate(run.t.slice(to), decor, "b")}</>;
-        } else if (tail) {
-          content = <>{decorate(run.t, decor, "a")}{" ".repeat(gap)}{RLM}<span className="tcur">{NBSP}</span>{RLM}</>;
-        } else {
-          content = decorate(run.t, decor, "a");
-        }
-        return <span key={i} className="trun" dir={grid ? "ltr" : "auto"} style={runStyle(run, cw, tail ? gap + 1 : 0)}>{content}</span>;
+        const from = starts[i];
+        const to = from + run.t.length;
+        const inside = at !== null && at[0] >= from && at[0] < to;
+        return (
+          <span key={i} className="trun" dir="ltr" style={runStyle(run, cw)}>
+            {inside
+              ? <>{slice(text, from, at[0], marks, "a")}<span className="tcur">{text.slice(at[0], at[1])}</span>{slice(text, at[1], to, marks, "b")}</>
+              : slice(text, from, to, marks, "a")}
+          </span>
+        );
       })}
-      {cursor !== null && cursor >= end && !attach && (
+      {cursor !== null && at === null && (
         <>
           {cursor > end && <span className="trun" style={{ width: (cursor - end) * cw }}>{" ".repeat(cursor - end)}</span>}
-          <span className="trun" style={{ width: cw }}><span className="tcur">{NBSP}</span></span>
+          <span className="trun" style={{ width: cw }}>{CURSOR}</span>
         </>
       )}
     </div>
   );
-});
+}
+
+/**
+ * سطر من الشاشة العادية في الوضع اليميني (الوضع الوحيد): السطر فقرة يمين-يسار يرتّبها المتصفح، وقطعه من bidi.ts:
+ * جزيرة يسارية معزولة لكل مقطع بلا عربي، وصناديق تُقلب بصرياً (transform) فيبقى نصها الأصلي للنسخ، وما عداهما
+ * نص جارٍ. المؤشر span حول حرف خانته؛ وبعد آخر النص يوضع في آخر الجزيرة إن انتهى السطر بها (حيث يظهر الحرف
+ * اللاتيني التالي)، وإلا في آخر الفقرة (حيث يظهر الحرف العربي التالي).
+ */
+function FlowRow({ line, cursor, cw, height, block, decor }: RowProps) {
+  const runs = line?.runs ?? [];
+  const layout = rowLayout(line);
+  const { text, starts, end } = layout;
+  const marks = findMarks(text, decor);
+  const at = cursorRange(runs, starts, cursor);
+  const tail = cursor !== null && at === null;
+  const gap = tail ? " ".repeat(Math.max(0, cursor - end)) : "";
+
+  /** الجزء [from, to) من المقطع اللوني run، بألوانه وعلاماته والمؤشر إن وقع فيه. */
+  const part = (run: number, from: number, to: number, key: string) => {
+    const a = starts[run] + from;
+    const b = starts[run] + to;
+    const { width: _width, ...style } = runStyle(runs[run], cw);
+    void _width;
+    const inside = at !== null && at[0] >= a && at[0] < b;
+    return (
+      <span key={key} style={style}>
+        {inside
+          ? <>{slice(text, a, at[0], marks, "a")}<span className="tcur">{text.slice(at[0], Math.min(at[1], b))}</span>{slice(text, Math.min(at[1], b), b, marks, "b")}</>
+          : slice(text, a, b, marks, "a")}
+      </span>
+    );
+  };
+
+  const rowStyle = { height, lineHeight: `${height}px` };
+  // سطر يساري خالص: جزيرة واحدة بعرض كتلته (المسافات البادئة داخلها)
+  if (block > 0) {
+    return (
+      <div className="trow trow-rtl" style={rowStyle}>
+        <span className="tisle tblock" style={{ minWidth: block * cw }}>
+          {runs.map((run, i) => part(i, 0, run.t.length, String(i)))}
+          {tail && <>{gap}{CURSOR}</>}
+        </span>
+      </div>
+    );
+  }
+
+  let pieces = layout.pieces;
+  let solid = pieces.length - 1;
+  while (solid >= 0 && pieces[solid].text.trim() === "") solid--;
+  const inIsland = tail && solid >= 0 && pieces[solid].kind === "island";
+  // سطر المؤشر المنتهي بجزيرة: الفراغات بعدها تتبعها، فيبقى المؤشر بعد «echo » حيث يظهر الحرف اللاتيني التالي
+  if (cursor !== null && solid >= 0 && pieces[solid].kind === "island" && solid < pieces.length - 1) {
+    const rest = pieces.slice(solid + 1);
+    const merged: Piece = {
+      ...pieces[solid],
+      text: pieces[solid].text + rest.map((p) => p.text).join(""),
+      spans: [...pieces[solid].spans, ...rest.flatMap((p) => p.spans)],
+    };
+    pieces = [...pieces.slice(0, solid), merged];
+  }
+  return (
+    <div className="trow trow-rtl" style={rowStyle}>
+      {pieces.map((piece, p) => {
+        const content = piece.spans.map((s, k) => part(s.run, s.from, s.to, `${p}-${k}`));
+        if (piece.kind === "island") {
+          return <span key={p} className="tisle">{content}{inIsland && p === solid && <>{gap}{CURSOR}</>}</span>;
+        }
+        if (piece.kind === "box") return <span key={p} className="tflip">{content}</span>;
+        return content;
+      })}
+      {tail && !inIsland && <>{gap}{RLM}{CURSOR}{RLM}</>}
+    </div>
+  );
+}
+
+const Row = memo((props: RowProps) => (props.grid ? <GridRow {...props} /> : <FlowRow {...props} />));
 
 export interface TerminalViewProps {
   id: number | null;
@@ -307,6 +441,9 @@ export function TerminalView({ id, screen, fontFamily, fontSize, extension, onLi
   if (stableDecor.current.key !== decorKey) stableDecor.current = { key: decorKey, value: decor };
   else stableDecor.current.value.onLink = onLink;
 
+  const grid = screen?.alternate ?? false;
+  const blocks = grid ? [] : blockWidths(lines, cursorRow, cursorCol);
+
   return (
     <div
       ref={box}
@@ -360,7 +497,7 @@ export function TerminalView({ id, screen, fontFamily, fontSize, extension, onLi
         {lines.map((line, y) => (
           <Row
             key={y} line={line} cursor={y === cursorRow ? cursorCol : null} cw={cell.cw} height={cell.lh}
-            grid={screen?.alternate ?? false} decor={stableDecor.current.value}
+            grid={grid} block={grid ? 0 : blocks[y]} decor={stableDecor.current.value}
           />
         ))}
       </div>

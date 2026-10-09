@@ -14,6 +14,7 @@ import { EditorView } from "@codemirror/view";
 import type { LanguageTables } from "../language/info";
 import { CompilerDiagnostic } from "../language/diagnostics";
 import { Problem, buildProblems } from "../language/problems";
+import { rtlOnly, rtlTests } from "./rtl";
 import { clear as clearTerminal, exitKind, key as termKey, screenText, send as termSend, showTerminal, terminalTests } from "./terminal";
 
 interface Hooks {
@@ -763,6 +764,7 @@ const tests: Test[] = [
     check(editorText() === nested, "تغيّر ملف بلا صيغ قديمة");
   }],
 
+  ...rtlTests,
   ...terminalTests,
 
   // ------------------------------------------------------------ زر التشغيل في الطرفية
@@ -1077,6 +1079,10 @@ export async function runScenario() {
   await waitFor("جاهزية الواجهة", () => (window as unknown as { __mce?: Hooks }).__mce && q("open-folder"));
   await report(`START ${new Date().toISOString()}`);
   if (import.meta.env.VITE_E2E_MODE === "nomeem") return void (await withoutCompiler(project));
+  if (import.meta.env.VITE_E2E_MODE === "rtl") {
+    await hooks().openProject(project);
+    return void (await rtlOnly());
+  }
   await hooks().openProject(project);
   await waitFor("تحميل المشروع", () => q("file-ا.م"));
 

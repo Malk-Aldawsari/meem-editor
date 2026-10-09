@@ -11,7 +11,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 EDITOR_ROOT="$(cd "$HERE/../.." && pwd)"
 ROOT="${MIM_COMPILER_ROOT:-$(cd "$EDITOR_ROOT/.." && pwd)}"
 PY="${MIM_PYTHON:-$ROOT/.env/bin/python}"
-MODE=full; if [ "$1" = "--no-meem" ]; then MODE=nomeem; shift; fi
+MODE=full; if [ "$1" = "--no-meem" ]; then MODE=nomeem; shift; elif [ "$1" = "--rtl" ]; then MODE=rtl; shift; fi
 W="${1:-$(mktemp -d)}"
 # مجلد العمل يُفرَّغ قبل كل تشغيل: لا نقبل إلا مجلداً أنشأه هذا السكربت (فيه العلامة) أو مجلداً بلا proj
 if [ -e "$W/proj" ] && [ ! -e "$W/.mce-e2e" ]; then
@@ -38,7 +38,7 @@ printf '{}' > "$W/cfg/settings.json"
 
 # الأمر meem: يُثبَّت من مصدر المجمّع في مجلد العمل (نسخ ملفات؛ لا يُمسّ المصدر) ويوضع في PATH للتطبيق وطرفيته
 (cd "$ROOT/my_compiler" && PYTHONDONTWRITEBYTECODE=1 "$PY" install.py --prefix "$W/meem" --bin "$W/meem/bin" > "$W/install.log" 2>&1) || { cat "$W/install.log"; exit 1; }
-if [ "$MODE" = full ]; then export PATH="$W/meem/bin:$PATH"; fi
+if [ "$MODE" != nomeem ]; then export PATH="$W/meem/bin:$PATH"; fi
 # مجمّع زائف بعقد أحدث مما يدعمه المحرر (لحالة عدم التوافق)
 mkdir -p "$W/fake" && printf '#!/bin/sh\necho \047{"name": "meem", "version": "9.9.9", "contract": 99, "language_info": 9, "check_json": 9, "python": "3", "llvmlite": "1"}\047\n' > "$W/fake/meem" && chmod +x "$W/fake/meem"
 printf 'قبل-الاختبار' | xclip -i -selection clipboard 2>/dev/null

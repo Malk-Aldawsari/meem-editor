@@ -125,7 +125,7 @@ export const terminalTests: Test[] = [
     // الترتيب المنطقي محفوظ في البيانات، والمتصفح يرتّبه بصرياً: السطر العربي فقرة يمين-يسار
     const row = [...document.querySelectorAll<HTMLElement>('[data-testid="terminal-view"] .trow')].find((r) => r.textContent!.includes("items"))!;
     check(row.textContent === "العدد 42 من items يساوي 3.14 تقريبا", `نص السطر: ${row.textContent}`);
-    check(getComputedStyle(row.querySelector(".trun")!).direction === "rtl", "السطر العربي ليس يمين-يسار");
+    check(getComputedStyle(row).direction === "rtl", "السطر العربي ليس يمين-يسار");
   }],
 
   ["طرفية 3: كتابة عربية في سطر الأوامر، موضع المؤشر والأسهم والحذف", async () => {
@@ -175,7 +175,9 @@ export const terminalTests: Test[] = [
     const row = await waitFor("رسم السطر", () =>
       [...document.querySelectorAll<HTMLElement>('[data-testid="terminal-view"] .trow')].find((r) => r.textContent!.includes("items")));
     await sleep(300);
-    const box = row.querySelector<HTMLElement>(".trun")!.getBoundingClientRect();
+    const whole_ = document.createRange();
+    whole_.selectNodeContents(row);
+    const box = whole_.getBoundingClientRect();
     const y = Math.round(box.top + box.height / 2);
     await report(`XDRAG ${Math.round(box.left + 1)} ${y} ${Math.round(box.right - 1)} ${y}`);
     await sleep(1500);

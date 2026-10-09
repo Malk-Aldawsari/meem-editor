@@ -21,7 +21,12 @@
   font-variant-ligatures: none; cursor: text; outline: none; }
 .tscreen { white-space: pre; }
 .trow { white-space: pre; overflow: hidden; }
-/* كل مقطع صندوق بعرض خلاياه: ما بعده يبقى في عموده مهما كان عرض حروفه الفعلي */
+/* الوضع اليميني (الشاشة العادية): السطر فقرة يمين-يسار؛ المقطع بلا عربي جزيرة يسارية معزولة، والصناديق تُقلب بصرياً */
+.trow-rtl { direction: rtl; text-align: right; }
+.tisle { direction: ltr; unicode-bidi: isolate; }
+.tblock { display: inline-block; text-align: left; vertical-align: top; height: 100%; }
+.tflip { display: inline-block; direction: ltr; unicode-bidi: isolate; transform: scaleX(-1); vertical-align: top; height: 100%; }
+/* الشاشة البديلة: كل مقطع صندوق بعرض خلاياه، فما بعده يبقى في عموده مهما كان عرض حروفه الفعلي */
 .trun { display: inline-block; white-space: pre; overflow: visible; vertical-align: top; height: 100%; }
 .tcur { background: #d4d4d4; color: #101010; }
 .tbox:not(:focus-within) .tcur { background: transparent; color: inherit; outline: 1px solid #8b949e; outline-offset: -1px; }
