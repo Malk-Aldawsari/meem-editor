@@ -12,9 +12,9 @@ import { ensureSyntaxTree } from "@codemirror/language";
 import { forEachDiagnostic } from "@codemirror/lint";
 import { EditorView } from "@codemirror/view";
 import type { LanguageTables } from "../language/info";
-import { CompilerDiagnostic, parseTextDiagnostics } from "../language/diagnostics";
+import { CompilerDiagnostic } from "../language/diagnostics";
 import { Problem, buildProblems } from "../language/problems";
-import { terminalTests } from "./terminal";
+import { clear as clearTerminal, exitKind, key as termKey, screenText, send as termSend, showTerminal, terminalTests } from "./terminal";
 
 interface Hooks {
   openProject: (dir: string) => Promise<void>;
@@ -56,10 +56,6 @@ async function typeInto(id: string, text: string) {
   await sleep(60);
 }
 
-async function pressEnter(id: string) {
-  q(id)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  await sleep(60);
-}
 
 /** يستبدل نص المحرر بمعاملة مستخدم عادية (تدخل سجل التراجع وتُطلق onChange). */
 async function setEditorText(text: string) {
@@ -69,7 +65,8 @@ async function setEditorText(text: string) {
 }
 
 const editorText = () => hooks().view()?.state.doc.toString() ?? "";
-const terminal = () => q("terminal-body")?.textContent ?? "";
+const terminal = () => screenText();
+const infoText = () => q("info")?.textContent ?? "";
 const statusKind = () => q("run-status")?.getAttribute("data-kind") ?? "";
 const headerText = () => q("header-file")?.textContent ?? "";
 
@@ -87,12 +84,19 @@ async function newFile(name: string) {
 }
 
 async function runAndWaitStart() {
+  // شاشة نظيفة قبل كل تشغيل، كي يخص ما يُقرأ منها هذا التشغيل وحده
+  await showTerminal();
+  if (statusKind() !== "running") await clearTerminal();
   await click("run");
   await waitFor("بدء التشغيل", () => statusKind() === "running");
 }
 
-const waitExit = (timeoutMs = 30000) =>
-  waitFor("انتهاء التشغيل", () => statusKind() !== "running" && statusKind() !== "idle" && statusKind(), timeoutMs);
+/** ينتظر عودة سطر الصدفة بعد التشغيل، ثم يسأل الصدفة عن رمز خروج الأمر ويصنّفه (كما في عقد المجمّع). */
+async function waitExit(timeoutMs = 30000): Promise<string> {
+  await waitFor("انتهاء التشغيل", () => statusKind() === "finished", timeoutMs);
+  const warned = /\[تحذير/.test(screenText());
+  return exitKind(warned);
+}
 
 /** يعلن نقطة فحص ويمهل سكربت الاختبار الخارجي ليفحص العمليات قبل المتابعة. */
 async function checkpoint(name: string) {
@@ -445,8 +449,8 @@ const languageTests: Test[] = [
     let diags = await waitFor("علامات المحرر", () => (editorDiagnostics().length ? editorDiagnostics() : null), 3000);
     check(diags.length === 1 && diags[0].severity === "error" && diags[0].text === "غير_معرف", JSON.stringify(diags));
     // العلامات تبقى بعد إعادة رسم الواجهة (فتح وإغلاق لوحة مثلاً)
-    await click("preset-toggle");
-    await click("preset-toggle");
+    await click("problems");
+    await click("problems");
     await sleep(200);
     check(editorDiagnostics().length === 1, "اختفت العلامات بعد إعادة رسم الواجهة");
     check(diags[0].message.includes("غير معرف") && diags[0].message.includes("تلميح:"), diags[0].message);
@@ -482,42 +486,6 @@ const languageTests: Test[] = [
     await setEditorText(before);
     await waitProblems(1, 0);
     return `ظهرت النتيجة بعد ${waited}ms من آخر تعديل`;
-  }],
-
-  ["النقر على الخطأ في المخرجات ينقل المؤشر (خطأ كود، خطأ تشغيل، ومن ملف آخر)", async () => {
-    await openFile("خطأ_كود.م");
-    await setEditorText("س = 1\nص = 2\nاطبع(س + مجهول)\n");
-    await click("run");
-    check((await waitExit()) === "compile", "لم يُبلَّغ عن خطأ الكود");
-    const link = await waitFor("رابط الموضع", () => document.querySelector<HTMLElement>('[data-testid="terminal-body"] .out-link'));
-    check(link.textContent === "سطر 3:10", link.textContent ?? "");
-    hooks().view()!.dispatch({ selection: { anchor: 0 } });
-    link.click();
-    await sleep(200);
-    check(String(cursorLineCol()) === "3,10", `المؤشر عند ${cursorLineCol()}`);
-    // التحليل النصي الاحتياطي لرسائل المجمّع
-    const parsed = parseTextDiagnostics(terminal());
-    check(parsed.length === 1 && parsed[0].line === 3 && parsed[0].column === 10 && parsed[0].length === 5 && parsed[0].hint,
-      `التحليل النصي: ${JSON.stringify(parsed)}`);
-    await shot("jump");
-
-    // من ملف آخر: النقر يفتح ملف التشغيل ثم ينتقل
-    await openFile("ا.م");
-    document.querySelector<HTMLElement>('[data-testid="terminal-body"] .out-link')!.click();
-    await waitFor("فتح ملف الخطأ", () => headerText().includes("خطأ_كود.م") && hooks().view());
-    await waitFor("الانتقال", () => String(cursorLineCol()) === "3,10", 3000);
-
-    // خطأ تشغيل
-    await setEditorText("اطبع(غير_معرف)\n");
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
-    await waitFor("حفظ", () => !headerText().includes("غير محفوظ"));
-    await openFile("انهيار.م");
-    await click("run");
-    check((await waitExit()) === "runtime", "لم يقع خطأ التشغيل");
-    const rt = await waitFor("رابط خطأ التشغيل", () => document.querySelector<HTMLElement>('[data-testid="terminal-body"] .out-link'));
-    rt.click();
-    await sleep(200);
-    check(cursorLineCol()[0] === 5, `المؤشر عند ${cursorLineCol()}`);
   }],
 ];
 
@@ -567,96 +535,6 @@ const tests: Test[] = [
     }
   }],
 
-  ["حلقة لا نهائية صامتة: الواجهة تتفاعل والإيقاف يعمل", async () => {
-    await newFile("حلقة.م");
-    check(headerText().includes("غير محفوظ"), "الملف الجديد لا يظهر كغير محفوظ");
-    await setEditorText("ع = 0\nطالما صواب:\n    ع += 1\n");
-    await runAndWaitStart();
-    check(!headerText().includes("غير محفوظ"), "لم يُحفظ قبل التشغيل");
-    await checkpoint("loop-running");
-    const lagPromise = maxUiLag(1500);
-    await click("preset-toggle");                       // تفاعل مع الواجهة أثناء التشغيل
-    check(q("preset-text"), "لوحة الإدخال الجاهز لم تفتح أثناء التشغيل");
-    await click("preset-toggle");
-    const lag = await lagPromise;
-    check(lag < 250, `تأخر الواجهة ${lag}ms`);
-    check(statusKind() === "running", "توقف البرنامج وحده");
-    await click("stop");
-    const kind = await waitExit(5000);
-    check(kind === "stopped", `الحالة ${kind}`);
-    await checkpoint("loop-stopped");
-    return `أقصى تأخر للواجهة ${lag}ms`;
-  }],
-
-  ["حلقة لا نهائية تطبع بغزارة: الواجهة تتفاعل والإيقاف يعمل", async () => {
-    await setEditorText('ع = 0\nطالما صواب:\n    ع += 1\n    اطبع("سطر رقم ", ع)\n');
-    await runAndWaitStart();
-    await waitFor("وصول مخرجات", () => terminal().includes("سطر رقم 100"));
-    await checkpoint("flood-running");
-    const lag = await maxUiLag(3000);
-    check(lag < 400, `تأخر الواجهة ${lag}ms`);
-    await click("stop");
-    check((await waitExit(5000)) === "stopped", "لم يتوقف");
-    await checkpoint("flood-stopped");
-    return `أقصى تأخر للواجهة ${lag}ms، طول المخرجات المحتفظ بها ${terminal().length} حرف`;
-  }],
-
-  ["المهلة من الإعدادات", async () => {
-    await click("settings");
-    await typeInto("settings-timeout", "2");
-    await click("settings-save");
-    await setEditorText("طالما صواب:\n    ع = 1\n");
-    const t0 = Date.now();
-    await runAndWaitStart();
-    const kind = await waitExit(8000);
-    const took = Date.now() - t0;
-    await click("settings");
-    await typeInto("settings-timeout", "0");
-    await click("settings-save");
-    check(kind === "timeout", `الحالة ${kind}`);
-    check(took > 1800 && took < 5000, `المدة ${took}ms`);
-    return `انتهت بعد ${took}ms`;
-  }],
-
-  ["اقرأ التفاعلية: الرسالة تظهر قبل الإدخال، والإدخال اليدوي وإنهاء الإدخال يعملان", async () => {
-    await openFile("تفاعلي.م");
-    await runAndWaitStart();
-    await waitFor("ظهور رسالة اقرأ قبل أي إدخال", () => terminal().includes("بداية") && terminal().includes("ما اسمك؟ "));
-    check(!terminal().includes("اهلا"), "تابع البرنامج دون إدخال");
-    await typeInto("stdin-input", "سارة");
-    await pressEnter("stdin-input");
-    await waitFor("الرد على الاسم", () => terminal().includes("اهلا سارة") && terminal().includes("عمرك؟ "));
-    await typeInto("stdin-input", "30");
-    await click("stdin-send");
-    await waitFor("الرد على العمر", () => terminal().includes("31"));
-    check(statusKind() === "running", "انتهى قبل نهاية الإدخال");
-    await click("stdin-close");
-    const kind = await waitExit();
-    check(kind === "ok", `الحالة ${kind}`);
-    check(terminal().includes("[]"), "اقرأ() بعد نهاية الإدخال لم ترجع نصاً فارغاً");
-    check(document.querySelector(".seg-stdin")?.textContent?.includes("سارة"), "الإدخال لا يُعرض في المخرجات");
-  }],
-
-  ["الإدخال الجاهز: اختبار_الخطوة2.م مع ملف .in يصل البرنامج ويتم حتى ملخصه", async () => {
-    await openFile("اختبار_الخطوة2.م");
-    await click("preset-toggle");
-    const preset = (q("preset-text") as HTMLTextAreaElement).value;
-    check(preset.includes("42") && preset.includes("3.5"), `لم يُحمَّل ملف .in: ${JSON.stringify(preset)}`);
-    await click("preset-toggle");
-    await runAndWaitStart();
-    // stdin يبقى مفتوحاً بعد الإدخال الجاهز، وآخر اقرأ() في الاختبار تنتظر نهاية الإدخال
-    await waitFor("بلوغ آخر اقرأ", () => terminal().includes("عدد(اقرأ())"));
-    await sleep(500);
-    check(statusKind() === "running", "لم ينتظر البرنامج نهاية الإدخال");
-    await click("stdin-close");
-    const kind = await waitExit();
-    const summary = /نجح: \d+ +\| +فشل: \d+[^\n]*/.exec(terminal())?.[0] ?? "(لا ملخص)";
-    // عدد ما ينجح من فحوص البرنامج شأن المجمّع لا المحرر (يتغير مع تطور اللغة)؛ يُذكر في التقرير
-    check(/نجح: \d+ +\| +فشل: \d+ +\| +تخطي: 0/.test(terminal()), summary);
-    check(kind === "ok" || kind === "warnings", `الحالة ${kind}`);
-    return summary;
-  }],
-
   ["تعديل خارجي ثم «تشغيل»: تحذير بلا كتابة، ثم إلغاء / إعادة تحميل / استبدال", async () => {
     await openFile("خارجي.م");
     await setEditorText('اطبع("من المحرر")\n');
@@ -690,76 +568,6 @@ const tests: Test[] = [
     await waitFor("إعادة التحميل", () => editorText().includes("تعديل خارجي 3"));
   }],
 
-  ["برنامج فيه تحذير ينجح: التحذيرات تظهر", async () => {
-    await openFile("تحذير.م");
-    await runAndWaitStart();
-    const kind = await waitExit();
-    check(kind === "warnings", `الحالة ${kind}`);
-    const err = [...document.querySelectorAll(".seg-stderr")].map((e) => e.textContent).join("");
-    check(err.includes("[تحذير دلالي]"), "التحذير غير معروض كـ stderr");
-    check([...document.querySelectorAll(".seg-stdout")].some((e) => e.textContent!.includes("5")), "مخرجات البرنامج مفقودة");
-    check(q("run-status")!.textContent!.includes("رمز الخروج 0"), "رمز الخروج غير معروض");
-  }],
-
-  ["خيارات التشغيل: تُكتشف من المجمّع، و --strict يمنع تنفيذ برنامج فيه تحذير", async () => {
-    const supported = (await invoke<{ options: { flag: string }[] }>("compiler_options")).options.map((o) => o.flag);
-    const shownFlags = () => [...document.querySelectorAll('[data-testid^="settings-flag-"]')]
-      .map((e) => e.getAttribute("data-testid")!.slice("settings-flag-".length));
-    const flagBox = (flag: string) => q(`settings-flag-${flag}`) as HTMLInputElement | null;
-    await click("settings");
-    const flags = await waitFor("خيارات المجمّع في الإعدادات", () => (shownFlags().length ? shownFlags() : null), 8000);
-    check(flags.join() === supported.join(), `المعروض ${flags} والمجمّع يعلن ${supported}`);
-    check(flags.includes("--strict") && flags.includes("--wrap-overflow"), `ناقص: ${flags}`);
-    for (const managed of ["--check", "--fix", "--json", "--stdin", "--list-keywords"]) check(!flags.includes(managed), `${managed} معروض`);
-    const debugMem = flagBox("--debug-mem");
-    check(Boolean(debugMem) === supported.includes("--debug-mem"), "--debug-mem معروض بلا دعم من المجمّع (أو العكس)");
-    if (debugMem) check(debugMem.checked, "--debug-mem غير مفعّل افتراضياً في وضع التطوير");
-    check(!flagBox("--strict")!.checked, "--strict مفعّل دون اختيار");
-    await shot("settings-options");
-    // وسيط حر يديره المحرر: يُرفض عند الحفظ وتبقى النافذة
-    await typeInto("settings-extra", "--check");
-    await click("settings-save");
-    await waitFor("رفض الوسيط", () => q("notice")?.textContent?.includes("يديره المحرر"));
-    check(q("settings-modal"), "أُغلقت الإعدادات مع وسيط مرفوض");
-    (q("notice")!.querySelector("button") as HTMLButtonElement).click();
-    await typeInto("settings-extra", "");
-    flagBox("--strict")!.click();
-    await sleep(80);
-    await click("settings-save");
-    await waitFor("إغلاق الإعدادات", () => !q("settings-modal"));
-
-    let kind = "";
-    let strictOutput = "";
-    let failure: Error | null = null;
-    try {
-      await openFile("تحذير.م");
-      await waitProblems(2, 0);          // الفحص يتبع --strict: التحذيران صارا خطأين
-      await runAndWaitStart();
-      kind = await waitExit();
-      strictOutput = terminal();
-    } catch (err) {
-      failure = err as Error;            // يُعاد الخيار إلى حاله أولاً كي لا تتأثر الاختبارات التالية
-    }
-
-    await click("settings");
-    await waitFor("خيارات المجمّع في الإعدادات", () => flagBox("--strict"), 8000);
-    check(flagBox("--strict")!.checked, "لم يُحفظ اختيار --strict");
-    flagBox("--strict")!.click();
-    await sleep(80);
-    await click("settings-save");
-    await waitFor("إغلاق الإعدادات", () => !q("settings-modal"));
-    if (failure) throw failure;
-    check(kind === "compile", `مع --strict: الحالة ${kind}`);
-    check(/خيارات التشغيل: .*--strict/.test(strictOutput), "الخيارات الممرَّرة غير معروضة");
-    check(!/^5$/m.test(strictOutput), "نُفّذ البرنامج مع --strict");
-    await waitProblems(0, 2);
-    await runAndWaitStart();
-    kind = await waitExit();
-    check(kind === "warnings", `بلا --strict: الحالة ${kind}`);
-    check(/^5$/m.test(terminal()), "لم يُنفَّذ البرنامج بلا --strict");
-    return `${flags.join(" ")}${debugMem ? "" : " (لا --debug-mem في المجمّع الحالي)"}`;
-  }],
-
   ["إصلاح الصيغة القديمة: تعديل واحد في المحرر، القرص لا يُمسّ، و Ctrl+Z يتراجع", async () => {
     await openFile("قديم.م");
     const before = editorText();
@@ -775,7 +583,7 @@ const tests: Test[] = [
     const names = (await invoke<{ name: string }[]>("list_files")).map((f) => f.name);
     check(names.filter((n) => n.startsWith("قديم")).join() === "قديم.م", `ملفات جديدة في المشروع: ${names}`);
     await waitProblems(0, 0, 8000);
-    check(terminal().includes("إصلاح الصيغة القديمة") && terminal().includes("Ctrl+Z"), "تقرير الإصلاح غير معروض");
+    check(infoText().includes("إصلاح الصيغة القديمة") && infoText().includes("Ctrl+Z"), "تقرير الإصلاح غير معروض");
     await shot("fix");
     undo(hooks().view()!);
     await sleep(100);
@@ -785,7 +593,7 @@ const tests: Test[] = [
     await openFile("ب.م");
     const clean = editorText();
     await click("fix");
-    await waitFor("تقرير بلا إصلاح", () => terminal().includes("لم يتغير شيء"), 10000);
+    await waitFor("تقرير بلا إصلاح", () => infoText().includes("لم يتغير شيء"), 10000);
     check(editorText() === clean, "تغيّر ملف بلا صيغ قديمة");
     return `${before.split("\n").filter((l, i) => l !== fixed.split("\n")[i]).length} سطر أُصلح`;
   }],
@@ -923,33 +731,6 @@ const tests: Test[] = [
     await setEditorText(main);
   }],
 
-  ["متعدد: خطأ تشغيل داخل مكتبة يعرض ملفها وسطرها، والرابط يفتح الملف الصحيح", async () => {
-    await openFile("متعدد/15_خطأ_تشغيل_في_مكتبة.م");
-    await runAndWaitStart();
-    const kind = await waitExit();
-    check(kind === "runtime", `الحالة ${kind}`);
-    check(q("main-file")!.textContent!.includes("15_خطأ_تشغيل_في_مكتبة.م"), "الملف الرئيسي غير معروض");
-    const link = await waitFor("رابط ملف المكتبة", () =>
-      [...document.querySelectorAll<HTMLElement>(".out-link")].find((e) => e.getAttribute("data-file") === "عامة.م"));
-    check(link.textContent === "عامة.م:5:12", `نص الرابط: ${link.textContent}`);
-    await shot("runtime-in-library");
-    link.click();
-    await waitFor("فتح المكتبة من الرابط", () => headerText().includes("متعدد/عامة.م") && hooks().view());
-    await waitFor("المؤشر عند سطر الخطأ", () => cursorLineCol().join(":") === "5:12", 3000);
-    // خطأ ترجمة: رابط موضع الاستدعاء يعود للرئيسي، ورابط الملاحظة يذهب للمكتبة
-    await openFile("متعدد/14_خطأ_في_مكتبة.م");
-    await runAndWaitStart();
-    check((await waitExit()) === "compile", "الحالة");
-    const links = [...document.querySelectorAll<HTMLElement>(".out-link")].map((e) => `${e.getAttribute("data-file")}:${e.getAttribute("data-line")}`);
-    check(links.join() === "14_خطأ_في_مكتبة.م:4,عامة.م:3,14_خطأ_في_مكتبة.م:5,عامة.م:3", `روابط المخرجات: ${links}`);
-    [...document.querySelectorAll<HTMLElement>(".out-link")][1].click();
-    await waitFor("فتح المكتبة من الملاحظة", () => headerText().includes("متعدد/عامة.م") && hooks().view());
-    await waitFor("المؤشر عند سطر الملاحظة", () => cursorLineCol()[0] === 3, 3000);
-    [...document.querySelectorAll<HTMLElement>(".out-link")][2].click();
-    await waitFor("العودة للرئيسي من الرابط", () => headerText().includes("14_خطأ_في_مكتبة.م") && hooks().view());
-    await waitFor("المؤشر عند الاستدعاء الثاني", () => cursorLineCol().join(":") === "5:11", 3000);
-  }],
-
   ["متعدد: «إصلاح الصيغة القديمة» على ملف مستورَد يعمل على ذلك الملف", async () => {
     await openFile("متعدد/قديمه.م");
     const before = editorText();
@@ -970,37 +751,232 @@ const tests: Test[] = [
     await waitProblems(0, 0, 8000);
     const nested = editorText();
     await click("fix");
-    await waitFor("تقرير إصلاح ملف في مجلد فرعي", () => /هندسة\.م: لا صيغ قديمة/.test(terminal()), 10000);
+    await waitFor("تقرير إصلاح ملف في مجلد فرعي", () => /هندسة\.م: لا صيغ قديمة/.test(infoText()), 10000);
     check(editorText() === nested, "تغيّر ملف بلا صيغ قديمة");
   }],
 
   ...terminalTests,
-  ["العودة إلى لوحة المخرجات", async () => {
-    if (!q("terminal-panel")!.hidden) await click("toggle-terminal");
-    await waitFor("لوحة المخرجات", () => q("terminal-body"));
-  }],
 
-  ["برنامج ينهار بعد أن طبع أسطراً: الأسطر والخطأ معاً", async () => {
-    await openFile("انهيار.م");
+  // ------------------------------------------------------------ زر التشغيل في الطرفية
+
+  ["تشغيل: يحفظ الملف ثم يكتب الأمر في الطرفية النشطة", async () => {
+    await openFile("عربي.م");
+    const original = editorText();
+    await setEditorText('اطبع("مرحبا من زر التشغيل")\n');
+    await waitFor("غير محفوظ", () => headerText().includes("غير محفوظ"), 3000);
+    const tabs = document.querySelectorAll('[data-testid="term-tab"]').length;
     await runAndWaitStart();
     const kind = await waitExit();
-    check(kind === "runtime", `الحالة ${kind}`);
-    const text = terminal();
-    for (const line of ["سطر 1", "سطر 2", "سطر 3", "[خطأ تشغيل]", "القسمة على صفر"]) {
-      check(text.includes(line), `مفقود: ${line}`);
-    }
-    check(text.indexOf("سطر 3") < text.indexOf("[خطأ تشغيل]"), "الترتيب الزمني مقلوب");
-    check(!text.includes("لا يظهر"), "استمر بعد الخطأ");
-    check(q("run-status")!.textContent!.includes("رمز الخروج 3"), q("run-status")!.textContent!);
+    check(kind === "ok", `الحالة ${kind}`);
+    check((await diskContent("عربي.م")).includes("مرحبا من زر التشغيل") && !headerText().includes("غير محفوظ"), "لم يُحفظ قبل التشغيل");
+    check(/\$meem 'عربي\.م'/.test(terminal().replace(/ +\n/g, "\n")), `سطر الأمر: ${JSON.stringify(terminal().split("\n").slice(0, 3))}`);
+    check(/^مرحبا من زر التشغيل$/m.test(terminal()), "ناتج البرنامج");
+    check(document.querySelectorAll('[data-testid="term-tab"]').length === tabs, "فُتح تبويب جديد والطرفية النشطة خاملة");
+    check(q("main-file")!.textContent!.includes("عربي.م") && q("run-status")!.textContent!.includes("انتهى"), "شريط الحالة");
+    await shot("r1-run-ok");
+    await setEditorText(original);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
+    await waitFor("حفظ الأصل", () => !headerText().includes("غير محفوظ"));
   }],
 
-  ["خطأ في الكود قبل التنفيذ", async () => {
+  ["تشغيل: اسم ملف فيه فراغات وأقواس وعلامة اقتباس يُقتبس صحيحاً", async () => {
+    const name = "مجلد فراغ/برنامج it's (1).م";
+    await newFile(name);
+    await setEditorText('اطبع("اسم صعب يعمل")\n');
+    await runAndWaitStart();
+    check((await waitExit()) === "ok", "الحالة");
+    check(/^اسم صعب يعمل$/m.test(terminal()), `الناتج: ${JSON.stringify(terminal().slice(0, 300))}`);
+    check(terminal().includes(`meem 'مجلد فراغ/برنامج it'\\''s (1).م'`), "الاقتباس في سطر الأمر");
+    await shot("r2-quoted-path");
+  }],
+
+  ["تشغيل بمدخلات: تفاعلياً في الطرفية، وبإدخال جاهز من ملف .in", async () => {
+    await openFile("تفاعلي.م");
+    await runAndWaitStart();
+    await waitFor("السؤال الأول", () => /ما اسمك؟/.test(terminal()), 20000);
+    await termSend("سارة\r");
+    await waitFor("الرد", () => /اهلا سارة/.test(terminal()) && /عمرك؟/.test(terminal()));
+    await termSend("30\r");
+    await waitFor("الناتج", () => /^31$/m.test(terminal()));
+    check(statusKind() === "running", "انتهى قبل نهاية الإدخال");
+    await shot("r3a-interactive");
+    await termKey("d", { ctrlKey: true, code: "KeyD" });        // نهاية الإدخال
+    check((await waitExit()) === "ok", "الحالة بعد Ctrl+D");
+    check(/\[\]/.test(terminal()), "اقرأ() بعد نهاية الإدخال");
+    // الإدخال الجاهز: يُحرَّر من نافذته ويُوجَّه إلى البرنامج عند التشغيل
+    await click("preset-toggle");
+    await typeInto("preset-text", "منى\n41\nاخر سطر\n");
+    await click("preset-save");
+    await waitFor("إغلاق نافذة الإدخال", () => !q("preset-modal"));
+    await runAndWaitStart();
+    check((await waitExit()) === "ok", "الحالة مع الإدخال الجاهز");
+    check(/< 'تفاعلي\.in'/.test(terminal()) && /اهلا منى/.test(terminal()) && /عمرك؟ 42$/m.test(terminal()) && /\[اخر سطر\]/.test(terminal()),
+      `الناتج: ${JSON.stringify(terminal().slice(0, 400))}`);
+    await shot("r3b-preset-input");
+    // برنامج المستخدم الطويل بملف إدخاله: يتم حتى ملخصه
+    await openFile("اختبار_الخطوة2.م");
+    await runAndWaitStart();
+    const kind = await waitExit(60000);
+    const summary = /نجح: \d+ +\| +فشل: \d+[^\n]*/.exec(terminal())?.[0] ?? "(لا ملخص)";
+    check(/تخطي: 0/.test(summary) && (kind === "ok" || kind === "warnings"), `${kind} ${summary}`);
+    return summary;
+  }],
+
+  ["تشغيل بخطأ ترجمة: رمز الخروج 2، ورابط الموضع يفتح الملف عند السطر", async () => {
     await openFile("خطأ_كود.م");
     await runAndWaitStart();
-    const kind = await waitExit();
-    check(kind === "compile", `الحالة ${kind}`);
+    check((await waitExit()) === "compile", "رمز الخروج");
     check(terminal().includes("[خطأ دلالي]") && terminal().includes("تلميح"), "رسالة الخطأ ناقصة");
-    check(q("run-status")!.textContent!.includes("رمز الخروج 2"), q("run-status")!.textContent!);
+    await shot("r4-compile-error");
+    await openFile("ا.م");
+    const link = await waitFor("رابط الموضع", () => document.querySelector<HTMLElement>(".tlink"));
+    check(link.textContent === "سطر 1:6", `نص الرابط: ${link.textContent}`);
+    link.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
+    await waitFor("فتح ملف الخطأ", () => headerText().includes("خطأ_كود.م") && hooks().view());
+    await waitFor("المؤشر عند الخطأ", () => cursorLineCol().join(":") === "1:6", 3000);
+  }],
+
+  ["تشغيل بخطأ تشغيل: ما طُبع قبله يبقى، رمز الخروج 3، والرابط يعمل", async () => {
+    await openFile("انهيار.م");
+    await runAndWaitStart();
+    check((await waitExit()) === "runtime", "رمز الخروج");
+    const text = terminal();
+    for (const line of ["سطر 1", "سطر 2", "سطر 3", "[خطأ تشغيل]", "القسمة على صفر"]) check(text.includes(line), `مفقود: ${line}`);
+    check(text.indexOf("سطر 3") < text.indexOf("[خطأ تشغيل]") && !text.includes("لا يظهر"), "الترتيب أو الاستمرار بعد الخطأ");
+    await shot("r5-runtime-error");
+    const link = [...document.querySelectorAll<HTMLElement>(".tlink")].find((e) => e.getAttribute("data-line") === "5")!;
+    await openFile("ا.م");
+    link.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
+    await waitFor("فتح ملف خطأ التشغيل", () => headerText().includes("انهيار.م") && hooks().view());
+    await waitFor("المؤشر عند القسمة", () => cursorLineCol()[0] === 5, 3000);
+  }],
+
+  ["تشغيل متعدد الملفات: روابط «ملف.م:سطر:عمود» و«ملف.م، سطر N» تفتح الملف الصحيح", async () => {
+    await openFile("متعدد/15_خطأ_تشغيل_في_مكتبة.م");
+    await runAndWaitStart();
+    check((await waitExit()) === "runtime", "رمز الخروج");
+    const link = await waitFor("رابط ملف المكتبة", () =>
+      [...document.querySelectorAll<HTMLElement>(".tlink")].find((e) => e.getAttribute("data-file") === "عامة.م"));
+    check(link.textContent === "عامة.م:5:12", `نص الرابط: ${link.textContent}`);
+    await shot("r6-runtime-in-library");
+    link.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
+    await waitFor("فتح المكتبة من الرابط", () => headerText().includes("متعدد/عامة.م") && hooks().view());
+    await waitFor("المؤشر عند سطر الخطأ", () => cursorLineCol().join(":") === "5:12", 3000);
+    await openFile("متعدد/14_خطأ_في_مكتبة.م");
+    await runAndWaitStart();
+    check((await waitExit()) === "compile", "رمز الخروج");
+    const links = [...document.querySelectorAll<HTMLElement>(".tlink")].map((e) => `${e.getAttribute("data-file")}:${e.getAttribute("data-line")}`);
+    // (الشاشة تعرض آخر الأسطر: الخطأ الثاني وملاحظته؛ الأول صعد إلى السجل)
+    check(links.includes("14_خطأ_في_مكتبة.م:5") && links.includes("عامة.م:3"), `روابط الطرفية: ${links}`);
+    [...document.querySelectorAll<HTMLElement>(".tlink")].find((e) => e.getAttribute("data-file") === "عامة.م")!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
+    await waitFor("فتح المكتبة من الملاحظة", () => headerText().includes("متعدد/عامة.م") && hooks().view());
+    await waitFor("المؤشر عند سطر الملاحظة", () => cursorLineCol()[0] === 3, 3000);
+    // نقرة بلا Ctrl تحديد لا انتقال
+    await openFile("ا.م");
+    [...document.querySelectorAll<HTMLElement>(".tlink")][0].dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await sleep(400);
+    check(headerText().includes("ا.م"), "نقرة بلا Ctrl فتحت الملف");
+  }],
+
+  ["تشغيل ثم إيقاف: زر الإيقاف يرسل Ctrl+C (رمز 130)، والواجهة تتفاعل مع برنامج يطبع بغزارة", async () => {
+    await newFile("حلقة.م");
+    await setEditorText("ع = 0\nطالما صواب:\n    ع += 1\n");
+    await runAndWaitStart();
+    check(!headerText().includes("غير محفوظ"), "لم يُحفظ قبل التشغيل");
+    await checkpoint("loop-running");
+    const lag = await maxUiLag(1200);
+    check(statusKind() === "running" && q("stop"), "توقف البرنامج وحده أو لا زر إيقاف");
+    await shot("r7-running");
+    await click("stop");
+    const kind = await waitExit(8000);
+    await checkpoint("loop-stopped");
+    check(kind === "stopped", `بعد الإيقاف: ${kind}`);
+    await setEditorText("ع = 0\nطالما صواب:\n    ع += 1\n    اطبع(\"سطر رقم \", ع)\n");
+    await runAndWaitStart();
+    await waitFor("بدء الطباعة", () => /سطر رقم \d+/.test(terminal()), 15000);
+    const floodLag = await maxUiLag(2000);
+    await click("stop");
+    check((await waitExit(10000)) === "stopped", "لم يتوقف البرنامج الغزير");
+    await checkpoint("flood-stopped");
+    check(lag < 250 && floodLag < 400, `تأخر الواجهة ${lag}ms / ${floodLag}ms`);
+    return `أقصى تأخر للواجهة: صامت ${lag}ms، غزير ${floodLag}ms`;
+  }],
+
+  ["تشغيل والطرفية النشطة مشغولة: يُفتح تبويب «تشغيل» ويُعاد استعماله", async () => {
+    await showTerminal();
+    await termSend("sleep 600\r");
+    await sleep(500);
+    const before = document.querySelectorAll('[data-testid="term-tab"]').length;
+    await openFile("عربي.م");
+    await click("run");
+    await waitFor("تبويب التشغيل", () => [...document.querySelectorAll('[data-testid="term-tab"]')].some((t) => t.textContent!.includes("تشغيل")), 15000);
+    await waitFor("ناتج في تبويب التشغيل", () => /مرحبا بالعالم/.test(terminal()), 20000);
+    check(document.querySelectorAll('[data-testid="term-tab"]').length === before + 1, "عدد التبويبات");
+    await waitFor("انتهاء", () => statusKind() === "finished");
+    await click("run");
+    await waitFor("تشغيل ثانٍ في التبويب نفسه", () => (terminal().match(/مرحبا بالعالم/g) ?? []).length >= 2, 20000);
+    check(document.querySelectorAll('[data-testid="term-tab"]').length === before + 1, "فُتح تبويب ثالث");
+    await waitFor("انتهاء", () => statusKind() === "finished");
+    // إغلاق تبويب التشغيل، وإيقاف sleep في الأول
+    const closes = [...document.querySelectorAll<HTMLElement>('[data-testid="term-close"]')];
+    closes[closes.length - 1].click();
+    await sleep(500);
+    await termKey("c", { ctrlKey: true, code: "KeyC" });
+    await sleep(400);
+  }],
+
+  ["خيارات التشغيل: تُكتشف من المجمّع، و --strict يمنع تنفيذ برنامج فيه تحذير", async () => {
+    const supported = (await invoke<{ options: { flag: string }[] }>("compiler_options")).options.map((o) => o.flag);
+    const shownFlags = () => [...document.querySelectorAll('[data-testid^="settings-flag-"]')]
+      .map((e) => e.getAttribute("data-testid")!.slice("settings-flag-".length));
+    const flagBox = (flag: string) => q(`settings-flag-${flag}`) as HTMLInputElement | null;
+    await openFile("تحذير.م");
+    await waitProblems(0, 2, 8000);
+    await runAndWaitStart();
+    let kind = await waitExit();
+    check(kind === "warnings" && /^5$/m.test(terminal()) && terminal().includes("[تحذير دلالي]"), `بلا --strict: ${kind}`);
+    await click("settings");
+    const flags = await waitFor("خيارات المجمّع في الإعدادات", () => (shownFlags().length ? shownFlags() : null), 8000);
+    check(flags.join() === supported.join(), `المعروض ${flags} والمجمّع يعلن ${supported}`);
+    check(flags.includes("--strict") && flags.includes("--wrap-overflow"), `ناقص: ${flags}`);
+    for (const managed of ["--check", "--fix", "--json", "--stdin", "--overlay", "--version", "--list-keywords"]) check(!flags.includes(managed), `${managed} معروض`);
+    const debugMem = flagBox("--debug-mem");
+    check(Boolean(debugMem) === supported.includes("--debug-mem"), "--debug-mem معروض بلا دعم من المجمّع (أو العكس)");
+    if (debugMem) check(debugMem.checked, "--debug-mem غير مفعّل افتراضياً في وضع التطوير");
+    await shot("settings-options");
+    await typeInto("settings-extra", "--check");
+    await click("settings-save");
+    await waitFor("رفض الوسيط", () => q("notice")?.textContent?.includes("يديره المحرر"));
+    check(q("settings-modal"), "أُغلقت الإعدادات مع وسيط مرفوض");
+    (q("notice")!.querySelector("button") as HTMLButtonElement).click();
+    await typeInto("settings-extra", "");
+    flagBox("--strict")!.click();
+    await sleep(80);
+    await click("settings-save");
+    await waitFor("إغلاق الإعدادات", () => !q("settings-modal"));
+    let failure: Error | null = null;
+    let strictScreen = "";
+    try {
+      await waitProblems(2, 0);          // الفحص يتبع --strict: التحذيران صارا خطأين
+      await runAndWaitStart();
+      kind = await waitExit();
+      strictScreen = terminal();
+    } catch (err) {
+      failure = err as Error;            // يُعاد الخيار إلى حاله أولاً كي لا تتأثر الاختبارات التالية
+    }
+    await click("settings");
+    await waitFor("خيارات المجمّع في الإعدادات", () => flagBox("--strict"), 8000);
+    check(flagBox("--strict")!.checked, "لم يُحفظ اختيار --strict");
+    flagBox("--strict")!.click();
+    await sleep(80);
+    await click("settings-save");
+    await waitFor("إغلاق الإعدادات", () => !q("settings-modal"));
+    if (failure) throw failure;
+    check(kind === "compile", `مع --strict: ${kind}`);
+    check(strictScreen.includes("بسبب الخيار --strict") && !/^5$/m.test(strictScreen), "الخيار لم يُمرَّر، أو نُفّذ البرنامج");
+    await waitProblems(0, 2);
+    return flags.join(" ");
   }],
 
   ["الحفظ: علامة «غير محفوظ» و Ctrl+S", async () => {
@@ -1064,9 +1040,9 @@ export async function runScenario() {
     } catch (err) {
       failed += 1;
       const tail = JSON.stringify(terminal().slice(-300));
-      await report(`FAIL ${name} — ${(err as Error).message} [الحالة=${statusKind()}، حقل الإدخال=${JSON.stringify((q("stdin-input") as HTMLInputElement | null)?.value)}، آخر المخرجات=${tail}]`);
+      await report(`FAIL ${name} — ${(err as Error).message} [الحالة=${statusKind()}، آخر الطرفية=${tail}]`);
       // نعيد الواجهة إلى حالة نظيفة قدر الإمكان قبل الاختبار التالي
-      await invoke("run_stop").catch(() => {});
+      if (statusKind() === "running") q("stop")?.click();
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
       await sleep(500);
     }

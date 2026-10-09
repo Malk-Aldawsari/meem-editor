@@ -28,7 +28,6 @@ export const StatusBar: React.FC<StatusBarProps> = ({ projectDir, env, status, p
   <footer className="status-bar" data-testid="status-bar">
     <span className={`status-chip status-${status.kind}`} data-testid="run-status" data-kind={status.kind}>
       {status.label}
-      {status.code !== null && ` (رمز الخروج ${status.code})`}
     </span>
     <span className="status-item" title={projectDir ?? ""}>
       📂 <span dir="ltr">{projectDir ? shortPath(projectDir, 2) : "لم يُفتح مجلد"}</span>

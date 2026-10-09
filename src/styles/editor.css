@@ -472,3 +472,9 @@ select.field-input {
 .cm-lintRange-info { background-image: none; text-decoration: underline dashed #6cb6ff; text-underline-offset: 3px; }
 
 .field-narrow { width: 70px; flex-shrink: 0; }
+
+/* شريط إعلامي (تقرير الإصلاح): محايد لا أحمر */
+.notice-info { background-color: #10324a; color: #cfe8fb; max-height: 30vh; overflow-y: auto; align-items: flex-start; }
+.status-finished { background-color: #57606a; }
+.status-failed { background-color: #b23b3b; }
+.preset-text { width: 100%; min-height: 120px; box-sizing: border-box; }

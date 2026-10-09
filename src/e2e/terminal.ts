@@ -9,16 +9,16 @@ interface TermHooks {
   tabs: () => { name: string; id: number | null; exit?: number | null }[];
   inputLog: () => { data: string; trusted: boolean }[];
 }
-const term = () => (window as unknown as { __term: TermHooks }).__term;
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const report = (line: string) => invoke("e2e_report", { line });
-const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
-const send = (data: string) => invoke("term_write", { id: term().id(), data });
+export const term = () => (window as unknown as { __term: TermHooks }).__term;
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export const report = (line: string) => invoke("e2e_report", { line });
+export const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+export const send = (data: string) => invoke("term_write", { id: term().id(), data });
 
-function check(cond: unknown, message: string): asserts cond {
+export function check(cond: unknown, message: string): asserts cond {
   if (!cond) throw new Error(message);
 }
-async function waitFor<T>(what: string, probe: () => T | null | undefined | false, timeoutMs = 10000): Promise<T> {
+export async function waitFor<T>(what: string, probe: () => T | null | undefined | false, timeoutMs = 10000): Promise<T> {
   const start = Date.now();
   for (;;) {
     const v = probe();
@@ -32,17 +32,17 @@ export const screenText = () => {
   const s = term()?.screen();
   return s ? Array.from({ length: s.rows }, (_, y) => rowText(s, y)).join("\n") : "";
 };
-const cursorLine = () => {
+export const cursorLine = () => {
   const s = term().screen()!;
   return rowText(s, s.cursor[0]);
 };
-const waitText = (re: RegExp, timeoutMs = 10000) => waitFor(`النص ${re}`, () => re.test(screenText()), timeoutMs);
-async function shot(name: string) {
+export const waitText = (re: RegExp, timeoutMs = 10000) => waitFor(`النص ${re}`, () => re.test(screenText()), timeoutMs);
+export async function shot(name: string) {
   await sleep(350);
   await report(`SHOT ${name}`);
   await sleep(1300);
 }
-async function key(k: string, init: Partial<KeyboardEventInit> = {}) {
+export async function key(k: string, init: Partial<KeyboardEventInit> = {}) {
   q("terminal-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init }));
   await sleep(120);
 }
@@ -57,19 +57,25 @@ function cursorWhere(): string {
 }
 const LEFT = "\x1b[D";
 const KILL_LINE = "\x05\x15";        // Ctrl+E ثم Ctrl+U: يمسح السطر كله
-async function clear() {
+export async function clear() {
   await send(KILL_LINE + "clear\r");
   await sleep(400);
 }
 /** الطرفية معروضة وصدفتها رسمت سطرها. */
 export async function showTerminal() {
-  if (!q("terminal-view") || q("terminal-panel")!.hidden) q("toggle-terminal")!.click();
   await waitFor("ظهور الطرفية", () => q("terminal-view") && term()?.id() !== null && screenText().trim().length > 0, 20000);
   q("terminal-input")!.focus();
   await sleep(300);
 }
 
-type Test = [name: string, body: () => Promise<string | void>];
+/** يسأل الصدفة عن رمز خروج آخر أمر، ويصنّفه برموز المجمّع: 0 نجاح، 2 ترجمة، 3 تشغيل، 130 أوقفه المستخدم. */
+export async function exitKind(warned = false): Promise<string> {
+  await send("echo \"رمز=$?\"\r");
+  const code = await waitFor("رمز الخروج", () => /^رمز=(\d+)$/m.exec(screenText())?.[1], 8000);
+  return ({ "0": warned ? "warnings" : "ok", "1": "internal", "2": "compile", "3": "runtime", "130": "stopped" } as Record<string, string>)[code] ?? `code-${code}`;
+}
+
+export type Test = [name: string, body: () => Promise<string | void>];
 
 export const terminalTests: Test[] = [
   ["طرفية 6: سطر الصدفة كما ترسمه الصدفة نفسها، في مجلد المشروع", async () => {
@@ -320,8 +326,11 @@ export const terminalTests: Test[] = [
     const init = { clientX: view.left + cw * 10.5, clientY: view.top + 8, button: 0, bubbles: true, cancelable: true };
     q("terminal-view")!.dispatchEvent(new MouseEvent("mousedown", init));
     q("terminal-view")!.dispatchEvent(new MouseEvent("mouseup", init));
-    await waitText(/\^\[\[<0;11;1M\^\[\[<0;11;1m/, 5000);
-    await key("c", { ctrlKey: true, code: "KeyC" });
+    try {
+      await waitText(/\^\[\[<0;11;1M\^\[\[<0;11;1m/, 5000);
+    } finally {
+      await key("c", { ctrlKey: true, code: "KeyC" });       // cat لا يبقى يعمل إن فشل الاختبار
+    }
     await send("printf '\\033[?1000l\\033[?1006l'\r");
     await waitFor("إيقاف وضع الفأرة", () => term().screen()?.mouse === "", 5000);
   }],

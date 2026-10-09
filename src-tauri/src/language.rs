@@ -36,6 +36,25 @@ fn compiler_command(settings: &Settings, args: &[&str]) -> Result<Command, Strin
     Ok(cmd)
 }
 
+#[cfg(unix)]
+fn kill_pid(pid: u32) {
+    unsafe {
+        libc::kill(pid as libc::pid_t, libc::SIGKILL);
+    }
+}
+
+#[cfg(windows)]
+fn kill_pid(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    let _ = Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .creation_flags(0x0800_0000)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 /// يقتل عملية المجمّع إن لم تنتهِ خلال CHECK_TIMEOUT (finished تُضبط عند انتهائها).
 fn kill_after_timeout(pid: u32, finished: Arc<AtomicBool>) {
     thread::spawn(move || {
@@ -49,7 +68,7 @@ fn kill_after_timeout(pid: u32, finished: Arc<AtomicBool>) {
             waited += step;
         }
         if !finished.load(Ordering::SeqCst) {
-            crate::runner::kill_pid(pid);
+            kill_pid(pid);
         }
     });
 }
@@ -95,6 +114,25 @@ pub fn discover_options(settings: &Settings) -> Result<Vec<CompilerOption>, Stri
         *CACHE.lock().unwrap() = Some((stamp, options.clone()));
     }
     Ok(options)
+}
+
+#[derive(Serialize)]
+pub struct RunCommand {
+    /// الأمر الذي يُكتب في الطرفية (meem، أو مساره من الإعدادات).
+    pub command: String,
+    /// الخيارات المفعّلة مما يعلن عنه المجمّع الآن، ثم الوسائط الإضافية الحرة.
+    pub args: Vec<String>,
+}
+
+/// ما يكتبه زر التشغيل في الطرفية لتشغيل ملف: الأمر وخياراته (اسم الملف واقتباسه على الواجهة).
+#[tauri::command]
+pub async fn run_command(state: State<'_, AppState>, name: String) -> Result<RunCommand, String> {
+    validate_name(&name)?;
+    let settings = state.settings.lock().unwrap().clone();
+    let mut args = options::effective_flags(&settings, &discover_options(&settings)?);
+    args.extend(options::extra_args(&settings)?);
+    let command = settings.meem_path.clone().filter(|p| !p.trim().is_empty()).unwrap_or_else(|| "meem".into());
+    Ok(RunCommand { command, args })
 }
 
 #[derive(Serialize)]

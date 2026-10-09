@@ -5,7 +5,6 @@ mod files;
 mod language;
 mod options;
 mod overlay;
-mod runner;
 mod settings;
 mod terminal;
 
@@ -14,13 +13,11 @@ use std::sync::Mutex;
 
 use tauri::{Emitter, Manager, RunEvent, State, WindowEvent};
 
-use runner::RunSlot;
 use settings::Settings;
 
 /// الحالة المشتركة بين أوامر الواجهة.
 pub struct AppState {
     pub settings: Mutex<Settings>,
-    pub run: RunSlot,
     /// نسخة الظل المؤقتة لملفات المشروع (للفحص مع المحتوى غير المحفوظ).
     pub overlay: Mutex<overlay::Overlay>,
     /// تجربة الطرفية (spike): الطرفيات المفتوحة.
@@ -61,7 +58,6 @@ fn main() {
             let loaded = settings::load(app.handle());
             app.manage(AppState {
                 settings: Mutex::new(loaded),
-                run: RunSlot::default(),
                 overlay: Mutex::new(overlay::Overlay::default()),
                 terminals: terminal::Terminals::default(),
                 dirty: AtomicBool::new(false),
@@ -88,6 +84,7 @@ fn main() {
             language::language_info,
             language::check_code,
             language::compiler_options,
+            language::run_command,
             language::fix_code,
             language::module_info,
             language::available_modules,
@@ -103,10 +100,6 @@ fn main() {
             files::read_file,
             files::save_file,
             files::save_input,
-            runner::run_start,
-            runner::run_stop,
-            runner::run_input,
-            runner::run_close_stdin,
             set_dirty,
             confirm_close,
             e2e_report,
@@ -117,7 +110,6 @@ fn main() {
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
             // لا نترك برنامج المستخدم يتيماً بعد إغلاق المحرر
-            app_handle.state::<AppState>().run.kill_running("closed");
             app_handle.state::<AppState>().overlay.lock().unwrap().clear();
             app_handle.state::<AppState>().terminals.kill_all();
         }

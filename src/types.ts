@@ -27,7 +27,6 @@ export interface Settings {
   project_dir: string | null;
   compiler_root: string | null;
   interpreter: string | null;
-  timeout_secs: number;
   /** اختيار المستخدم الصريح لكل خيار تشغيل (--strict ...)؛ ما لم يُذكر يأخذ افتراضه. */
   run_flags: Record<string, boolean>;
   /** وسائط إضافية حرة تُلحق بأمر التشغيل. */
@@ -61,10 +60,6 @@ export interface FixResult {
   code: number | null;
 }
 
-export interface RunStarted {
-  run_id: number;
-  args: string[];
-}
 
 export interface EnvInfo {
   interpreter: string;
@@ -86,42 +81,10 @@ export interface SaveResult {
   stamp: string;
 }
 
-export type SegmentKind = "stdout" | "stderr" | "stdin" | "system";
-
-export interface Segment {
-  kind: SegmentKind;
-  text: string;
-}
-
-/** كتلة من أسطر المخرجات. الكتل المغلقة لا يُعاد رسمها، فتبقى الواجهة سريعة مع المخرجات الطويلة. */
-export interface OutputBlock {
-  id: number;
-  segs: Segment[];
-  chars: number;
-  closed: boolean;
-}
-
-export type RunKind =
-  | "idle" | "running" | "ok" | "warnings" | "compile" | "runtime"
-  | "internal" | "stopped" | "timeout" | "crashed" | "other";
-
 export interface RunStatus {
-  kind: RunKind;
+  /** idle لم يُشغَّل شيء، running برنامج يعمل في الطرفية، finished عاد سطر الصدفة، failed تعذّر البدء. */
+  kind: "idle" | "running" | "finished" | "failed";
   label: string;
-  code: number | null;
-}
-
-export interface OutputEvent {
-  run_id: number;
-  stream: "stdout" | "stderr";
-  text: string;
-}
-
-export interface ExitEvent {
-  run_id: number;
-  code: number | null;
-  reason: "exited" | "stopped" | "timeout" | "closed";
-  duration_ms: number;
 }
 
 /** يطابق قواعد الخلفية (files.rs)؛ الخلفية هي المرجع والواجهة تعطي الرسالة مبكراً. */

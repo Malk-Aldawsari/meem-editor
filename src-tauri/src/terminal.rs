@@ -494,6 +494,7 @@ impl Session {
         out
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn pid(&self) -> Option<u32> {
         self.pid
     }

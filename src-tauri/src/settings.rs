@@ -21,8 +21,8 @@ pub struct Settings {
     pub compiler_root: Option<String>,
     /// مسار مفسّر بايثون يحدده المستخدم؛ فارغ = الاكتشاف التلقائي.
     pub interpreter: Option<String>,
-    /// مهلة التشغيل بالثواني؛ 0 = بلا مهلة.
-    pub timeout_secs: u64,
+    /// مسار الأمر meem؛ فارغ = يُبحث عنه في PATH.
+    pub meem_path: Option<String>,
     /// اختيار المستخدم الصريح لكل خيار تشغيل يعلن عنه المجمّع (--strict ...)؛ ما لم يُذكر يأخذ افتراضه.
     pub run_flags: BTreeMap<String, bool>,
     /// وسائط إضافية حرة تُلحق بأمر التشغيل كما هي.
@@ -71,6 +71,7 @@ pub fn set_settings(app: AppHandle, state: State<AppState>, settings: Settings) 
     let mut clean = settings;
     clean.interpreter = clean.interpreter.filter(|s| !s.trim().is_empty());
     clean.shell = clean.shell.filter(|s| !s.trim().is_empty());
+    clean.meem_path = clean.meem_path.filter(|s| !s.trim().is_empty());
     clean.terminal_font = clean.terminal_font.filter(|s| !s.trim().is_empty());
     clean.extra_args = clean.extra_args.trim().to_string();
     crate::options::extra_args(&clean)?;      // وسائط حرة غير صالحة تُرفض عند الحفظ لا عند التشغيل

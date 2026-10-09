@@ -20,7 +20,7 @@ mkdir -p "$W/proj" "$W/cfg" "$W/shots" && touch "$W/.mce-e2e"
 
 rsync -a --delete --exclude .git --exclude __pycache__ "$ROOT/my_compiler" "$W/proj/" || exit 1
 cd "$W/proj" || exit 1
-find . -maxdepth 1 -type f -delete
+find . -mindepth 1 -maxdepth 1 ! -name my_compiler -exec rm -rf {} +
 cp "$HERE"/fixtures/* . && cp my_compiler/tests/programs/كل_اللغة.م my_compiler/tests/programs/كل_اللغة.in .
 # ملفات القبول للوحدات، في مجلد فرعي من المشروع (نسخة؛ الأصل في المجمّع لا يُمسّ)
 rm -rf متعدد && cp -r my_compiler/tests/programs/متعدد متعدد && rm -f متعدد/*.out

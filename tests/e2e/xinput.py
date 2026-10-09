@@ -7,7 +7,7 @@
 import sys
 import time
 
-from Xlib import X, XK, display
+from Xlib import X, XK, display, protocol
 from Xlib.ext import xtest
 
 d = display.Display()
@@ -30,14 +30,42 @@ win = find(d.screen().root, "my-code-editor")
 if win is None:
     print("NOWINDOW")
     sys.exit(1)
-win.configure(stack_mode=X.Above)
+root = d.screen().root
+ACTIVE = d.intern_atom("_NET_ACTIVE_WINDOW")
+
+
+def active_id():
+    prop = root.get_full_property(ACTIVE, X.AnyPropertyType)
+    return prop.value[0] if prop and len(prop.value) else None
+
+
+def is_ours(window_id):
+    """النافذة النشطة هي نافذة المحرر أو إطارها/ابنها (مدير النوافذ قد يبلّغ بأيٍّ منها)."""
+    if window_id is None:
+        return False
+    if window_id == win.id:
+        return True
+    try:
+        node = d.create_resource_object("window", window_id)
+        return find(node, "my-code-editor") is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+# تفعيل النافذة كما يطلبه شريط المهام (مدير النوافذ يمنع سرقة التركيز بـ set_input_focus وحدها)
+for _ in range(3):
+    if is_ours(active_id()):
+        break
+    event = protocol.event.ClientMessage(window=win, client_type=ACTIVE, data=(32, [2, X.CurrentTime, 0, 0, 0]))
+    root.send_event(event, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+    d.sync()
+    time.sleep(0.35)
+if not is_ours(active_id()):
+    print("NOFOCUS")
+    sys.exit(1)
 win.set_input_focus(X.RevertToParent, X.CurrentTime)
 d.sync()
 time.sleep(0.15)
-focus = d.get_input_focus().focus
-if not hasattr(focus, "id") or focus.id != win.id:
-    print("NOFOCUS")
-    sys.exit(1)
 
 MODS = {"ctrl": XK.XK_Control_L, "shift": XK.XK_Shift_L, "alt": XK.XK_Alt_L}
 
