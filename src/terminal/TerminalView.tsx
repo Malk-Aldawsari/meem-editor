@@ -1,11 +1,12 @@
 // عرض طرفية واحدة بعناصر نص عادية: كل سطر div ومقاطعه span؛ فالمتصفح هو من يصل الحروف العربية ويرتّب
 // الاتجاه (BiDi). لا canvas. حالة الشاشة تأتي جاهزة من الخلفية (alacritty_terminal).
 // للشاشة العادية وضع واحد «يميني»: كل سطر فقرة يمين-يسار (FlowRow). الشاشة البديلة (vim, htop) شبكة يسارية (GridRow).
-import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { findLocations } from "../language/diagnostics";
 import { Piece, RightPrompt, isPlainLtr, layoutPart, layoutRow, rightPrompt } from "./bidi";
+import { DEBUG_EVENTS, debugInput, describeEvent, inputDebugFile } from "./inputDebug";
 import { encodeMouse, keyToBytes } from "./keys";
 
 export interface Run { c: number; w: number; t: string; o?: number[]; fg?: string; bg?: string; a?: string }
@@ -402,6 +403,23 @@ export function TerminalView({ id, screen, fontFamily, fontSize, extension, onLi
   const [cell, setCell] = useState({ cw: 9, lh: 19 });
   const modes = useRef({ applicationCursor: false, bracketedPaste: false, mouse: "", alternate: false });
   const pressed = useRef(-1);
+  /** تركيب نص جارٍ (IME)، وآخر نص أُرسل عند انتهاء تركيب (لمنع تكراره). */
+  const composing = useRef(false);
+  const justComposed = useRef<string | null>(null);
+
+  // سجل التصحيح الاختياري (MEEM_DEBUG_INPUT): كل حدث إدخال يصل هذا العارض، قبل أي معالجة
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    let off = () => {};
+    void inputDebugFile().then((file) => {
+      if (!file) return;
+      const record = (e: Event) => debugInput(describeEvent(e));
+      for (const type of DEBUG_EVENTS) el.addEventListener(type, record, true);
+      off = () => { for (const type of DEBUG_EVENTS) el.removeEventListener(type, record, true); };
+    });
+    return () => off();
+  }, []);
 
   const lines = screen?.all ?? [];
   if (screen) {
@@ -592,13 +610,37 @@ export function TerminalView({ id, screen, fontFamily, fontSize, extension, onLi
         data-testid="terminal-input"
         onInput={(e) => {
           const el = e.currentTarget;
-          if ((e.nativeEvent as InputEvent).isComposing) return;
-          inputLog.push({ data: el.value, trusted: e.nativeEvent.isTrusted, at: Date.now() });
+          const native = e.nativeEvent as InputEvent;
+          // أثناء تركيب نص (IME، مفاتيح ميتة) النص المؤقت يتراكم في الحقل ولا يُرسل؛ يُرسل مرة عند انتهاء التركيب
+          if (composing.current || native.isComposing) return;
+          // WebKit يُدرج النص المركَّب بعد compositionend ويطلق input ثانياً به: أُرسل للتو، فلا يُكرَّر
+          if (native.inputType === "insertFromComposition" || (justComposed.current !== null && el.value === justComposed.current)) {
+            debugInput(`skip duplicate-after-composition value=${JSON.stringify(el.value)}`);
+            justComposed.current = null;
+            el.value = "";
+            return;
+          }
+          inputLog.push({ data: el.value, trusted: native.isTrusted, at: Date.now() });
           if (inputLog.length > 200) inputLog.shift();
           send(el.value);
           el.value = "";
         }}
-        onCompositionEnd={(e) => { send(e.currentTarget.value); e.currentTarget.value = ""; }}
+        onCompositionStart={() => { composing.current = true; justComposed.current = null; }}
+        onCompositionEnd={(e) => {
+          const el = e.currentTarget;
+          composing.current = false;
+          const text = e.data || el.value;
+          send(text);
+          el.value = "";
+          justComposed.current = text || null;
+          window.setTimeout(() => { justComposed.current = null; }, 120);
+        }}
+        // نص بقي في الحقل دون أن يُرسل (تركيب أُلغي) لا يُحمل إلى ما بعد فقد التركيز: يُهمل ولا يظهر لاحقاً في غير وقته
+        onBlur={(e) => {
+          if (e.currentTarget.value) debugInput(`drop stale-on-blur value=${JSON.stringify(e.currentTarget.value)}`);
+          e.currentTarget.value = "";
+          composing.current = false;
+        }}
         onPaste={(e) => { e.preventDefault(); paste(e.clipboardData.getData("text")); }}
       />
       <div className="tscreen" dir="ltr">

@@ -88,6 +88,8 @@ export interface EnvInfo {
   dir: string;
   /** "bundled" المضمَّن في المحرر، "custom" مجمّع مخصص من الإعدادات. */
   source: string;
+  /** من أين الحزمة المضمَّنة: "resources" (تطبيق مثبَّت)، "env" (MEEM_BUNDLE)، "pinned" (‎../.bundles‎). */
+  origin: string;
   version: string;
   /** إصدار الحزمة التي بُني عليها المحرر، وسطر نجاح الفحص الذاتي. */
   pinned_version: string;

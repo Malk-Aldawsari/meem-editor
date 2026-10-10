@@ -1,5 +1,5 @@
-import React from "react";
-import { Problem, RELATED_LABEL } from "../language/problems";
+import React, { useMemo, useState } from "react";
+import { PROBLEMS_SHOWN, Problem, RELATED_LABEL, groupProblems, oneLine, splitSourceLine } from "../language/problems";
 
 interface ProblemsPanelProps {
   problems: Problem[];
@@ -8,50 +8,126 @@ interface ProblemsPanelProps {
   /** يفتح الملف (إن كان من المشروع) وينقل المؤشر إلى الموضع. */
   onOpen: (file: string, line: number, column: number) => void;
   onClose: () => void;
+  /** ارتفاع اللوحة بالبكسل (يُسحب فاصلها العلوي)، وهل هي مطوية إلى شريطها. */
+  height: number;
+  collapsed: boolean;
+  onResizeStart: (e: React.MouseEvent) => void;
+  onToggleCollapse: () => void;
 }
 
 const ICON: Record<string, string> = { error: "✖", warning: "⚠" };
 
-/** قائمة المشاكل: كل تشخيص باسم ملفه وموضعه، وتحته المواضع المرتبطة به في ملفات أخرى. */
-export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({ problems, activeName, onOpen, onClose }) => (
-  <div className="problems-panel" data-testid="problems-panel">
-    <div className="terminal-header">
-      <span>⚑ المشاكل ({problems.length})</span>
-      <span className="header-spacer" />
-      <button className="terminal-tool" onClick={onClose}>إخفاء</button>
+/**
+ * قائمة المشاكل المضغوطة: سطر واحد لكل مشكلة (رمز الخطورة، الملف:سطر:عمود، النص مقتطعاً)، والمتكرر صف واحد
+ * بعدّاد. التفاصيل (النص كاملاً، السطر المصدري وموضع الخطأ فيه، التلميح، الملاحظات، المواضع المرتبطة، وكل
+ * مواضع المتكرر) تظهر تحت الصف عند النقر عليه، والنص الكامل في تلميح عند المرور. فوق حدّ معيّن يُعرض الأول
+ * مع زر «عرض الكل».
+ */
+export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
+  problems, activeName, onOpen, onClose, height, collapsed, onResizeStart, onToggleCollapse,
+}) => {
+  const groups = useMemo(() => groupProblems(problems), [problems]);
+  const [open, setOpen] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  const shown = all ? groups : groups.slice(0, PROBLEMS_SHOWN);
+  const errors = problems.filter((p) => p.diag.severity === "error").length;
+  const warnings = problems.length - errors;
+
+  return (
+    <div className={`problems-panel ${collapsed ? "collapsed" : ""}`} style={collapsed ? undefined : { height }} data-testid="problems-panel">
+      {!collapsed && <div className="problems-splitter" role="separator" title="اسحب لتغيير ارتفاع قائمة المشاكل" onMouseDown={onResizeStart} data-testid="problems-splitter" />}
+      <div className="terminal-header problems-header" onDoubleClick={onToggleCollapse}>
+        <button className="terminal-tool" onClick={onToggleCollapse} title={collapsed ? "إظهار القائمة" : "طيّ القائمة"} data-testid="problems-collapse">
+          {collapsed ? "▸" : "▾"}
+        </button>
+        <span data-testid="problems-title">
+          ⚑ المشاكل: <span className="problem-error"><span className="problem-icon">✖</span> {errors}</span>{" "}
+          <span className="problem-warning"><span className="problem-icon">⚠</span> {warnings}</span>
+          {groups.length !== problems.length && <span className="problems-note"> · {groups.length} صفاً بعد جمع المتكرر</span>}
+        </span>
+        <span className="header-spacer" />
+        <button className="terminal-tool" onClick={onClose}>إخفاء</button>
+      </div>
+      {!collapsed && (
+        <div className="problems-list" data-testid="problems-list">
+          {problems.length === 0 && <div className="problem-empty">لا أخطاء ولا تحذيرات.</div>}
+          {shown.map((group) => {
+            const p = group.first;
+            const expanded = open === group.key;
+            const text = oneLine(p.diag.message);
+            return (
+              <div
+                key={group.key} className={`problem problem-${p.diag.severity} ${expanded ? "open" : ""}`}
+                data-testid="problem" data-file={p.file ?? ""} data-count={group.items.length}
+              >
+                <div
+                  className={`problem-main ${p.file ? "problem-link" : ""}`}
+                  title={`[${p.diag.phase_label}] ${text}${p.diag.hint ? `\nتلميح: ${oneLine(p.diag.hint)}` : ""}\n(انقر للتفاصيل${p.file ? " وللانتقال إلى الموضع" : ""})`}
+                  onClick={() => {
+                    setOpen(expanded ? null : group.key);
+                    if (p.file) onOpen(p.file, p.diag.line, p.diag.column);
+                  }}
+                >
+                  <span className="problem-icon">{ICON[p.diag.severity] ?? "ℹ"}</span>
+                  <span className={`problem-where ${p.file === activeName ? "problem-here" : ""}`}>
+                    <bdi>{p.label}</bdi>:<span dir="ltr">{p.diag.line}:{p.diag.column}</span>
+                  </span>
+                  {group.items.length > 1 && <span className="problem-count" title="المشكلة نفسها في أكثر من موضع">×{group.items.length}</span>}
+                  <span className="problem-text">{text}</span>
+                </div>
+                {expanded && <Details group={group} onOpen={onOpen} />}
+              </div>
+            );
+          })}
+          {groups.length > shown.length && (
+            <button className="problems-more" onClick={() => setAll(true)} data-testid="problems-show-all">
+              عرض الكل ({groups.length}) — المعروض أول {shown.length}
+            </button>
+          )}
+        </div>
+      )}
     </div>
-    <div className="problems-list">
-      {problems.length === 0 && <div className="problem-empty">لا أخطاء ولا تحذيرات.</div>}
-      {problems.map((p, i) => (
-        <div key={i} className={`problem problem-${p.diag.severity}`} data-testid="problem" data-file={p.file ?? ""}>
-          <div
-            className={`problem-main ${p.file ? "problem-link" : ""}`}
-            title={p.file ? "افتح الملف عند هذا الموضع" : "ملف من خارج المشروع"}
-            onClick={() => p.file && onOpen(p.file, p.diag.line, p.diag.column)}
-          >
-            <span className="problem-icon">{ICON[p.diag.severity] ?? "ℹ"}</span>
-            <span className={`problem-where ${p.file === activeName ? "problem-here" : ""}`}>
-              <bdi>{p.label}</bdi> <span dir="ltr">{p.diag.line}:{p.diag.column}</span>
-            </span>
-            <span className="problem-text">[{p.diag.phase_label}] {p.diag.message}</span>
-          </div>
-          {p.related.map((r, j) => (
-            <div
-              key={j}
-              className={`problem-related ${r.file && r.line > 0 ? "problem-link" : ""}`}
-              data-testid="problem-related"
-              data-file={r.file ?? ""}
-              data-line={r.line}
-              data-kind={r.kind}
-              onClick={() => r.file && r.line > 0 && onOpen(r.file, r.line, Math.max(1, r.column))}
-            >
-              ↳ {RELATED_LABEL[r.kind] ?? r.kind}:{" "}
-              <span className="problem-where"><bdi>{r.label}</bdi>{r.line > 0 && <> <span dir="ltr">{r.line}:{r.column}</span></>}</span>
-            </div>
-          ))}
-          {(p.diag.notes ?? []).map((note, j) => <div key={`n${j}`} className="problem-related">{note}</div>)}
+  );
+};
+
+function Details({ group, onOpen }: { group: ProblemGroup; onOpen: ProblemsPanelProps["onOpen"] }) {
+  const p = group.first;
+  const d = p.diag;
+  const source = d.source_line ? splitSourceLine(d.source_line, d.column, d.length) : null;
+  return (
+    <div className="problem-details" data-testid="problem-details">
+      <div className="problem-full">[{d.phase_label}] {d.message}</div>
+      {source && (
+        <div className="problem-source" dir="auto" title="السطر كما رآه المجمّع، والمعلَّم موضع الخطأ">
+          {source[0]}<mark>{source[1] || " "}</mark>{source[2]}
+        </div>
+      )}
+      {d.hint && <div className="problem-hint">تلميح: {d.hint}</div>}
+      {(d.notes ?? []).map((note, j) => <div key={`n${j}`} className="problem-related">{note}</div>)}
+      {p.related.map((r, j) => (
+        <div
+          key={j}
+          className={`problem-related ${r.file && r.line > 0 ? "problem-link" : ""}`}
+          data-testid="problem-related" data-file={r.file ?? ""} data-line={r.line} data-kind={r.kind}
+          onClick={() => r.file && r.line > 0 && onOpen(r.file, r.line, Math.max(1, r.column))}
+        >
+          ↳ {RELATED_LABEL[r.kind] ?? r.kind}:{" "}
+          <span className="problem-where"><bdi>{r.label}</bdi>{r.line > 0 && <>:<span dir="ltr">{r.line}:{r.column}</span></>}</span>
         </div>
       ))}
+      {group.items.length > 1 && (
+        <div className="problem-positions">
+          المواضع ({group.items.length}):{" "}
+          {group.items.map((item, j) => (
+            <span
+              key={j} className={`problem-where ${item.file ? "problem-link" : ""}`} data-testid="problem-position"
+              onClick={() => item.file && onOpen(item.file, item.diag.line, item.diag.column)}
+            ><span dir="ltr">{item.diag.line}:{item.diag.column}</span></span>
+          ))}
+        </div>
+      )}
     </div>
-  </div>
-);
+  );
+}
+
+type ProblemGroup = ReturnType<typeof groupProblems>[number];

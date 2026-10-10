@@ -43,6 +43,9 @@ export const bundleTests: Test[] = [
     check(envInfo()!.title.includes(`${BUNDLE}/meem`) && envInfo()!.title.includes("الفحص الذاتي نجح"), envInfo()!.title);
     check(!q("meem-problem"), "رسالة مشكلة المجمّع ظاهرة والمجمّع سليم");
     check(hooks().settings()?.meem_path == null, "في الإعدادات مجمّع مخصص");
+    // نسخة التطوير وجدت الحزمة وحدها (بلا MEEM_BUNDLE في وضع --bundle: من ‎../.bundles‎)
+    const origin = envInfo()!.getAttribute("data-origin");
+    check(origin === (import.meta.env.VITE_E2E_MODE === "bundle" ? "pinned" : "env"), `مصدر الحزمة: ${origin}`);
     const files = (await invoke<{ name: string }[]>("list_files")).map((f) => f.name);
     check(!files.some((f) => f.includes("my_compiler")), "ملفات المجمّع في المشروع");
     return text;
@@ -53,6 +56,9 @@ export const bundleTests: Test[] = [
     await clear();
     const bash = await whichMeem("bash");
     check(bash === `${BUNDLE}/meem`, `bash يجد meem في ${bash}`);
+    // ما يضبطه المحرر لنفسه لعرض WebKit لا يتسرب إلى الصدفة
+    await send('echo "wk=[${WEBKIT_DISABLE_COMPOSITING_MODE:-}]"\r');
+    await waitFor("بيئة الصدفة", () => /^wk=\[\]$/m.test(screenText()), 5000);
     await send("meem عربي.م\r");
     await waitFor("ناتج meem في bash", () => /^مرحبا بالعالم$/m.test(screenText()), 20000);
     await shot("b1-path-bash");
@@ -88,9 +94,19 @@ export const bundleTests: Test[] = [
     await waitFor("نص الرخصة", () => (q("about-license")?.textContent?.length ?? 0) > 200, 5000);
     check(/Redistribution|BSD|Copyright/.test(q("about-license")!.textContent!), "نص رخصة llvmlite");
     await shot("b3b-about-license");
+    // رخص مكوّنات المحرر نفسه
+    const count = await waitFor("رخص مكوّنات المحرر", () => q("about-components-count")?.textContent, 8000);
+    const components = [...q("about-components")!.querySelectorAll("button")];
+    check(components.length > 200 && /\d+ حزمة Rust و \d+ حزمة npm/.test(count), `المكوّنات: ${components.length} — ${count}`);
+    check(["tauri", "react", "@codemirror/view", "alacritty_terminal"].every((name) => q(`component-${name}`)), "مكوّن رئيسي ناقص");
+    check(components[0].textContent!.includes("tauri"), `أول القائمة: ${components[0].textContent}`);
+    q("component-react")!.click();
+    await waitFor("نص رخصة React", () => /MIT License[\s\S]*Permission is hereby granted/.test(q("about-component-license")?.textContent ?? ""), 5000);
+    q("about-component-license")!.scrollIntoView({ block: "end" });
+    await shot("b3c-about-editor-licenses");
     q("about-close")!.click();
     await waitFor("إغلاق حول", () => !q("about-modal"));
-    return `${licenses.length} ملف رخصة`;
+    return `${licenses.length} ملف رخصة للمجمّع، و${components.length} مكوّناً للمحرر`;
   }],
 
   ["مجمّع مخصص يستبدل المضمَّن؛ فحصه الذاتي في الخلفية لا يجمّد الواجهة، والتشغيل ينتظر نتيجته", async () => {
@@ -140,6 +156,36 @@ export const bundleTests: Test[] = [
     await setCustom(null);
     await ready("bundled", 30000);
     check(!q("meem-problem"), "بقيت رسالة المشكلة بعد العودة للمضمَّن");
+  }],
+
+  ["سجل تصحيح الإدخال (MEEM_DEBUG_INPUT): أحداث المفاتيح والإدخال وما كُتب إلى الـ PTY وأمر زر التشغيل", async () => {
+    const file = await invoke<string | null>("debug_input_file");
+    if (!file) return "MEEM_DEBUG_INPUT غير مضبوط في هذا الوضع: لا سجل (كما يجب)";
+    await showTerminal();
+    await clear();
+    // حرف مكتوب قبل زر التشغيل (كالحرف الدخيل): زر التشغيل يمحو السطر قبل أمره، فلا يفسده
+    const input = q("terminal-input") as HTMLTextAreaElement;
+    input.focus();
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ل", code: "KeyG", bubbles: true, cancelable: true }));
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "ل");
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, data: "ل", inputType: "insertText" }));
+    await waitFor("الحرف في سطر الصدفة", () => cursorLine().endsWith("ل"), 4000);
+    await report("XKEY Home");
+    await sleep(900);
+    await hooks().openFile("عربي.م");
+    q("run")!.click();
+    await waitFor("ناتج التشغيل", () => /^مرحبا بالعالم$/m.test(screenText()), 20000);
+    check(!/خيار غير معروف|command not found/.test(screenText()) && /meem 'عربي\.م'( --[a-z-]+)*$/m.test(screenText().replace(/\n(?=\S*--)/g, "")), `أمر التشغيل فسد: ${screenText().slice(0, 300)}`);
+    await sleep(500);
+    const log = (await invoke<{ content: string }>("read_file", { name: file.slice(file.lastIndexOf("/") + 1) })).content;
+    const lines = log.trim().split("\n");
+    check(lines.length <= 100 && lines.every((l) => /^#\d+ t=\d+ /.test(l)), `شكل السجل: ${lines.length} سطراً`);
+    for (const needle of [
+      'keydown trusted=false target=terminal-input key="ل" code=KeyG', 'input trusted=false target=terminal-input inputType=insertText data="ل"',
+      'pty-write term=', 'bytes="ل"', 'keydown trusted=true', 'key="Home" code=Home', 'run-button term=', "command=\"meem 'عربي.م'", 'bytes="\\u{5}\\u{15}meem ',
+    ]) check(log.includes(needle), `السجل بلا: ${needle}\n${lines.slice(-12).join("\n")}`);
+    await report(`NOTE سجل الإدخال: ${lines.length} سطراً، آخره: ${lines[lines.length - 1].slice(0, 160)}`);
+    return file;
   }],
 ];
 

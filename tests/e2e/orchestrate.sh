@@ -18,6 +18,7 @@ while [ $SECONDS -lt $deadline ]; do
         "DONE-NOMEEM") sleep 1; xwin close >> "$OUT" 2>&1; echo FINISHED >> "$OUT"; exit 0 ;;
         "RESIZE "*) xwin resize ${line#RESIZE } >> "$OUT" 2>&1 ;;
         "XKEY "*) /usr/bin/python3 "$HERE/xinput.py" key "${line#XKEY }" >> "$OUT" 2>&1 ;;
+        "XMOVE "*) /usr/bin/python3 "$HERE/xinput.py" move ${line#XMOVE } >> "$OUT" 2>&1 ;;
         "XDRAG "*) /usr/bin/python3 "$HERE/xinput.py" drag ${line#XDRAG } >> "$OUT" 2>&1 ;;
         "XCLIP "*) echo "CLIPBOARD ${line#XCLIP }: $(xclip -o -selection clipboard 2>/dev/null)" >> "$OUT" ;;
         "PROCS "*) set -- ${line#PROCS }; tag=$1; shift; echo "PROCS $tag: $(pgrep -fc "$*")" >> "$OUT" ;;

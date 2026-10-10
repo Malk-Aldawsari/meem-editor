@@ -103,6 +103,15 @@ elif sys.argv[1] == "click":
         d.sync()
         time.sleep(0.09)
     print("CLICK", x, y, count)
+elif sys.argv[1] == "move":
+    # move x y: تحريك مؤشر الفأرة الحقيقي (للمرور فوق عنصر)، على خطوتين كي يصل حدث حركة داخل النافذة
+    x, y = int(float(sys.argv[2])), int(float(sys.argv[3]))
+    origin = win.translate_coords(d.screen().root, 0, 0)
+    for dx in (-6, -3, 0):
+        xtest.fake_input(d, X.MotionNotify, x=-origin.x + x + dx, y=-origin.y + y)
+        d.sync()
+        time.sleep(0.06)
+    print("MOVE", x, y)
 elif sys.argv[1] == "drag":
     x1, y1, x2, y2 = (int(float(v)) for v in sys.argv[2:6])
     origin = win.translate_coords(d.screen().root, 0, 0)

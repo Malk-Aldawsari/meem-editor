@@ -11,7 +11,7 @@
 HERE="$(cd "$(dirname "$0")" && pwd)"
 EDITOR_ROOT="$(cd "$HERE/../.." && pwd)"
 BUNDLE="$("$EDITOR_ROOT/scripts/bundle-path.sh")" || exit 1
-MODE=full; if [ "$1" = "--no-meem" ]; then MODE=nomeem; shift; elif [ "$1" = "--rtl" ]; then MODE=rtl; shift; elif [ "$1" = "--explorer" ]; then MODE=explorer; shift; elif [ "$1" = "--bundle" ]; then MODE=bundle; shift; fi
+MODE=full; if [ "$1" = "--no-meem" ]; then MODE=nomeem; shift; elif [ "$1" = "--rtl" ]; then MODE=rtl; shift; elif [ "$1" = "--explorer" ]; then MODE=explorer; shift; elif [ "$1" = "--bundle" ]; then MODE=bundle; shift; elif [ "$1" = "--problems" ]; then MODE=problems; shift; elif [ "$1" = "--terminal" ]; then MODE=terminal; shift; fi
 W="${1:-$(mktemp -d)}"
 # مجلد العمل يُفرَّغ قبل كل تشغيل: لا نقبل إلا مجلداً أنشأه هذا السكربت (فيه العلامة) أو مجلداً بلا proj
 if [ -e "$W/proj" ] && [ ! -e "$W/.mce-e2e" ]; then
@@ -36,8 +36,16 @@ printf 'اطبع("نسخة 1")\n' > خارجي.م
 rm -rf "$W"/cfg/* "$W"/shots/*.png "$W/e2e.log"
 printf '{}' > "$W/cfg/settings.json"
 
-# المحرر يأخذ المجمّع من الحزمة المضمَّنة: في نسخة التطوير مسارها من MEEM_BUNDLE. وضع --no-meem: مسار بلا حزمة.
-if [ "$MODE" = nomeem ]; then export MEEM_BUNDLE="$W/no-bundle"; else export MEEM_BUNDLE="$BUNDLE"; fi
+# نسخة التطوير تجد الحزمة وحدها: MEEM_BUNDLE إن حُدّد، وإلا النسخة المثبَّتة في ‎../.bundles‎ (أو MEEM_BUNDLES).
+# وضع --bundle يتركها تجدها بلا متغير (كما يشغّل المطوّر npm run tauri dev)، ووضع --no-meem يوجّهها إلى مجلد
+# نسخ فارغ فتُعرض رسالة «ثبّت الحزمة» بأمرها.
+case "$MODE" in
+  nomeem) unset MEEM_BUNDLE; mkdir -p "$W/empty-bundles"; export MEEM_BUNDLES="$W/empty-bundles" ;;
+  bundle) if [ -z "${MEEM_BUNDLE:-}" ]; then unset MEEM_BUNDLE; fi ;;
+  *) export MEEM_BUNDLE="$BUNDLE" ;;
+esac
+# سجل تصحيح إدخال الطرفية (ملف مخفي في المشروع ليقرأه الاختبار) في وضع --bundle
+if [ "$MODE" = bundle ]; then export MEEM_DEBUG_INPUT="$W/proj/.input-debug.log"; fi
 # مجمّعات مخصصة للاختبار: غلاف حول المضمَّن فحصه الذاتي بطيء، وآخر فحصه الذاتي يفشل
 mkdir -p "$W/slow" "$W/broken"
 printf '#!/bin/sh\n[ "$1" = --self-test ] && sleep 4\nexec "%s/meem" "$@"\n' "$BUNDLE" > "$W/slow/meem"

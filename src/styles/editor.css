@@ -343,21 +343,39 @@ select.field-input {
 /* زر الإصلاح حين في الملف تحذيرات، والإشعار متعدد الأسطر (تقرير الإصلاح) */
 .btn-fix { background-color: #9a6700; color: #ffffff; }
 .btn-fix:hover:not(:disabled) { background-color: #b57d00; }
-.notice span { white-space: pre-wrap; }
 
-/* قائمة المشاكل: كل تشخيص باسم ملفه، وتحته المواضع المرتبطة */
-.problems-panel { max-height: 170px; display: flex; flex-direction: column; background-color: #181818; border-top: 1px solid #333333; direction: rtl; }
-.problems-list { overflow-y: auto; padding: 4px 12px; font-size: 13px; color: #d4d4d4; }
-.problem { padding: 2px 0; border-bottom: 1px solid #262626; }
-.problem-main, .problem-related { display: flex; gap: 8px; align-items: baseline; }
-.problem-related { padding-inline-start: 22px; color: #9aa0a6; font-size: 12px; }
+/* قائمة المشاكل المضغوطة: سطر واحد لكل مشكلة، والتفاصيل عند النقر. تنكمش هي لا المحرر. */
+.editor-area { min-height: 140px; }
+.problems-panel { flex: 0 1 auto; min-height: 27px; display: flex; flex-direction: column; background-color: #181818; border-top: 1px solid #333333; direction: rtl; position: relative; overflow: hidden; }
+.problems-panel.collapsed { flex: 0 0 auto; }
+.problems-splitter { position: absolute; top: -2px; inset-inline: 0; height: 5px; cursor: row-resize; z-index: 2; }
+.problems-splitter:hover { background: #007acc; }
+.problems-header { flex-shrink: 0; min-height: 26px; padding-block: 0; font-size: 12px; }
+.problems-header .terminal-tool { padding: 0 6px; }
+.problems-note { color: #8b949e; }
+.problems-list { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 8px; font-size: 12.5px; color: #d4d4d4; }
+.problem { border-bottom: 1px solid #222222; }
+.problem-main { display: flex; gap: 8px; align-items: center; height: 22px; white-space: nowrap; min-width: 0; }
+.problem.open > .problem-main { background: #24272b; }
+.problem-related { display: flex; gap: 8px; align-items: baseline; color: #9aa0a6; font-size: 12px; }
 .problem-link { cursor: pointer; }
-.problem-link:hover .problem-where { text-decoration: underline; color: #ffffff; }
+.problem-link:hover .problem-where, .problem-where.problem-link:hover { text-decoration: underline; color: #ffffff; }
 .problem-where { color: #9cdcfe; flex-shrink: 0; }
 .problem-here { font-weight: 700; }
 .problem-error .problem-icon { color: #f44747; }
 .problem-warning .problem-icon { color: #e2b93d; }
-.problem-text { overflow-wrap: anywhere; }
+.problem-count { flex-shrink: 0; font-size: 11px; background: #3c3c3c; border-radius: 8px; padding: 0 6px; color: #ffffff; }
+/* النص الطويل يُقتطع بـ «…» ولا يلتف */
+.problem-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.problem-details { padding: 4px 26px 6px; display: flex; flex-direction: column; gap: 3px; font-size: 12px; background: #1f2124; overflow-wrap: anywhere; }
+.problem-full { color: #e6e6e6; white-space: pre-wrap; }
+.problem-source { font-family: 'DejaVu Sans Mono', monospace; background: #151515; border: 1px solid #2d2d2d; border-radius: 3px; padding: 1px 6px; white-space: pre-wrap; }
+.problem-source mark { background: transparent; color: inherit; text-decoration: underline wavy #f44747; text-underline-offset: 3px; }
+.problem-warning .problem-source mark { text-decoration: underline dotted #e2b93d; }
+.problem-hint { color: #b5cea8; white-space: pre-wrap; }
+.problem-positions { display: flex; flex-wrap: wrap; gap: 4px 10px; color: #9aa0a6; }
+.problems-more { margin: 4px 0; background: transparent; border: 1px dashed #454545; color: #9cdcfe; font: inherit; font-size: 12px; padding: 1px 10px; border-radius: 3px; cursor: pointer; }
+.problems-more:hover { color: #ffffff; border-color: #007acc; }
 .problem-empty { color: #8b949e; padding: 6px 0; }
 .problems-toggle { cursor: pointer; }
 .problems-list::-webkit-scrollbar { width: 10px; }
@@ -375,7 +393,6 @@ select.field-input {
 
 /* المجمّع غير موجود أو عقده لا يوافق المحرر: خطوات واضحة، ثابتة حتى تُحل */
 .notice-setup { background-color: #3a2d0c; color: #f6dfa4; align-items: flex-start; }
-.notice-setup span { white-space: pre-wrap; flex: 1; direction: rtl; unicode-bidi: plaintext; }
 
 /* فاصل لوحة الطرفية: يُسحب بالفأرة لتغيير ارتفاعها */
 .term-splitter { height: 5px; flex-shrink: 0; cursor: row-resize; background: #2d2d2d; }
@@ -399,3 +416,28 @@ select.field-input {
 .about-licenses .btn { font-size: 11px; padding: 2px 8px; }
 .about-licenses .btn.active { background: #094771; color: #ffffff; }
 .modal:has(.about) { width: min(760px, 92vw); }
+
+/* أشرطة الرسائل لا تدفع التخطيط: سطر واحد مقتطع، والنص الكامل عند النقر بحدّ أقصى وتمرير داخلي */
+.notice { flex: 0 1 auto; min-height: 30px; min-width: 0; }
+.notice .notice-text { flex: 1; min-width: 0; unicode-bidi: plaintext; }
+.notice-clamped .notice-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
+.notice-open { align-items: flex-start; max-height: 26vh; overflow-y: auto; }
+.notice-open .notice-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.notice-more { font-size: 11px; padding: 1px 8px; flex-shrink: 0; }
+.notice .btn, .notice .terminal-close { flex-shrink: 0; }
+/* تلميح التشخيص داخل المحرر (يظهر عند المرور فقط): صغير ومحدود العرض والارتفاع */
+.cm-tooltip.cm-tooltip-lint, .cm-tooltip-hover .cm-tooltip-lint { max-width: min(460px, 60vw); max-height: 38vh; overflow-y: auto; }
+.cm-diagnostic { font-size: 12.5px; line-height: 1.6; padding: 3px 8px; overflow-wrap: anywhere; }
+/* شريط الحالة: خطأ المجمّع الطويل لا يزيح بقية العناصر */
+.status-env-error { max-width: 46vw; white-space: nowrap; }
+/* رخص مكوّنات المحرر في «حول» */
+.about-components { display: flex; flex-direction: column; max-height: 190px; overflow-y: auto; border: 1px solid #333333; border-radius: 4px; background: #1b1b1b; }
+.about-component { display: flex; gap: 8px; align-items: baseline; background: transparent; border: none; border-bottom: 1px solid #262626; color: #d4d4d4; font: inherit; font-size: 12px;
+  padding: 2px 8px; cursor: pointer; text-align: left; }
+.about-component:hover, .about-component.active { background: #094771; color: #ffffff; }
+.about-component-name { font-weight: 600; }
+.about-component-version { color: #8b949e; }
+.about-component-license { margin-inline-start: auto; color: #b5cea8; white-space: nowrap; }
+.notice-open::-webkit-scrollbar { width: 10px; }
+.notice-open::-webkit-scrollbar-track { background: transparent; }
+.notice-open::-webkit-scrollbar-thumb { background: #00000055; border-radius: 5px; }

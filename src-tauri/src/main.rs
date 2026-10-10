@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod compiler;
+mod debug_input;
 mod files;
 mod language;
 mod options;
@@ -23,6 +24,8 @@ pub struct AppState {
     pub terminals: terminal::Terminals,
     /// المجمّع المستعمل ونتيجة فحصه (يجري في الخلفية عند البدء).
     pub compiler: compiler::Compiler,
+    /// سجل تصحيح إدخال الطرفية (MEEM_DEBUG_INPUT)؛ معطّل بلا المتغير.
+    pub input_debug: debug_input::InputDebug,
     /// مراقبة ملفات المشروع (شجرة المستكشف).
     pub tree: tree::TreeWatch,
     /// هل في الواجهة تعديلات غير محفوظة؟ (تحدّثها الواجهة؛ تُفحص عند طلب إغلاق النافذة)
@@ -53,7 +56,47 @@ fn e2e_report(line: String) {
     }
 }
 
+static WEBKIT_ENV_SET_BY_US: AtomicBool = AtomicBool::new(false);
+
+/// هل ضبط المحرر WEBKIT_DISABLE_COMPOSITING_MODE لنفسه (فلا يُورَّث للصدفة)؟
+pub fn webkit_env_is_ours() -> bool {
+    WEBKIT_ENV_SET_BY_US.load(Ordering::SeqCst)
+}
+
+/// هل يضبط المحرر WEBKIT_DISABLE_COMPOSITING_MODE=1؟ نعم في لينكس ما لم يحدده المستخدم بنفسه (أي قيمة) أو
+/// يطلب إبقاء التركيب المسرَّع بـ MEEM_WEBKIT_COMPOSITING=1.
+pub fn should_disable_compositing(linux: bool, existing: Option<&str>, keep: Option<&str>) -> bool {
+    linux && existing.is_none() && !matches!(keep.map(str::trim), Some("1" | "true" | "yes" | "on"))
+}
+
+/// WebKitGTK على بعض أجهزة لينكس (تعريفات رسوميات معيّنة) يعرض نافذة فارغة أو يتعطل في وضع التركيب المسرَّع.
+/// المتغير يجب أن يُضبط قبل إنشاء أي نافذة، فيُضبط هنا أول main، ولا يحتاجه المستخدم في أمر التشغيل.
+fn prepare_webkit() {
+    let existing = std::env::var("WEBKIT_DISABLE_COMPOSITING_MODE").ok();
+    let keep = std::env::var("MEEM_WEBKIT_COMPOSITING").ok();
+    if should_disable_compositing(cfg!(target_os = "linux"), existing.as_deref(), keep.as_deref()) {
+        std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+        WEBKIT_ENV_SET_BY_US.store(true, Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_disable_compositing;
+
+    #[test]
+    fn compositing_is_disabled_on_linux_unless_the_user_decided() {
+        assert!(should_disable_compositing(true, None, None));
+        assert!(should_disable_compositing(true, None, Some("0")));
+        assert!(!should_disable_compositing(false, None, None), "غير لينكس");
+        assert!(!should_disable_compositing(true, Some("0"), None), "المستخدم حدّد القيمة");
+        assert!(!should_disable_compositing(true, Some("1"), None), "مضبوط أصلاً");
+        assert!(!should_disable_compositing(true, None, Some("1")), "طلب إبقاء التركيب المسرَّع");
+    }
+}
+
 fn main() {
+    prepare_webkit();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -64,6 +107,7 @@ fn main() {
                 terminals: terminal::Terminals::default(),
                 tree: tree::TreeWatch::default(),
                 compiler: compiler::Compiler::default(),
+                input_debug: debug_input::InputDebug::from_env(),
                 dirty: AtomicBool::new(false),
                 allow_close: AtomicBool::new(false),
             });
@@ -91,6 +135,8 @@ fn main() {
             compiler::recheck_compiler,
             compiler::about_info,
             compiler::about_license,
+            debug_input::debug_input_file,
+            debug_input::debug_input_events,
             language::language_info,
             language::check_code,
             language::compiler_options,

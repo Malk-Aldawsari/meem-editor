@@ -2,6 +2,7 @@
 // كل تبويب PTY يشغّل صدفة المستخدم في مجلد المشروع. اللوحة تعرض التبويب النشط فقط؛ البقية تعمل في الخلفية.
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { debugInput } from "./inputDebug";
 import { listen } from "@tauri-apps/api/event";
 import { LinkHandler, ScreenModel, Snapshot, TerminalView, focusTerminal, inputLog } from "./TerminalView";
 import "./terminal.css";
@@ -204,7 +205,10 @@ export const TerminalPanel = forwardRef<TerminalPanelHandle, Props>(
         }
         // الأمر قد يتوقف على الطرفية التي اختيرت (هل مجلد المجمّع الحالي في مسارها؟)
         const line = typeof command === "string" ? command : await command(id);
-        await invoke("term_write", { id, data: `${line}\r` });
+        // Ctrl+E ثم Ctrl+U قبل الأمر: ما كان مكتوباً في سطر الصدفة (ولو حرفاً واحداً قبل المؤشر أو بعده) يُمحى،
+        // فلا يلتصق بالأمر ويفسده
+        debugInput(`run-button term=${id} command=${JSON.stringify(line)}`);
+        await invoke("term_write", { id, data: `\x05\x15${line}\r` });
         window.setTimeout(focusTerminal, 30);
         return id;
       },

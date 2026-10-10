@@ -9,7 +9,10 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "node tests/run.mjs",
-    "build:app": "bash scripts/prepare-bundle.sh && tauri build --config src-tauri/tauri.bundle.conf.json"
+    "build:app": "bash scripts/prepare-bundle.sh && tauri build --config src-tauri/tauri.bundle.conf.json",
+    "licenses": "node scripts/collect-licenses.mjs",
+    "predev": "node scripts/collect-licenses.mjs",
+    "prebuild": "node scripts/collect-licenses.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.3",

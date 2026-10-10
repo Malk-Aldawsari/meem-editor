@@ -41,17 +41,108 @@ pub fn exe_name() -> &'static str {
     if cfg!(windows) { "meem.exe" } else { "meem" }
 }
 
-/// مجلد الحزمة المضمَّنة: موارد التطبيق (بجوار المنفِّذ المثبَّت). في نسخة التطوير وحدها يسبقه المتغير
-/// MEEM_BUNDLE (مسار مجلد الحزمة)، فلا تُنسخ الحزمة إلى شجرة المصدر.
-pub fn bundled_dir(app: &AppHandle) -> Option<PathBuf> {
-    if cfg!(debug_assertions) {
-        if let Ok(dir) = std::env::var("MEEM_BUNDLE") {
-            if !dir.trim().is_empty() {
-                return Some(PathBuf::from(dir));
-            }
-        }
+/// أين يُبحث عن الحزمة المضمَّنة وما وُجد: المجلد إن وُجدت، ومصدره، وإلا ما يجب فعله بالأمر الدقيق.
+#[derive(Clone, Debug, Default)]
+pub struct Bundled {
+    pub dir: Option<PathBuf>,
+    /// "resources" موارد التطبيق المثبَّت، "env" المتغير MEEM_BUNDLE، "pinned" النسخة المثبَّتة في ‎../.bundles‎.
+    pub origin: &'static str,
+    /// حين لا توجد: الرسالة التي تشرح السبب والأمر الذي يُنفَّذ.
+    pub help: String,
+}
+
+fn has_meem(dir: &Path) -> bool {
+    dir.join(exe_name()).is_file()
+}
+
+/// نسخة الإصدار: الحزمة في موارد التطبيق بجوار المنفِّذ المثبَّت، ولا مكان غيرها.
+fn bundled_release(resources: Option<PathBuf>) -> Bundled {
+    match resources.map(|dir| dir.join("meem")) {
+        Some(dir) if has_meem(&dir) => Bundled { dir: Some(dir), origin: "resources", help: String::new() },
+        Some(dir) => Bundled {
+            dir: None,
+            origin: "resources",
+            help: format!(
+                "تثبيت المحرر تالف: المجمّع المضمَّن غير موجود في\n  {}\nأعد تثبيت المحرر.",
+                dir.join(exe_name()).display()
+            ),
+        },
+        None => Bundled {
+            dir: None,
+            origin: "resources",
+            help: "تثبيت المحرر تالف: تعذّر تحديد مجلد موارد التطبيق الذي فيه المجمّع المضمَّن. أعد تثبيت المحرر.".into(),
+        },
     }
-    app.path().resource_dir().ok().map(|dir| dir.join("meem"))
+}
+
+/// نسخة التطوير (npm run tauri dev) تجد الحزمة وحدها بهذا الترتيب: المتغير MEEM_BUNDLE، ثم النسخة المثبَّتة في
+/// ‎../.bundles‎ (بجوار مجلد المحرر، أو في MEEM_BUNDLES) بالاسم المكتوب في meem-bundle.json. وإن لم توجد فالرسالة
+/// تذكر الأمر الدقيق لكل حالة. editor: مجلد مصدر المحرر.
+pub fn bundled_dev(env_bundle: Option<String>, env_bundles: Option<String>, editor: &Path, pin_name: &str) -> Bundled {
+    if let Some(value) = env_bundle.filter(|v| !v.trim().is_empty()) {
+        let dir = PathBuf::from(&value);
+        return if has_meem(&dir) {
+            Bundled { dir: Some(dir), origin: "env", help: String::new() }
+        } else {
+            Bundled {
+                dir: None,
+                origin: "env",
+                help: format!(
+                    "المتغير MEEM_BUNDLE يشير إلى\n  {value}\nوليس فيه المنفِّذ {}. صحّح المسار (مجلد الحزمة نفسه، الذي فيه meem و _internal)، \
+أو احذف المتغير ليُستعمل ما في ‎../.bundles‎:\n  unset MEEM_BUNDLE",
+                    exe_name()
+                ),
+            }
+        };
+    }
+    let home = env_bundles.filter(|v| !v.trim().is_empty()).map(PathBuf::from).unwrap_or_else(|| editor.join("..").join(".bundles"));
+    let pinned = home.join(pin_name).join("bundle");
+    if !pin_name.is_empty() && has_meem(&pinned) {
+        // المسار الحقيقي (بلا «..»): هو ما يظهر في الواجهة ويُضاف إلى PATH الطرفية
+        let dir = pinned.canonicalize().unwrap_or(pinned);
+        return Bundled { dir: Some(dir), origin: "pinned", help: String::new() };
+    }
+    // لا حزمة: ما الأمر الذي يوجدها؟
+    let compiler = editor.join("..").join("my_compiler");
+    let built = std::fs::read_dir(compiler.join("dist")).ok().is_some_and(|entries| entries.flatten().any(|e| has_meem(&e.path())));
+    let others: Vec<String> = std::fs::read_dir(&home)
+        .ok()
+        .map(|entries| entries.flatten().filter(|e| has_meem(&e.path().join("bundle"))).filter_map(|e| e.file_name().into_string().ok()).collect())
+        .unwrap_or_default();
+    let root = editor.display();
+    let mut help = if pin_name.is_empty() {
+        "لا حزمة مجمّع مثبَّتة لهذا المحرر (src-tauri/meem-bundle.json بلا اسم نسخة).".to_string()
+    } else {
+        format!("حزمة المجمّع المثبَّتة «{pin_name}» غير موجودة في\n  {}", home.display())
+    };
+    if !others.is_empty() {
+        help.push_str(&format!("\n(الموجود هناك: {})", others.join("، ")));
+    }
+    help.push_str("\nنفّذ من مجلد المحرر:\n");
+    if built {
+        help.push_str(&format!("  cd {root} && scripts/pin-bundle.sh\n(في مستودع المجمّع حزمة مبنية: هذا ينسخها ويثبّتها.)"));
+    } else if compiler.join("scripts").join("build-bundle.sh").is_file() {
+        help.push_str(&format!(
+            "  (cd {} && scripts/build-bundle.sh) && cd {root} && scripts/pin-bundle.sh\n(تُبنى الحزمة في مستودع المجمّع أولاً، ثم تُثبَّت للمحرر.)",
+            compiler.display()
+        ));
+    } else {
+        help.push_str(&format!(
+            "  cd {root} && scripts/pin-bundle.sh /مسار/my_compiler\n(لا مستودع مجمّع بجوار المحرر: أعطِ مساره، وفيه ناتج scripts/build-bundle.sh.)"
+        ));
+    }
+    help.push_str("\nأو شغّل على حزمة جاهزة:  MEEM_BUNDLE=/مسار/مجلد_الحزمة npm run tauri dev\nأو حدّد «مجمّعاً مخصصاً» (منفِّذ meem) في الإعدادات ⚙.");
+    Bundled { dir: None, origin: "pinned", help }
+}
+
+/// الحزمة المضمَّنة لهذا التشغيل.
+pub fn bundled(app: &AppHandle) -> Bundled {
+    if cfg!(debug_assertions) {
+        let editor = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap_or(Path::new("."));
+        bundled_dev(std::env::var("MEEM_BUNDLE").ok(), std::env::var("MEEM_BUNDLES").ok(), editor, env!("MEEM_PIN_NAME"))
+    } else {
+        bundled_release(app.path().resource_dir().ok())
+    }
 }
 
 /// المنفِّذ meem ومن أين هو: "bundled" (المضمَّن) أو "custom" (مجمّع مخصص من الإعدادات)، ومجلده.
@@ -63,7 +154,7 @@ pub struct Meem {
 }
 
 /// المجمّع المخصص إن حُدّد في الإعدادات، وإلا المضمَّن. لا رجوع صامت من أحدهما إلى الآخر ولا إلى PATH.
-pub fn resolve(settings: &Settings, bundled: Option<&Path>) -> Result<Meem, String> {
+pub fn resolve(settings: &Settings, bundled: &Bundled) -> Result<Meem, String> {
     if let Some(custom) = settings.meem_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let path = Path::new(custom);
         return if path.is_file() {
@@ -74,17 +165,9 @@ pub fn resolve(settings: &Settings, bundled: Option<&Path>) -> Result<Meem, Stri
             ))
         };
     }
-    let Some(dir) = bundled else {
-        return Err("تثبيت المحرر تالف: تعذّر تحديد مجلد موارد التطبيق الذي فيه المجمّع المضمَّن. أعد تثبيت المحرر.".into());
-    };
-    let program = dir.join(exe_name());
-    if program.is_file() {
-        Ok(Meem { program: program.to_string_lossy().to_string(), source: "bundled", dir: dir.to_path_buf() })
-    } else {
-        Err(format!(
-            "تثبيت المحرر تالف: المجمّع المضمَّن غير موجود في\n  {}\nأعد تثبيت المحرر. (للتطوير: حدّد «مجمّعاً مخصصاً» في الإعدادات ⚙.)",
-            program.display()
-        ))
+    match &bundled.dir {
+        Some(dir) => Ok(Meem { program: dir.join(exe_name()).to_string_lossy().to_string(), source: "bundled", dir: dir.clone() }),
+        None => Err(bundled.help.clone()),
     }
 }
 
@@ -96,6 +179,8 @@ pub struct EnvInfo {
     pub meem: String,
     pub dir: String,
     pub source: String,
+    /// من أين جاءت الحزمة المضمَّنة: "resources" (تطبيق مثبَّت)، "env" (MEEM_BUNDLE)، "pinned" (‎../.bundles‎).
+    pub origin: String,
     pub version: String,
     /// إصدار الحزمة التي بُني عليها المحرر.
     pub pinned_version: String,
@@ -177,8 +262,10 @@ fn run_with_timeout(mut cmd: Command, limit: Duration) -> Result<(bool, String),
 }
 
 /// الفحص كله (يُجرى في خيط خلفي): وجود المنفِّذ، إصداره وعقده، ثم الفحص الذاتي.
-pub fn inspect(settings: &Settings, bundled: Option<&Path>) -> (Option<Meem>, EnvInfo) {
-    let mut info = EnvInfo { supported_contract: SUPPORTED_CONTRACT, pinned_version: PINNED_VERSION.into(), ..Default::default() };
+pub fn inspect(settings: &Settings, bundled: &Bundled) -> (Option<Meem>, EnvInfo) {
+    let mut info = EnvInfo {
+        supported_contract: SUPPORTED_CONTRACT, pinned_version: PINNED_VERSION.into(), origin: bundled.origin.into(), ..Default::default()
+    };
     let meem = match resolve(settings, bundled) {
         Ok(m) => m,
         Err(e) => {
@@ -248,11 +335,11 @@ impl Compiler {
             slot.generation
         };
         let settings = state.settings.lock().unwrap().clone();
-        let bundled = bundled_dir(app);
+        let bundled = bundled(app);
         let _ = app.emit("compiler-status", state.compiler.info());
         let app = app.clone();
         std::thread::spawn(move || {
-            let result = inspect(&settings, bundled.as_deref());
+            let result = inspect(&settings, &bundled);
             let state = app.state::<AppState>();
             {
                 let mut slot = state.compiler.slot.lock().unwrap();
@@ -368,6 +455,64 @@ mod tests {
         dir
     }
 
+    /// حزمة مضمَّنة موجودة في dir.
+    fn at(dir: &Path) -> Bundled {
+        Bundled { dir: Some(dir.to_path_buf()), origin: "resources", help: String::new() }
+    }
+
+    #[test]
+    fn dev_build_finds_the_bundle_by_itself_or_says_exactly_what_to_run() {
+        let root = temp("dev");
+        let editor = root.join("my-code-editor");
+        fs::create_dir_all(&editor).unwrap();
+        let pin = "meem-0.4.0-abc-linux-x86_64";
+        // لا شيء: لا مستودع مجمّع بجوار المحرر
+        let none = bundled_dev(None, None, &editor, pin);
+        assert!(none.dir.is_none() && none.help.contains("scripts/pin-bundle.sh /مسار/my_compiler") && none.help.contains(pin), "{}", none.help);
+        assert!(none.help.contains("MEEM_BUNDLE=") && none.help.contains("مجمّعاً مخصصاً"));
+        // مستودع المجمّع موجود بلا حزمة مبنية: ابنِ ثم ثبّت
+        fs::create_dir_all(root.join("my_compiler/scripts")).unwrap();
+        fs::write(root.join("my_compiler/scripts/build-bundle.sh"), "").unwrap();
+        let unbuilt = bundled_dev(None, None, &editor, pin);
+        assert!(unbuilt.help.contains("scripts/build-bundle.sh) && cd") && unbuilt.help.contains("scripts/pin-bundle.sh"), "{}", unbuilt.help);
+        // حزمة مبنية لم تُثبَّت: ثبّتها
+        fs::create_dir_all(root.join("my_compiler/dist/meem-linux-x86_64")).unwrap();
+        fs::write(root.join("my_compiler/dist/meem-linux-x86_64").join(exe_name()), "").unwrap();
+        let unpinned = bundled_dev(None, None, &editor, pin);
+        assert!(unpinned.help.contains("&& scripts/pin-bundle.sh\n") && !unpinned.help.contains("build-bundle.sh"), "{}", unpinned.help);
+        // نسخة أخرى مثبَّتة غير المطلوبة: تُذكر
+        fs::create_dir_all(root.join(".bundles/meem-قديمة/bundle")).unwrap();
+        fs::write(root.join(".bundles/meem-قديمة/bundle").join(exe_name()), "").unwrap();
+        assert!(bundled_dev(None, None, &editor, pin).help.contains("الموجود هناك: meem-قديمة"));
+        // النسخة المثبَّتة موجودة: تُستعمل وحدها بلا متغيرات
+        let pinned = root.join(".bundles").join(pin).join("bundle");
+        fs::create_dir_all(&pinned).unwrap();
+        fs::write(pinned.join(exe_name()), "").unwrap();
+        let found = bundled_dev(None, None, &editor, pin);
+        assert_eq!((found.origin, found.dir.as_deref().map(|d| d.ends_with(format!("{pin}/bundle")))), ("pinned", Some(true)));
+        assert_eq!(bundled_dev(Some("  ".into()), Some(String::new()), &editor, pin).origin, "pinned");
+        // MEEM_BUNDLE يسبقها
+        let other = temp("dev-env");
+        fs::write(other.join(exe_name()), "").unwrap();
+        let by_env = bundled_dev(Some(other.to_string_lossy().to_string()), None, &editor, pin);
+        assert_eq!((by_env.origin, by_env.dir.as_deref()), ("env", Some(other.as_path())));
+        // MEEM_BUNDLE خاطئ: خطأ يسمّيه، لا رجوع صامت إلى المثبَّتة
+        let wrong = bundled_dev(Some("/لا/وجود".into()), None, &editor, pin);
+        assert!(wrong.dir.is_none() && wrong.help.contains("MEEM_BUNDLE يشير إلى") && wrong.help.contains("unset MEEM_BUNDLE"), "{}", wrong.help);
+        // MEEM_BUNDLES يغيّر مكان النسخ المثبَّتة
+        let elsewhere = temp("dev-home");
+        fs::create_dir_all(elsewhere.join(pin).join("bundle")).unwrap();
+        fs::write(elsewhere.join(pin).join("bundle").join(exe_name()), "").unwrap();
+        assert!(bundled_dev(None, Some(elsewhere.to_string_lossy().to_string()), &editor, "x").dir.is_none());
+        assert!(bundled_dev(None, Some(elsewhere.to_string_lossy().to_string()), &editor, pin).dir.unwrap().starts_with(&elsewhere));
+        // المجمّع المخصص في الإعدادات يعمل ولو لم توجد حزمة
+        let custom = root.join("meem-خاص");
+        fs::write(&custom, "").unwrap();
+        let settings = Settings { meem_path: Some(custom.to_string_lossy().to_string()), ..Default::default() };
+        assert_eq!(resolve(&settings, &none).unwrap().source, "custom");
+        assert_eq!(resolve(&Settings::default(), &none).unwrap_err(), none.help);
+    }
+
     #[cfg(unix)]
     fn script(dir: &Path, body: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
@@ -383,27 +528,27 @@ mod tests {
         fs::write(bundle.join(exe_name()), "").unwrap();
         fs::write(on_path.join(exe_name()), "").unwrap();
         // المضمَّن هو الافتراضي
-        let found = resolve(&Settings::default(), Some(&bundle)).unwrap();
+        let found = resolve(&Settings::default(), &at(&bundle)).unwrap();
         assert_eq!((found.source, found.dir.as_path()), ("bundled", bundle.as_path()));
         // المخصص يستبدله
         let custom = custom_dir.join("meem-خاص");
         fs::write(&custom, "").unwrap();
         let settings = Settings { meem_path: Some(custom.to_string_lossy().to_string()), ..Default::default() };
-        let found = resolve(&settings, Some(&bundle)).unwrap();
+        let found = resolve(&settings, &at(&bundle)).unwrap();
         assert_eq!((found.source, found.dir.as_path()), ("custom", custom_dir.as_path()));
         // مخصص لا وجود له: خطأ واضح، لا رجوع صامت إلى المضمَّن
         let wrong = Settings { meem_path: Some("/لا/وجود/له/meem".into()), ..Default::default() };
-        assert!(resolve(&wrong, Some(&bundle)).unwrap_err().contains("المجمّع المخصص"));
+        assert!(resolve(&wrong, &at(&bundle)).unwrap_err().contains("المجمّع المخصص"));
         // لا مضمَّن: «تثبيت تالف»، ولو كان meem في PATH أو في مجلد المشروع
         let old_path = std::env::var_os("PATH");
         std::env::set_var("PATH", &on_path);
         let project = Settings { project_dir: Some(on_path.to_string_lossy().to_string()), ..Default::default() };
-        let error = resolve(&project, Some(&temp("empty"))).unwrap_err();
+        let error = resolve(&project, &bundled_release(Some(temp("empty")))).unwrap_err();
         if let Some(p) = old_path {
             std::env::set_var("PATH", p);
         }
         assert!(error.contains("تثبيت المحرر تالف") && error.contains("غير موجود"), "{error}");
-        assert!(resolve(&Settings::default(), None).unwrap_err().contains("تثبيت المحرر تالف"));
+        assert!(resolve(&Settings::default(), &bundled_release(None)).unwrap_err().contains("تثبيت المحرر تالف"));
     }
 
     #[test]
@@ -432,35 +577,35 @@ mod tests {
         // سليم: العقد موافق والفحص الذاتي نجح
         let good = temp("good");
         script(&good, &format!("case \"$1\" in --version) echo '{version}';; --self-test) echo 'meem: الفحص الذاتي نجح';; esac"));
-        let (meem, info) = inspect(&Settings::default(), Some(&good));
+        let (meem, info) = inspect(&Settings::default(), &at(&good));
         assert!(info.ok && info.error.is_none(), "{info:?}");
         assert_eq!((info.source.as_str(), info.self_test.as_str()), ("bundled", "meem: الفحص الذاتي نجح"));
         assert_eq!(meem.unwrap().dir, good);
         // الفحص الذاتي فشل: «تثبيت تالف» ومعه رسالة المجمّع
         let broken = temp("broken");
         script(&broken, &format!("case \"$1\" in --version) echo '{version}';; --self-test) echo 'تعذّر تحميل LLVM' >&2; exit 1;; esac"));
-        let (_, info) = inspect(&Settings::default(), Some(&broken));
+        let (_, info) = inspect(&Settings::default(), &at(&broken));
         let error = info.error.unwrap();
         assert!(!info.ok && error.contains("تثبيت المحرر تالف") && error.contains("الفحص الذاتي") && error.contains("تعذّر تحميل LLVM"), "{error}");
         // إصدار غير الذي بُني عليه المحرر
         let other = temp("other");
         script(&other, &format!("echo '{{\"version\":\"0.0.1\",\"contract\":{SUPPORTED_CONTRACT}}}'"));
-        let (_, info) = inspect(&Settings::default(), Some(&other));
+        let (_, info) = inspect(&Settings::default(), &at(&other));
         assert!(!info.ok && info.error.unwrap().contains("بُني مع الإصدار"));
         // المنفِّذ لا يعمل أصلاً
         let dead = temp("dead");
         script(&dead, "echo 'خطأ في الإقلاع' >&2; exit 127");
-        let (_, info) = inspect(&Settings::default(), Some(&dead));
+        let (_, info) = inspect(&Settings::default(), &at(&dead));
         assert!(!info.ok && info.error.unwrap().contains("تعذّر تشغيل المجمّع المضمَّن"));
         // مجمّع مخصص بعقد أحدث: رسالة العقد، بلا «تثبيت تالف»، ولا يُقارن إصداره بالمثبَّت
         let custom = temp("custom");
         let path = script(&custom, "echo '{\"version\":\"9.9.9\",\"contract\":99}'");
         let settings = Settings { meem_path: Some(path.to_string_lossy().to_string()), ..Default::default() };
-        let (_, info) = inspect(&settings, Some(&good));
+        let (_, info) = inspect(&settings, &at(&good));
         let error = info.error.unwrap();
         assert!(info.source == "custom" && error.contains("أحدث من المحرر") && !error.contains("تالف"), "{error}");
         // غياب المضمَّن
-        let (meem, info) = inspect(&Settings::default(), Some(&temp("none")));
+        let (meem, info) = inspect(&Settings::default(), &bundled_release(Some(temp("none"))));
         assert!(meem.is_none() && info.missing && info.error.unwrap().contains("غير موجود"));
     }
 }

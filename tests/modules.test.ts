@@ -223,3 +223,19 @@ test("المجمّع والعقد: meem --version --json يعطي رقم الع�
   assert.equal(tables().info.contract, info.contract);
   for (const feature of ["check", "stdin", "modules", "list-module"]) assert.ok(tables().info.features.includes(feature), feature);
 });
+
+// ------------------------------------------------------------------ العرض المضغوط لقائمة المشاكل
+import { groupProblems as groupOf, oneLine as oneLineOf, splitSourceLine as splitOf } from "../src/language/problems";
+
+test("قائمة المشاكل: المتكرر يُجمع صفاً واحداً، والنص يُختصر إلى سطر، والسطر المصدري يُقسم حول الخطأ", () => {
+  const make = (message: string, line: number, severity: "error" | "warning" = "error", file = "ا.م") =>
+    ({ main: "ا.م", file, label: file, related: [], diag: { severity, phase: "semantic", phase_label: "دلالي", message, line, column: 1, length: 1, hint: null, notes: [] } });
+  const groups = groupOf([make("س غير معرف", 1), make("ص غير معرف", 2), make("س غير معرف", 5), make("س غير معرف", 9), make("س غير معرف", 3, "warning"), make("س غير معرف", 4, "error", "ب.م")]);
+  assert.deepEqual(groups.map((g) => [g.first.diag.line, g.items.length]), [[1, 3], [2, 1], [3, 1], [4, 1]]);
+  assert.deepEqual(groups[0].items.map((p) => p.diag.line), [1, 5, 9]);
+  assert.equal(groupOf([]).length, 0);
+  assert.equal(oneLineOf("  سطر أول\n   سطر ثانٍ\t\tآخر "), "سطر أول سطر ثانٍ آخر");
+  assert.deepEqual(splitOf("اطبع(س + مجهول)", 10, 5), ["اطبع(س + ", "مجهول", ")"]);
+  assert.deepEqual(splitOf("اطبع(س)", 40, 3), ["اطبع(س)", "", ""], "عمود بعد نهاية السطر");
+  assert.deepEqual(splitOf("😀ab", 2, 1), ["😀", "a", "b"], "العمود بالأحرف لا بوحدات UTF-16");
+});

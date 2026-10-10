@@ -16,6 +16,7 @@ import { CompilerDiagnostic } from "../language/diagnostics";
 import { Problem, buildProblems } from "../language/problems";
 import { bundleOnly, bundleTests } from "./bundle";
 import { explorerOnly, explorerTests } from "./explorer";
+import { problemsOnly } from "./problems";
 import { rtlOnly, rtlTests } from "./rtl";
 import { clear as clearTerminal, exitKind, key as termKey, screenText, send as termSend, showTerminal, terminalTests } from "./terminal";
 
@@ -602,6 +603,7 @@ const tests: Test[] = [
     await waitFor("إعادة التحميل التلقائية", () => editorText().includes("تعديل خارجي 3"), 5000);
     check(!headerText().includes("غير محفوظ") && !q("conflict-modal"), "الملف النظيف لم يُحمَّل بهدوء");
     await click("run");
+    await waitFor("بدء تشغيل النسخة المحمَّلة", () => statusKind() === "running" || terminal().includes("تعديل خارجي 3"));
     check((await waitExit()) === "ok" && terminal().includes("تعديل خارجي 3") && !q("conflict-modal"), "تشغيل النسخة المحمَّلة");
   }],
 
@@ -692,8 +694,12 @@ const tests: Test[] = [
       return r.length === 2 ? r : null;
     });
     check(rows.every((r) => r.getAttribute("data-file") === "متعدد/14_خطأ_في_مكتبة.م" && r.textContent!.includes("14_خطأ_في_مكتبة.م")), "اسم الملف غير معروض في قائمة المشاكل");
+    // الصف سطر واحد؛ المواضع المرتبطة في تفاصيله التي تظهر عند النقر
+    check(!q("problem-details") && document.querySelectorAll('[data-testid="problem-related"]').length === 0, "التفاصيل ظاهرة قبل النقر");
+    (rows[0].querySelector(".problem-main") as HTMLElement).click();
+    await waitFor("تفاصيل المشكلة", () => q("problem-details"));
     const related = [...document.querySelectorAll<HTMLElement>('[data-testid="problem-related"]')];
-    check(related.length === 2 && related.every((r) => r.getAttribute("data-file") === "متعدد/عامة.م" && r.getAttribute("data-line") === "3"), "الموضع المرتبط في المكتبة غير معروض");
+    check(related.length === 1 && related.every((r) => r.getAttribute("data-file") === "متعدد/عامة.م" && r.getAttribute("data-line") === "3"), "الموضع المرتبط في المكتبة غير معروض");
     await shot("problems-panel");
     related[0].click();
     await waitFor("فتح المكتبة", () => headerText().includes("متعدد/عامة.م") && hooks().view());
@@ -990,7 +996,7 @@ const tests: Test[] = [
     await click("settings-save");
     await waitFor("رفض الوسيط", () => q("notice")?.textContent?.includes("يديره المحرر"));
     check(q("settings-modal"), "أُغلقت الإعدادات مع وسيط مرفوض");
-    (q("notice")!.querySelector("button") as HTMLButtonElement).click();
+    (q("notice")!.querySelector(".terminal-close") as HTMLButtonElement).click();
     await typeInto("settings-extra", "");
     flagBox("--strict")!.click();
     await sleep(80);
@@ -1077,16 +1083,27 @@ async function withoutCompiler(project: string) {
   try {
     await hooks().openProject(project);
     const message = await waitFor("رسالة غياب المجمّع المضمَّن", () => q("meem-problem"), 15000);
-    check(message.textContent!.includes("تثبيت المحرر تالف") && message.textContent!.includes("المجمّع المضمَّن غير موجود") && message.textContent!.includes("أعد تثبيت المحرر"), message.textContent!);
-    check(q("env-info")!.getAttribute("data-ok") === "false" && q("env-info")!.textContent!.includes("تالف"), q("env-info")!.textContent!);
+    // نسخة التطوير بلا حزمة: الرسالة تسمّي السبب والأمر الذي يُنفَّذ (لا «لا يوجد مجمّع» مبهمة)
+    check(message.textContent!.includes("غير موجودة في") && message.textContent!.includes("scripts/pin-bundle.sh") && message.textContent!.includes("MEEM_BUNDLE="), message.textContent!);
+    check(q("env-info")!.getAttribute("data-ok") === "false", q("env-info")!.textContent!);
     await waitFor("قائمة الملفات", () => q("file-ا.م"));
+    // الرسالة فيها الأمر الدقيق لهذه الحالة، مفتوحة بحدّ أقصى للارتفاع، وتُطوى إلى سطر واحد
+    const box = () => q("meem-problem")!.getBoundingClientRect();
+    check(box().height <= window.innerHeight * 0.27 + 2, `رسالة الإعداد أعلى من حدّها: ${box().height}`);
+    await shot("dev-no-bundle-message");
+    q("meem-problem-more")!.click();
+    await sleep(150);
+    const textHeight = q("meem-problem")!.querySelector(".notice-text")!.getBoundingClientRect().height;
+    check(textHeight <= 28 && box().height <= 52, `الرسالة المطوية ليست سطراً واحداً: النص ${textHeight} والشريط ${box().height}`);
+    await shot("dev-no-bundle-collapsed");
+    q("meem-problem-more")!.click();
     await openFile("ا.م");
     await setEditorText("# التحرير يعمل بلا مجمّع\nاطبع(1)\n");
     check(editorText().includes("بلا مجمّع"), "التحرير معطّل بلا مجمّع");
     await sleep(1500);
     check(!q("problems") || problemsCount()?.join() === "0,0", "فحص بلا مجمّع");
     await shot("no-meem");
-    out.push("PASS الحزمة المضمَّنة مفقودة: رسالة «تثبيت المحرر تالف»، والتحرير يعمل");
+    out.push("PASS نسخة التطوير بلا حزمة مثبَّتة: الرسالة تذكر الأمر الدقيق (scripts/pin-bundle.sh)، والتحرير يعمل");
     // مجمّع عقده أحدث مما يدعمه المحرر
     const settings = await invoke<Record<string, unknown>>("get_settings");
     // تغيير المجمّع المخصص يعيد الفحص وحده في الخلفية
@@ -1114,6 +1131,28 @@ export async function runScenario() {
   if (import.meta.env.VITE_E2E_MODE === "rtl") {
     await hooks().openProject(project);
     return void (await rtlOnly());
+  }
+  if (import.meta.env.VITE_E2E_MODE === "terminal") {
+    // حالات الطرفية وحدها (tests/e2e/run.sh --terminal)
+    await hooks().openProject(project);
+    await waitFor("تحميل المشروع", () => q("file-ا.م"));
+    let failed = 0;
+    for (const [name, body] of terminalTests) {
+      try {
+        const note = await body();
+        await report(`PASS ${name}${note ? ` — ${note}` : ""}`);
+      } catch (err) {
+        failed += 1;
+        await report(`FAIL ${name} — ${(err as Error).message}`);
+      }
+    }
+    await report(`NOTE الطرفية: فشل ${failed} من ${terminalTests.length}`);
+    return void (await report("DONE-NOMEEM"));
+  }
+  if (import.meta.env.VITE_E2E_MODE === "problems") {
+    await hooks().openProject(project);
+    await waitFor("تحميل المشروع", () => q("file-ا.م"));
+    return void (await problemsOnly());
   }
   if (import.meta.env.VITE_E2E_MODE === "bundle") {
     await hooks().openProject(project);

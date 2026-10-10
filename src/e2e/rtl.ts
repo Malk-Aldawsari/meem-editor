@@ -217,11 +217,18 @@ export const rtlTests: Test[] = [
     await clear();
     const cw = cellWidth();
     const second = () => document.querySelector<HTMLElement>('[data-testid="terminal-view"] .tcur2');
+    q("terminal-input")!.focus();          // المؤشر الثانوي يُرسم والطرفية هي المركَّز عليها
     await send("echo");
     await sleep(250);
     check(!second(), "مؤشر ثانوي والحرف التالي ملتصق بكلمة لاتينية");
     await send(" ");
-    const ghost = (await waitFor("المؤشر الثانوي", second, 3000)).getBoundingClientRect();
+    const ghostEl = await waitFor("المؤشر الثانوي", second, 3000);
+    // نافذة المحرر ليست النشطة (أحد يعمل على الجهاز): المؤشر الثانوي لا يُرسم بلا تركيز، فلا يُقاس موضعه
+    if (getComputedStyle(ghostEl).display === "none") {
+      await send(KILL);
+      return "النافذة غير نشطة أثناء الاختبار: وُجد المؤشر الثانوي في الصفحة ولم يُقَس موضعه";
+    }
+    const ghost = ghostEl.getBoundingClientRect();
     let row = promptRow();
     check(ghost.left < boxOf(row, "echo").left && cursorBox().left > boxOf(row, "echo", 3).right, "موضعا المؤشرين");
     check(promptRow().textContent!.replace(/[‏ ]/g, "").trimEnd().endsWith("echo"), "المؤشر الثانوي أضاف نصاً");

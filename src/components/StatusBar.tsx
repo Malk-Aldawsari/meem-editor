@@ -43,10 +43,12 @@ export const StatusBar: React.FC<StatusBarProps> = ({ projectDir, env, status, p
       </span>
     ) : env.error ? (
       <span className="status-item status-env-error" data-testid="env-info" data-ok="false" title={env.error}>
-        ⚠ {env.missing ? (env.source === "custom" ? "المجمّع المخصص غير موجود" : "تالف: المجمّع المضمَّن غير موجود") : env.error.split("\n")[0]}
+        ⚠ {env.missing
+          ? (env.source === "custom" ? "المجمّع المخصص غير موجود" : env.origin === "resources" ? "تالف: المجمّع المضمَّن غير موجود" : "لا حزمة مجمّع (نسخة تطوير): الأمر في الشريط أعلاه")
+          : env.error.split("\n")[0]}
       </span>
     ) : (
-      <span className="status-item" data-testid="env-info" data-ok="true" data-source={env.source} title={`${env.meem}\n${env.self_test}`}>
+      <span className="status-item" data-testid="env-info" data-ok="true" data-source={env.source} data-origin={env.origin} title={`${env.meem}\n${env.self_test}`}>
         ✓ <span dir="ltr">meem {env.version}</span> ({SOURCE_LABEL[env.source] ?? env.source}) · سليم · عقد {env.contract} ·
         Python {env.python} · llvmlite {env.llvmlite}
       </span>

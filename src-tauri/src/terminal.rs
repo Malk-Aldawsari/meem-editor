@@ -409,6 +409,10 @@ impl Session {
         if let Some(path) = options.meem_dir.as_deref().and_then(|dir| path_with(dir, std::env::var_os("PATH"))) {
             cmd.env("PATH", path);
         }
+        // ما ضبطه المحرر لنفسه (عرض WebKit) لا يتسرب إلى صدفة المستخدم وبرامجه
+        if crate::webkit_env_is_ours() {
+            cmd.env_remove("WEBKIT_DISABLE_COMPOSITING_MODE");
+        }
         // ترميز UTF-8: إن لم تحدده بيئة المستخدم يُضبط، وإلا عدّت الصدفة الحرف العربي بايتين وأفسدت السطر
         let utf8 = ["LC_ALL", "LC_CTYPE", "LANG"].iter().filter_map(|k| std::env::var(k).ok()).find(|v| !v.is_empty());
         if !utf8.is_some_and(|v| v.to_lowercase().replace('-', "").contains("utf8")) {
@@ -617,7 +621,7 @@ pub fn term_open(app: AppHandle, state: State<AppState>, cols: u16, rows: u16, c
     let shell = settings.shell.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(default_shell);
     let id = state.terminals.next.fetch_add(1, Ordering::SeqCst) + 1;
     // مجلد المجمّع يُحدَّد بالمسار وحده (بلا انتظار فحصه): الطرفية تُفتح فوراً عند البدء
-    let meem_dir = crate::compiler::resolve(&settings, crate::compiler::bundled_dir(&app).as_deref())
+    let meem_dir = crate::compiler::resolve(&settings, &crate::compiler::bundled(&app))
         .ok()
         .map(|m| m.dir.to_string_lossy().to_string());
     let options = SpawnOptions { shell, args: Vec::new(), cwd: cwd.or(settings.project_dir.clone()), rows, cols, meem_dir };
@@ -644,6 +648,7 @@ pub fn term_has_compiler(state: State<AppState>, id: u64, dir: String) -> Result
 /// بايتات من لوحة المفاتيح (أو اللصق أو زر التشغيل) إلى الصدفة.
 #[tauri::command]
 pub fn term_write(state: State<AppState>, id: u64, data: String) -> Result<(), String> {
+    crate::debug_input::record(&state, &format!("pty-write term={id} bytes={data:?}"));
     with_session(&state, id, |s| s.write(data.as_bytes()))
 }
 

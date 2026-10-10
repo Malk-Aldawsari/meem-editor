@@ -17,6 +17,7 @@ import { CheckResult, CompilerDiagnostic } from "./language/diagnostics";
 import { Problem, buildProblems, countProblems, dirOf, markersFor, mergeProblems, projectName, resolvePath } from "./language/problems";
 import { ModuleCandidate, ModuleInfo, ModuleServices } from "./language/assist";
 import { ProblemsPanel } from "./components/ProblemsPanel";
+import { Notice } from "./components/Notice";
 import { DEFAULT_TERMINAL_FONT, DEFAULT_TERMINAL_FONT_SIZE, TerminalPanel, TerminalPanelHandle } from "./terminal/TerminalPanel";
 import { shellQuote } from "./terminal/keys";
 import { TERMINAL_HEIGHT, clampTerminalHeight } from "./terminal/layout";
@@ -30,6 +31,9 @@ const NO_DIAGNOSTICS: CompilerDiagnostic[] = [];
 const NO_PROBLEMS: Problem[] = [];
 const EMPTY_TABLES = buildTables(EMPTY_LANGUAGE);
 const NO_TABS: TabsState = { tabs: [], preview: null };
+/** ارتفاع قائمة المشاكل الافتراضي (شريطها وثلاثة صفوف)، وحدّاه عند السحب. */
+const PROBLEMS_HEIGHT = 104;
+const PROBLEMS_MIN = 56;
 const NO_PROJECT_STATE: ProjectState = { main_file: null, expanded: [], show_hidden: false };
 
 /** ما يُنفَّذ بعد نجاح الحفظ. */
@@ -76,6 +80,9 @@ export default function App() {
   /** نتيجة آخر فحص، مع الملف الذي تخصه. */
   const [problems, setProblems] = useState<{ name: string; items: Problem[] } | null>(null);
   const [problemsOpen, setProblemsOpen] = useState(false);
+  /** قائمة المشاكل: ارتفاع صغير يُسحب، وتُطوى إلى شريطها. */
+  const [problemsHeight, setProblemsHeight] = useState(PROBLEMS_HEIGHT);
+  const [problemsCollapsed, setProblemsCollapsed] = useState(false);
   /** الملف الرئيسي: آخر ملف شُغّل. إن كان يستورد الملف المعروض فُحص معه، فتظهر أخطاء أحدهما في الآخر. */
   const [mainFile, setMainFile] = useState<string | null>(null);
   const mainFileRef = useRef(mainFile);
@@ -725,6 +732,21 @@ export default function App() {
     window.addEventListener("mouseup", up);
   };
 
+  /** سحب الحافة العليا لقائمة المشاكل: بين حدّ أدنى ونصف المساحة، والمحرر يحتفظ بحدّه الأدنى (CSS). */
+  const startProblemsDrag = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const box = mainRef.current!.getBoundingClientRect();
+    const startY = e.clientY;
+    const startHeight = problemsHeight;
+    const move = (ev: MouseEvent) => setProblemsHeight(Math.round(Math.max(PROBLEMS_MIN, Math.min(box.height / 2, startHeight + (startY - ev.clientY)))));
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Ctrl+` (المفتاح نفسه أياً كان التخطيط): إظهار الطرفية أو إخفاؤها
@@ -843,27 +865,16 @@ export default function App() {
             runTarget={runTargetOf(active)}
           />
 
-          {notice && (
-            <div className="notice" data-testid="notice">
-              <span>{notice}</span>
-              <button className="terminal-close" onClick={() => setNotice(null)}>✕</button>
-            </div>
-          )}
+          {notice && <Notice key={notice} text={notice} testId="notice" onClose={() => setNotice(null)} />}
 
           {env?.error && (
-            <div className="notice notice-setup" data-testid="meem-problem">
-              <span>{env.error}</span>
+            <Notice key={env.error} text={env.error} kind="notice-setup" testId="meem-problem" startOpen>
               <button className="btn btn-quiet" onClick={() => setModal({ type: "settings" })}>⚙ الإعدادات</button>
               <button className="btn btn-quiet" onClick={() => void invoke("recheck_compiler")} title="أعد فحص المجمّع">↻ أعد المحاولة</button>
-            </div>
+            </Notice>
           )}
 
-          {info && (
-            <div className="notice notice-info" data-testid="info">
-              <span>{info}</span>
-              <button className="terminal-close" onClick={() => setInfo(null)}>✕</button>
-            </div>
-          )}
+          {info && <Notice key={info} text={info} kind="notice-info" testId="info" onClose={() => setInfo(null)} />}
 
           {!(termMaximized && !termHidden && hasProject) && (
             <Tabs
@@ -906,6 +917,10 @@ export default function App() {
               activeName={active}
               onOpen={openAt}
               onClose={() => setProblemsOpen(false)}
+              height={problemsHeight}
+              collapsed={problemsCollapsed}
+              onResizeStart={startProblemsDrag}
+              onToggleCollapse={() => setProblemsCollapsed((v) => !v)}
             />
           )}
 
@@ -1218,6 +1233,77 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
   );
 }
 
+const ORIGIN_LABEL: Record<string, string> = { env: " (نسخة تطوير: من MEEM_BUNDLE)", pinned: " (نسخة تطوير: من ‎../.bundles‎)", resources: "" };
+
+interface Component { name: string; version: string; license: string; kind: "npm" | "rust"; url: string; texts: string[] }
+interface ThirdParty { generated: string; components: Component[]; texts: Record<string, string> }
+/** المكوّنات التي تُبرز أولاً في القائمة. */
+const MAIN_COMPONENTS = ["tauri", "wry", "tao", "react", "react-dom", "@codemirror/view", "@codemirror/state", "@codemirror/language", "@tauri-apps/api", "alacritty_terminal", "portable-pty", "notify", "trash"];
+
+/** رخص مكوّنات المحرر نفسه (Tauri، React، CodeMirror، وحزم Rust و npm التي تدخل التطبيق): تُحمَّل عند الطلب. */
+function EditorLicenses() {
+  const [data, setData] = useState<ThirdParty | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
+  const [picked, setPicked] = useState<Component | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    fetch("/third-party-licenses.json")
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((d: ThirdParty) => alive && setData(d))
+      .catch((err) => alive && setError(`تعذّر تحميل رخص مكوّنات المحرر (تُولَّد بـ npm run licenses): ${err}`));
+    return () => { alive = false; };
+  }, []);
+
+  const shown = useMemo(() => {
+    if (!data) return [];
+    const needle = filter.trim().toLowerCase();
+    const rank = (c: Component) => { const i = MAIN_COMPONENTS.indexOf(c.name); return i < 0 ? MAIN_COMPONENTS.length : i; };
+    return data.components
+      .filter((c) => !needle || c.name.toLowerCase().includes(needle) || c.license.toLowerCase().includes(needle))
+      .sort((a, b) => rank(a) - rank(b));
+  }, [data, filter]);
+
+  return (
+    <>
+      <h4 className="about-heading">رخص مكوّنات المحرر</h4>
+      {error && <p className="field-error">{error}</p>}
+      {data && (
+        <>
+          <p className="field-hint" data-testid="about-components-count">
+            {data.components.filter((c) => c.kind === "rust").length} حزمة Rust و {data.components.filter((c) => c.kind === "npm").length} حزمة npm تدخل التطبيق
+            (Tauri، React، CodeMirror وغيرها). انقر مكوّناً لنص رخصته كما في حزمته.
+          </p>
+          <input
+            className="field-input" dir="ltr" value={filter} placeholder="ابحث باسم مكوّن أو رخصة…" spellCheck={false}
+            onChange={(e) => setFilter(e.target.value)} data-testid="about-components-filter"
+          />
+          <div className="about-components" data-testid="about-components">
+            {shown.map((c) => (
+              <button
+                key={`${c.kind}:${c.name}@${c.version}`} dir="ltr" data-testid={`component-${c.name}`}
+                className={`about-component ${picked === c ? "active" : ""}`} onClick={() => setPicked(picked === c ? null : c)}
+              >
+                <span className="about-component-name">{c.name}</span> <span className="about-component-version">{c.version}</span>
+                <span className="about-component-license">{c.license}</span>
+              </button>
+            ))}
+          </div>
+          {picked && (
+            <pre className="about-notice about-license" dir="ltr" data-testid="about-component-license">
+              {`${picked.name} ${picked.version} — ${picked.license}${picked.url ? `\n${picked.url}` : ""}\n\n`}
+              {picked.texts.length
+                ? picked.texts.map((key) => data.texts[key]).join("\n\n────────────────────\n\n")
+                : "(حزمة هذا المكوّن لا تحوي ملف رخصة؛ رخصته المعلنة أعلاه.)"}
+            </pre>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
 /** «حول»: إصدار المحرر، المجمّع المستعمل الآن وإصداره، ورخص المكوّنات المضمَّنة معه (من NOTICE الذي تسلّمه حزمته). */
 function AboutModal({ onClose }: { onClose: () => void }) {
   const [about, setAbout] = useState<About | null>(null);
@@ -1246,7 +1332,7 @@ function AboutModal({ onClose }: { onClose: () => void }) {
                 <td data-testid="about-compiler">
                   {compiler.checking ? "يُفحص الآن…" : (
                     <>
-                      <span dir="ltr">meem {compiler.version || "؟"}</span> — {compiler.source === "custom" ? "مجمّع مخصص من الإعدادات" : "المضمَّن في المحرر"}
+                      <span dir="ltr">meem {compiler.version || "؟"}</span> — {compiler.source === "custom" ? "مجمّع مخصص من الإعدادات" : `المضمَّن في المحرر${ORIGIN_LABEL[compiler.origin] ?? ""}`}
                       {compiler.ok ? " · سليم" : " · لا يعمل"}
                     </>
                   )}
@@ -1281,6 +1367,7 @@ function AboutModal({ onClose }: { onClose: () => void }) {
             </div>
           )}
           {license && <pre className="about-notice about-license" dir="ltr" data-testid="about-license">{license.text}</pre>}
+          <EditorLicenses />
         </div>
       )}
     </Modal>

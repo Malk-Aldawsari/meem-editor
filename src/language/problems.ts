@@ -128,3 +128,38 @@ export function countProblems(problems: Problem[]) {
   const errors = problems.filter((p) => p.diag.severity === "error").length;
   return { errors, warnings: problems.filter((p) => p.diag.severity === "warning").length };
 }
+
+// ------------------------------------------------------------------ العرض المضغوط في قائمة المشاكل
+
+/** أقصى ما يُعرض من صفوف قبل «عرض الكل». */
+export const PROBLEMS_SHOWN = 50;
+
+/** مشكلة متكررة: التشخيص نفسه (ملف، خطورة، مرحلة، نص) في أكثر من موضع يُعرض صفاً واحداً بعدّاد. */
+export interface ProblemGroup {
+  key: string;
+  first: Problem;
+  items: Problem[];
+}
+
+/** يجمع المتكرر بترتيب أول ظهور. */
+export function groupProblems(problems: Problem[]): ProblemGroup[] {
+  const groups = new Map<string, ProblemGroup>();
+  for (const p of problems) {
+    const key = [p.main, p.file ?? p.label, p.diag.severity, p.diag.phase, p.diag.message].join("\u0000");
+    const group = groups.get(key);
+    if (group) group.items.push(p);
+    else groups.set(key, { key, first: p, items: [p] });
+  }
+  return [...groups.values()];
+}
+
+/** النص في سطر واحد (للصف المقتطع وللتلميح). */
+export const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/** السطر المصدري مقسوماً حول موضع الخطأ (العمود من 1 والطول بالأحرف)، ليُعلَّم الجزء المقصود. */
+export function splitSourceLine(source: string, column: number, length: number): [string, string, string] {
+  const chars = Array.from(source);
+  const from = Math.max(0, Math.min(chars.length, column - 1));
+  const to = Math.max(from, Math.min(chars.length, from + Math.max(1, length)));
+  return [chars.slice(0, from).join(""), chars.slice(from, to).join(""), chars.slice(to).join("")];
+}
