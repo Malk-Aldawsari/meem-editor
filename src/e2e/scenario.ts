@@ -298,7 +298,9 @@ const languageTests: Test[] = [
     for (const t of info.types) if (!constantWords.has(t.word)) expect(t.word, "type");   // لاشيء: ثابت ونوع
     for (const c of info.constants) expect(c.word, "constant");
     for (const b of info.builtins) for (const n of [b.name, ...b.aliases]) expect(n, "builtin");
-    for (const op of info.operators) if (!/^[\u0600-\u06FF]+$/.test(op.symbol)) expect(op.symbol, "operator");
+    // العامل المهجور («..») قد لا يبقى في الملف المرجعي: يُفحص تصنيفه إن وُجد فيه فقط
+    const deprecatedOperator = (op: { symbol: string; description?: string }) => /مهجور/.test(op.description ?? "") && !editorText().includes(` ${op.symbol} `);
+    for (const op of info.operators) if (!/^[\u0600-\u06FF]+$/.test(op.symbol) && !deprecatedOperator(op)) expect(op.symbol, "operator");
     for (const p of info.punctuation) expect(p, "punctuation");
     // صيغ بعينها
     expect("1.75", "number"); expect("3.14", "number"); expect("0.5", "number"); expect("25", "number");

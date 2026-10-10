@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { DEPRECATED_LABEL } from "../language/diagnostics";
 import { PROBLEMS_SHOWN, Problem, RELATED_LABEL, groupProblems, oneLine, splitSourceLine } from "../language/problems";
 
 interface ProblemsPanelProps {
@@ -32,6 +33,7 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
   const shown = all ? groups : groups.slice(0, PROBLEMS_SHOWN);
   const errors = problems.filter((p) => p.diag.severity === "error").length;
   const warnings = problems.length - errors;
+  const deprecated = problems.filter((p) => p.diag.deprecated).length;
 
   return (
     <div className={`problems-panel ${collapsed ? "collapsed" : ""}`} style={collapsed ? undefined : { height }} data-testid="problems-panel">
@@ -43,6 +45,7 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
         <span data-testid="problems-title">
           ⚑ المشاكل: <span className="problem-error"><span className="problem-icon">✖</span> {errors}</span>{" "}
           <span className="problem-warning"><span className="problem-icon">⚠</span> {warnings}</span>
+          {deprecated > 0 && <span className="problem-deprecated" data-testid="problems-deprecated"> · <span className="problem-tag">{DEPRECATED_LABEL}</span> {deprecated}</span>}
           {groups.length !== problems.length && <span className="problems-note"> · {groups.length} صفاً بعد جمع المتكرر</span>}
         </span>
         <span className="header-spacer" />
@@ -57,8 +60,8 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
             const text = oneLine(p.diag.message);
             return (
               <div
-                key={group.key} className={`problem problem-${p.diag.severity} ${expanded ? "open" : ""}`}
-                data-testid="problem" data-file={p.file ?? ""} data-count={group.items.length}
+                key={group.key} className={`problem problem-${p.diag.severity} ${p.diag.deprecated ? "problem-deprecated" : ""} ${expanded ? "open" : ""}`}
+                data-testid="problem" data-file={p.file ?? ""} data-count={group.items.length} data-deprecated={p.diag.deprecated ?? undefined}
               >
                 <div
                   className={`problem-main ${p.file ? "problem-link" : ""}`}
@@ -72,6 +75,9 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
                   <span className={`problem-where ${p.file === activeName ? "problem-here" : ""}`}>
                     <bdi>{p.label}</bdi>:<span dir="ltr">{p.diag.line}:{p.diag.column}</span>
                   </span>
+                  {p.diag.deprecated && (
+                    <span className="problem-tag" title={`صيغة ما زالت مقبولة وسيلغيها المجمّع لاحقاً (${p.diag.deprecated})`}>{DEPRECATED_LABEL}</span>
+                  )}
                   {group.items.length > 1 && <span className="problem-count" title="المشكلة نفسها في أكثر من موضع">×{group.items.length}</span>}
                   <span className="problem-text">{text}</span>
                 </div>

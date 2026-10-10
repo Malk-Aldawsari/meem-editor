@@ -136,9 +136,18 @@ export default function App() {
 
   // وصف اللغة يُطلب من المجمّع حين ينجح فحصه. الفحص الذاتي يجري في الخلفية عند البدء وعند تغيير المجمّع
   // المخصص؛ حالته تصل بحدث «compiler-status»، والواجهة لا تنتظره.
+  const envPoll = useRef(0);
   const applyEnv = useCallback(async (found: EnvInfo) => {
     setEnv(found);
-    if (found.checking) return;
+    window.clearTimeout(envPoll.current);
+    if (found.checking) {
+      // النتيجة تصل بحدث «compiler-status»؛ وإن فات الحدث (انتهى الفحص قبل اكتمال تسجيل المستمع) تُسأل الخلفية
+      // من جديد، فلا تبقى الواجهة على «يُفحص»
+      envPoll.current = window.setTimeout(() => {
+        invoke<EnvInfo>("env_info").then((next) => void applyEnvRef.current(next)).catch(() => undefined);
+      }, 700);
+      return;
+    }
     if (!found.ok) {
       setTables(EMPTY_TABLES);          // بلا مجمّع سليم: تحرير نصي فقط، والرسالة في الشريط تشرح
       return;
@@ -150,6 +159,9 @@ export default function App() {
       fail(`تعذّر جلب وصف اللغة من المجمّع، فالتلوين والإكمال محدودان: ${err}`);
     }
   }, []);
+
+  const applyEnvRef = useRef(applyEnv);
+  applyEnvRef.current = applyEnv;
 
   const refreshEnv = useCallback(async () => {
     try {

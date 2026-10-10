@@ -48,10 +48,12 @@ test("الكلمة السياقية مفتاحية في صيغتها ومتغي�
   }
 });
 
-test("الأعداد الصحيحة والكسرية والهندية، والدمج .. ليس جزءاً من العدد", () => {
+test("الأعداد الصحيحة والكسرية والهندية، والعامل المهجور .. (ما دام المجمّع يعلنه) ليس جزءاً من العدد", () => {
   assert.deepEqual(kinds("س = 25 + 1.75 + ٤٢ + ۷"), [
     "س:Variable", "=:Operator", "25:Number", "+:Operator", "1.75:Number", "+:Operator", "٤٢:Number", "+:Operator", "۷:Number",
   ]);
+  // «..» مهجور وسيُحذف من اللغة: حين يكفّ المجمّع عن إعلانه بين عوامله يسقط هذا الفحص وحده
+  if (!tables().info.operators.some((o) => o.symbol === "..")) return;
   assert.deepEqual(kinds('ج = 1 .. 2.."ن"'), [
     "ج:Variable", "=:Operator", "1:Number", "..:Operator", "2:Number", "..:Operator", '"ن"', ].map((k) => (k === '"ن"' ? '"ن":String' : k)));
 });

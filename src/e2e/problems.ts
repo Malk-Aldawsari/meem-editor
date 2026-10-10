@@ -1,4 +1,5 @@
 // عرض التشخيصات: ملف فيه عشرون خطأً. يقيس ما تأخذه المشاكل من مساحة ويلتقط اللقطات (tests/e2e/run.sh --problems).
+import { invoke } from "@tauri-apps/api/core";
 import { Test, check, q, report, shot, sleep, waitFor } from "./terminal";
 
 interface Hooks { openFile: (name: string) => Promise<void> }
@@ -95,6 +96,27 @@ export const problemTests: Test[] = [
     check(box.width <= 462 && box.height <= window.innerHeight * 0.4, `حجم التلميح ${box.width}×${box.height}`);
     await shot("p7-hover-in-editor");
     return `التلميح ${Math.round(box.width)}×${Math.round(box.height)}px`;
+  }],
+
+  ["صيغة مهجورة (حقل deprecated): تحذير مميّز في القائمة وفي المحرر، وملاحظة المجمّع في تفاصيله", async () => {
+    view().dispatch({ changes: { from: 0, to: view().state.doc.length, insert: 'س = "ا" .. "ب"\nاطبع(س)\nاطبع(غير_معرف)\n' }, selection: { anchor: 0 } });
+    await waitFor("فحص الملف", () => q("problems")?.getAttribute("data-errors") === "1" && q("problems")?.getAttribute("data-warnings") === "1", 30000);
+    if (!q("problems-list")) q("problems-collapse")!.click();
+    const old = await waitFor("صف الصيغة المهجورة", () => rows().find((r) => r.getAttribute("data-deprecated")), 5000);
+    check(old.getAttribute("data-deprecated") === "concat-dots" && old.querySelector(".problem-tag")!.textContent === "صيغة مهجورة", old.textContent!);
+    check(old.className.includes("problem-warning") && old.className.includes("problem-deprecated"), old.className);
+    check(q("problems-deprecated")!.textContent!.includes("1"), q("problems-title")!.textContent!);
+    const plain = rows().find((r) => !r.getAttribute("data-deprecated"))!;
+    check(!plain.querySelector(".problem-tag") && plain.className.includes("problem-error"), "الخطأ العادي وُسم مهجوراً");
+    await waitFor("علامة المحرر المميّزة", () => document.querySelector(".cm-lint-deprecated")?.textContent === "..", 5000);
+    old.querySelector<HTMLElement>(".problem-main")!.click();
+    const details = await waitFor("التفاصيل", () => q("problem-details"));
+    check(details.textContent!.includes("صيغة مهجورة (concat-dots)") && details.textContent!.includes("تلميح:"), details.textContent!);
+    await shot("p8-deprecated");
+    // الخيار الجديد في المجمّع يظهر بين خيارات التشغيل دون تعديل في المحرر
+    const options = await invoke<{ options: { flag: string }[] }>("compiler_options");
+    check(options.options.some((o) => o.flag === "--deny-deprecated"), `خيارات التشغيل: ${options.options.map((o) => o.flag)}`);
+    return details.textContent!.slice(0, 120);
   }],
 ];
 

@@ -17,7 +17,12 @@ test("الحزمة فيها ما يحتاجه المحرر: المنفِّذ، �
   assert.equal(info.contract, pin.contract);
   assert.equal(info.bundled, true);
   assert.ok(readFileSync(join(BUNDLE, "NOTICE"), "utf-8").includes("llvmlite"));
-  assert.ok(readdirSync(join(BUNDLE, "licenses")).length >= 3);
+  // كل ملف رخصة يسمّيه NOTICE موجود في licenses/، ولا ملف هناك لا يذكره
+  const notice = readFileSync(join(BUNDLE, "NOTICE"), "utf-8");
+  const named = [...new Set([...notice.matchAll(/licenses\/([^\s؛،)]+)/g)].map((m) => m[1]))].sort();
+  const shipped = readdirSync(join(BUNDLE, "licenses")).sort();
+  assert.deepEqual(named, shipped, "ملفات الرخص و NOTICE");
+  assert.ok(shipped.length >= 9, `ملفات الرخص: ${shipped.length}`);
   const version = JSON.parse(spawnSync(MEEM, ["--version", "--json"], { encoding: "utf-8" }).stdout);
   assert.equal(version.version, pin.version);
   assert.equal(version.bundled, true);

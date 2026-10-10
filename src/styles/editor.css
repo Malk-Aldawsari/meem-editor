@@ -441,3 +441,9 @@ select.field-input {
 .notice-open::-webkit-scrollbar { width: 10px; }
 .notice-open::-webkit-scrollbar-track { background: transparent; }
 .notice-open::-webkit-scrollbar-thumb { background: #00000055; border-radius: 5px; }
+
+/* الصيغة المهجورة: تحذير مميّز عن غيره، في القائمة وفي المحرر */
+.problem-tag { flex-shrink: 0; font-size: 11px; border: 1px solid #c586c0; color: #e2b6df; border-radius: 3px; padding: 0 5px; line-height: 15px; }
+.problem-deprecated .problem-icon { color: #c586c0; }
+.problem-deprecated .problem-source mark { text-decoration: underline dashed #c586c0; }
+.cm-lintRange.cm-lint-deprecated { background-image: none; text-decoration: underline dashed #c586c0; text-decoration-thickness: 2px; text-decoration-skip-ink: none; text-underline-offset: 3px; }

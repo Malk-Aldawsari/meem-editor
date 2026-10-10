@@ -92,7 +92,7 @@ test("موضع الإكمال", async () => {
   assert.equal(completionPlace("داله ف(ا عدد) ", t), "type");
   assert.equal(completionPlace("داله ف(", t), "general");
   assert.equal(completionPlace("م.", t), "member");
-  assert.equal(completionPlace("س = ا ..", t), "general");
+  assert.equal(completionPlace("س = ا +", t), "general");
   assert.equal(completionPlace("س = ", t), "general");
   assert.equal(completionPlace("جدول[", t), "general");
   assert.equal(completionPlace("اطبع(س ", t), "general");
@@ -124,7 +124,7 @@ test("بعد النقطة: حقول الهيكل أو ما يشير إليه ا�
   assert.deepEqual(labels(await complete("مجهول.|")), ["س", "ص", "قيمة", "موقع", "التالي", "ابناء"]);
   // العدد الكسري والدمج ليسا وصولاً إلى حقل
   assert.equal(await complete("س = 3.|"), null);
-  assert.ok(labels(await complete("س = ن ..|", true)).includes(tables().info.builtins[0].name), "بعد .. إكمال عام لا حقول");
+  assert.ok(labels(await complete("س = ن +|", true)).includes(tables().info.builtins[0].name), "بعد + إكمال عام لا حقول");
 });
 
 test("الإكمال العام: كل كلمات المجمّع وأسماء الملف", async () => {

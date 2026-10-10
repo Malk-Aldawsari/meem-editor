@@ -33,7 +33,8 @@ export function indentation(tables: LanguageTables): Extension {
     ? new RegExp(`^(?:${dedentWords.map(([a, b]) => `${a}[ \\t]+${b}`).join("|")})$`)
     : null;
   // الأسطر التي يتبعها "غير ذلك": شرط اذا (بصيغتيه) أو فرع "غير ذلك اذا"
-  const ifWords = tables.info.keywords.filter((k) => k.word === "اذا").flatMap((k) => [k.word, ...k.aliases]);
+  // كلمة الشرط تُعرف بدورها عند المجمّع (role = "if") لا باسمها
+  const ifWords = tables.info.keywords.filter((k) => k.role === "if").flatMap((k) => [k.word, ...k.aliases]);
   const opensIf = ifWords.length
     ? new RegExp(`^[ \\t]*(?:${[...ifWords, ...dedentWords.map(([a, b]) => `${a}[ \\t]+${b}`)].join("|")})(?![^\\s(:])`)
     : null;
