@@ -49,7 +49,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({ projectDir, env, status, p
       </span>
     ) : (
       <span className="status-item" data-testid="env-info" data-ok="true" data-source={env.source} data-origin={env.origin} title={`${env.meem}\n${env.self_test}`}>
-        ✓ <span dir="ltr">meem {env.version}</span> ({SOURCE_LABEL[env.source] ?? env.source}) · سليم · عقد {env.contract} ·
+        ✓ <span dir="ltr">meem {env.build || env.version}</span> ({SOURCE_LABEL[env.source] ?? env.source}) · سليم · عقد {env.contract} ·
         Python {env.python} · llvmlite {env.llvmlite}
       </span>
     )}

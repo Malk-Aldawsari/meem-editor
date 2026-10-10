@@ -19,6 +19,13 @@ pub const SUPPORTED_CONTRACT: u64 = 1;
 /// إصدار الحزمة المضمَّنة وعقدها كما ثُبّتا في src-tauri/meem-bundle.json (يقرؤه build.rs).
 pub const PINNED_VERSION: &str = env!("MEEM_PIN_VERSION");
 const PINNED_CONTRACT: &str = env!("MEEM_PIN_CONTRACT");
+/// إيداع المجمّع الذي بُنيت منه الحزمة المثبَّتة (فارغ إن لم يُسجَّل).
+pub const PINNED_COMMIT: &str = env!("MEEM_PIN_COMMIT");
+
+/// هل الحزمة المضمَّنة من إيداع غير المثبَّت؟ (لا يُحكم إن لم يذكر أحدهما إيداعه.)
+pub fn other_commit(bundle: &str, pinned: &str) -> bool {
+    !bundle.is_empty() && !pinned.is_empty() && bundle != pinned
+}
 
 const fn parse_u64(text: &str) -> u64 {
     let bytes = text.as_bytes();
@@ -182,6 +189,9 @@ pub struct EnvInfo {
     /// من أين جاءت الحزمة المضمَّنة: "resources" (تطبيق مثبَّت)، "env" (MEEM_BUNDLE)، "pinned" (‎../.bundles‎).
     pub origin: String,
     pub version: String,
+    /// رقم البناء (الإصدار + الإيداع، مثل 0.4.0+583fb05) وإيداعه، إن ذكرهما المجمّع.
+    pub build: String,
+    pub commit: String,
     /// إصدار الحزمة التي بُني عليها المحرر.
     pub pinned_version: String,
     /// رقم عقد الأدوات عند المجمّع، وما يدعمه المحرر.
@@ -208,6 +218,8 @@ pub fn read_version(json: &str, info: &mut EnvInfo) {
     };
     let text = |key: &str| value.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
     info.version = text("version");
+    info.build = text("build");
+    info.commit = text("commit");
     info.python = text("python");
     info.llvmlite = text("llvmlite");
     info.contract = value.get("contract").and_then(|v| v.as_u64());
@@ -294,6 +306,18 @@ pub fn inspect(settings: &Settings, bundled: &Bundled) -> (Option<Meem>, EnvInfo
         info.error = Some(format!(
             "تثبيت المحرر تالف: المجمّع المضمَّن بالإصدار {} والمحرر بُني مع الإصدار {PINNED_VERSION}. أعد تثبيت المحرر.",
             info.version
+        ));
+        return (Some(meem), info);
+    }
+    if meem.source == "bundled" && other_commit(&info.commit, PINNED_COMMIT) {
+        info.ok = false;
+        let short = |c: &str| c.chars().take(8).collect::<String>();
+        info.error = Some(format!(
+            "المجمّع المضمَّن من الإيداع {} والمحرر بُني مع الإيداع {} (الإصدار نفسه {}). {}",
+            short(&info.commit),
+            short(PINNED_COMMIT),
+            info.version,
+            if bundled.origin == "resources" { "تثبيت المحرر تالف: أعد تثبيته." } else { "ثبّت الحزمة الحالية: scripts/pin-bundle.sh، أو وجّه MEEM_BUNDLE إلى الحزمة المثبَّتة." }
         ));
         return (Some(meem), info);
     }
@@ -568,6 +592,11 @@ mod tests {
         assert!(check(r#"{"version":"0.4.0"}"#).error.unwrap().contains("contract"));
         assert!(check("meem 0.3.0").error.unwrap().contains("--version --json"));
         assert_eq!(parse_u64("12"), 12);
+        // رقم البناء والإيداع يُقرآن إن وُجدا
+        let built = check(&format!(r#"{{"version":"0.4.0","build":"0.4.0+583fb05","commit":"583fb052","contract":{SUPPORTED_CONTRACT}}}"#));
+        assert_eq!((built.build.as_str(), built.commit.as_str()), ("0.4.0+583fb05", "583fb052"));
+        assert!(other_commit("583fb052", "35c346d5") && !other_commit("583fb052", "583fb052"));
+        assert!(!other_commit("", "35c346d5") && !other_commit("583fb052", ""), "لا يُحكم بلا إيداع");
     }
 
     #[cfg(unix)]

@@ -15,6 +15,8 @@ fn main() {
     println!("cargo:rustc-env=MEEM_PIN_CONTRACT={contract}");
     // اسم النسخة المثبَّتة في ‎../.bundles‎ (تجدها نسخة التطوير وحدها)
     println!("cargo:rustc-env=MEEM_PIN_NAME={}", pin["name"].as_str().unwrap_or(""));
+    // إيداع المجمّع الذي بُنيت منه الحزمة المثبَّتة: حزمتان بالإصدار نفسه يفرّق بينهما
+    println!("cargo:rustc-env=MEEM_PIN_COMMIT={}", pin["commit"].as_str().unwrap_or(""));
 
     let bundled = Path::new("resources/meem/bundle-info.json");
     if bundled.is_file() {

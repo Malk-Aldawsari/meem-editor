@@ -91,6 +91,9 @@ export interface EnvInfo {
   /** من أين الحزمة المضمَّنة: "resources" (تطبيق مثبَّت)، "env" (MEEM_BUNDLE)، "pinned" (‎../.bundles‎). */
   origin: string;
   version: string;
+  /** رقم البناء (0.4.0+583fb05) وإيداعه إن ذكرهما المجمّع. */
+  build: string;
+  commit: string;
   /** إصدار الحزمة التي بُني عليها المحرر، وسطر نجاح الفحص الذاتي. */
   pinned_version: string;
   self_test: string;

@@ -1332,7 +1332,7 @@ function AboutModal({ onClose }: { onClose: () => void }) {
                 <td data-testid="about-compiler">
                   {compiler.checking ? "يُفحص الآن…" : (
                     <>
-                      <span dir="ltr">meem {compiler.version || "؟"}</span> — {compiler.source === "custom" ? "مجمّع مخصص من الإعدادات" : `المضمَّن في المحرر${ORIGIN_LABEL[compiler.origin] ?? ""}`}
+                      <span dir="ltr">meem {compiler.build || compiler.version || "؟"}</span> — {compiler.source === "custom" ? "مجمّع مخصص من الإعدادات" : `المضمَّن في المحرر${ORIGIN_LABEL[compiler.origin] ?? ""}`}
                       {compiler.ok ? " · سليم" : " · لا يعمل"}
                     </>
                   )}

@@ -216,8 +216,10 @@ test("الإصلاح على ملف مستورَد يعمل على ذلك الم�
 
 test("المجمّع والعقد: meem --version --json يعطي رقم العقد الذي بُني عليه المحرر", () => {
   const line = compiler(["--version"]).stdout.trim();
-  assert.match(line, /^meem \d+\.\d+\.\d+$/);
+  // الإصدار، ومعه في الحزم الحديثة رقم البناء (meem 0.4.0+583fb05)
+  assert.match(line, /^meem \d+\.\d+\.\d+(\+[0-9a-f]+)?$/);
   const info = JSON.parse(compiler(["--version", "--json"]).stdout);
+  assert.match(info.version, /^\d+\.\d+\.\d+$/, "الإصدار في JSON بلا رقم البناء (المحرر يقارنه بالمثبَّت)");
   assert.equal(info.contract, 1, "عقد الأدوات الذي يدعمه المحرر (SUPPORTED_CONTRACT في settings.rs)");
   assert.equal(info.check_json, 2);
   assert.equal(tables().info.contract, info.contract);
