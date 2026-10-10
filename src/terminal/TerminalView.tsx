@@ -412,13 +412,14 @@ export function TerminalView({ id, screen, fontFamily, fontSize, extension, onLi
     const el = box.current;
     if (!el) return;
     let off = () => {};
+    let cancelled = false;
     void inputDebugFile().then((file) => {
-      if (!file) return;
+      if (!file || cancelled) return;
       const record = (e: Event) => debugInput(describeEvent(e));
       for (const type of DEBUG_EVENTS) el.addEventListener(type, record, true);
       off = () => { for (const type of DEBUG_EVENTS) el.removeEventListener(type, record, true); };
     });
-    return () => off();
+    return () => { cancelled = true; off(); };
   }, []);
 
   const lines = screen?.all ?? [];
