@@ -384,3 +384,18 @@ select.field-input {
 
 /* الخاصية hidden تُخفي دائماً (عناصر flex تتجاوزها بلا هذا) */
 [hidden] { display: none !important; }
+
+/* نافذة «حول» */
+.about { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.about-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.about-table th { text-align: start; font-weight: 600; color: #9aa0a6; padding: 3px 0; padding-inline-end: 14px; white-space: nowrap; vertical-align: top; }
+.about-table td { padding: 3px 0; }
+.about-path { word-break: break-all; font-size: 12px; }
+.about-heading { margin: 6px 0 0; font-size: 14px; }
+.about-notice { background: #1b1b1b; border: 1px solid #333333; border-radius: 4px; padding: 8px 10px; max-height: 220px; overflow: auto; white-space: pre-wrap;
+  font-size: 12px; line-height: 1.7; margin: 0; font-family: inherit; }
+.about-license { font-family: 'DejaVu Sans Mono', monospace; max-height: 260px; }
+.about-licenses { display: flex; flex-wrap: wrap; gap: 6px; }
+.about-licenses .btn { font-size: 11px; padding: 2px 8px; }
+.about-licenses .btn.active { background: #094771; color: #ffffff; }
+.modal:has(.about) { width: min(760px, 92vw); }

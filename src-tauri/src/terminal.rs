@@ -370,6 +370,8 @@ pub struct Session {
     closed: Arc<AtomicBool>,
     /// رقم عملية الصدفة (قائدة جلستها ومجموعتها).
     pid: Option<u32>,
+    /// مجلد المجمّع الذي أُضيف إلى PATH هذه الطرفية عند فتحها.
+    meem_dir: Option<String>,
 }
 
 pub struct SpawnOptions {
@@ -378,6 +380,15 @@ pub struct SpawnOptions {
     pub cwd: Option<String>,
     pub rows: u16,
     pub cols: u16,
+    /// مجلد المجمّع (المضمَّن أو المخصص): يوضع أول PATH الصدفة، فيعمل «meem ملف.م» فيها مباشرة.
+    pub meem_dir: Option<String>,
+}
+
+/// PATH للصدفة: مجلد المجمّع أولاً ثم ما كان.
+pub fn path_with(dir: &str, current: Option<std::ffi::OsString>) -> Option<std::ffi::OsString> {
+    let rest: Vec<std::path::PathBuf> = current.as_ref().map(|p| std::env::split_paths(p).collect()).unwrap_or_default();
+    let first = std::path::PathBuf::from(dir);
+    std::env::join_paths(std::iter::once(first.clone()).chain(rest.into_iter().filter(|p| *p != first))).ok()
 }
 
 /// الصدفة الافتراضية: $SHELL، وإلا صدفة النظام.
@@ -395,6 +406,9 @@ impl Session {
         cmd.args(&options.args);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
+        if let Some(path) = options.meem_dir.as_deref().and_then(|dir| path_with(dir, std::env::var_os("PATH"))) {
+            cmd.env("PATH", path);
+        }
         // ترميز UTF-8: إن لم تحدده بيئة المستخدم يُضبط، وإلا عدّت الصدفة الحرف العربي بايتين وأفسدت السطر
         let utf8 = ["LC_ALL", "LC_CTYPE", "LANG"].iter().filter_map(|k| std::env::var(k).ok()).find(|v| !v.is_empty());
         if !utf8.is_some_and(|v| v.to_lowercase().replace('-', "").contains("utf8")) {
@@ -463,7 +477,7 @@ impl Session {
                 }
             });
         }
-        Ok(Session { master: pair.master, writer, killer, screen, dirty, full, closed, pid })
+        Ok(Session { master: pair.master, writer, killer, screen, dirty, full, closed, pid, meem_dir: options.meem_dir })
     }
 
     pub fn write(&self, data: &[u8]) -> Result<(), String> {
@@ -602,7 +616,11 @@ pub fn term_open(app: AppHandle, state: State<AppState>, cols: u16, rows: u16, c
     let settings = state.settings.lock().unwrap().clone();
     let shell = settings.shell.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(default_shell);
     let id = state.terminals.next.fetch_add(1, Ordering::SeqCst) + 1;
-    let options = SpawnOptions { shell, args: Vec::new(), cwd: cwd.or(settings.project_dir), rows, cols };
+    // مجلد المجمّع يُحدَّد بالمسار وحده (بلا انتظار فحصه): الطرفية تُفتح فوراً عند البدء
+    let meem_dir = crate::compiler::resolve(&settings, crate::compiler::bundled_dir(&app).as_deref())
+        .ok()
+        .map(|m| m.dir.to_string_lossy().to_string());
+    let options = SpawnOptions { shell, args: Vec::new(), cwd: cwd.or(settings.project_dir.clone()), rows, cols, meem_dir };
     let session = Session::spawn(id, options, move |event| {
         let _ = match event {
             SessionEvent::Screen(snapshot) => app.emit("term-screen", snapshot),
@@ -615,6 +633,12 @@ pub fn term_open(app: AppHandle, state: State<AppState>, cols: u16, rows: u16, c
 
 fn with_session<T>(state: &State<AppState>, id: u64, f: impl FnOnce(&Session) -> Result<T, String>) -> Result<T, String> {
     f(state.terminals.map.lock().unwrap().get(&id).ok_or("الطرفية أُغلقت")?)
+}
+
+/// هل PATH هذه الطرفية يشير إلى مجلد المجمّع dir؟ (طرفية فُتحت قبل تغيير المجمّع المخصص تشير إلى غيره.)
+#[tauri::command]
+pub fn term_has_compiler(state: State<AppState>, id: u64, dir: String) -> Result<bool, String> {
+    with_session(&state, id, |s| Ok(s.meem_dir.as_deref() == Some(dir.as_str())))
 }
 
 /// بايتات من لوحة المفاتيح (أو اللصق أو زر التشغيل) إلى الصدفة.
@@ -781,13 +805,23 @@ mod tests {
         exit: Option<Option<u32>>,
     }
 
+    #[test]
+    fn compiler_folder_goes_first_in_the_shell_path() {
+        let joined = |dir: &str, current: &str| path_with(dir, Some(current.into())).unwrap().to_string_lossy().to_string();
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        assert_eq!(joined("/opt/محرر/meem", &format!("/usr/bin{sep}/bin")), format!("/opt/محرر/meem{sep}/usr/bin{sep}/bin"));
+        // لا يتكرر إن كان موجوداً، ويبقى أولاً
+        assert_eq!(joined("/a", &format!("/usr/bin{sep}/a{sep}/bin")), format!("/a{sep}/usr/bin{sep}/bin"));
+        assert_eq!(path_with("/a", None).unwrap().to_string_lossy(), "/a");
+    }
+
     impl Live {
         fn start(shell: &str, args: &[&str]) -> Live {
             let (tx, events) = mpsc::channel();
             let tx = Mutex::new(tx);
             let options = SpawnOptions {
                 shell: shell.into(), args: args.iter().map(|a| a.to_string()).collect(),
-                cwd: Some(std::env::temp_dir().to_string_lossy().to_string()), rows: 12, cols: 60,
+                cwd: Some(std::env::temp_dir().to_string_lossy().to_string()), rows: 12, cols: 60, meem_dir: None,
             };
             let session = Session::spawn(1, options, move |e| {
                 let _ = tx.lock().unwrap().send(e);

@@ -15,7 +15,7 @@ use tauri::State;
 
 use crate::files::{validate_name, SOURCE_EXT};
 use crate::options::{self, CompilerOption};
-use crate::settings::{resolve_meem, Settings};
+use crate::compiler::Meem;
 use crate::AppState;
 
 /// أقصى مدة لأمر قصير للمجمّع؛ بعدها تُقتل العملية (لا ينفّذ كود المستخدم، فهذه حماية من تعليقه).
@@ -28,8 +28,8 @@ pub struct Buffer {
     pub content: String,
 }
 
-fn compiler_command(settings: &Settings, args: &[&str]) -> Result<Command, String> {
-    let meem = resolve_meem(settings)?;
+/// أمر للمجمّع الذي نجح فحصه (state.compiler.wait() ينتظر الفحص الجاري عند البدء).
+fn compiler_command(meem: &Meem, args: &[&str]) -> Result<Command, String> {
     let mut cmd = Command::new(&meem.program);
     cmd.args(args).env("PYTHONUTF8", "1");
     #[cfg(windows)]
@@ -151,8 +151,7 @@ fn parse_json(output: &std::process::Output, what: &str) -> Result<Value, String
 /// يُستدعى عند الإقلاع وعند تغيير المشروع أو مسار المجمّع.
 #[tauri::command]
 pub async fn language_info(state: State<'_, AppState>) -> Result<Value, String> {
-    let settings = state.settings.lock().unwrap().clone();
-    let output = run_compiler(compiler_command(&settings, &["--list-keywords", "--json"])?, None)?;
+    let output = run_compiler(compiler_command(&state.compiler.wait()?, &["--list-keywords", "--json"])?, None)?;
     let info = parse_json(&output, "وصف اللغة من المجمّع ليس JSON صالحاً")?;
     if info.get("keywords").is_none() || info.get("builtins").is_none() {
         return Err("وصف اللغة من المجمّع ناقص".into());
@@ -161,8 +160,7 @@ pub async fn language_info(state: State<'_, AppState>) -> Result<Value, String> 
 }
 
 /// بصمة نسخة المجمّع: مسار الأمر ووقت تعديله. تغيّرها يعني أن الخيارات قد تغيّرت (تحديث المجمّع والمحرر مفتوح).
-fn compiler_stamp(settings: &Settings) -> Option<String> {
-    let meem = resolve_meem(settings).ok()?;
+fn compiler_stamp(meem: &Meem) -> Option<String> {
     let modified = std::fs::metadata(&meem.program).and_then(|m| m.modified()).ok()?;
     let nanos = modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
     Some(format!("{}|{nanos}", meem.program))
@@ -170,15 +168,15 @@ fn compiler_stamp(settings: &Settings) -> Option<String> {
 
 /// خيارات التشغيل التي يعلن عنها المجمّع الحالي في مساعدته (meem --help). لا قائمة ثابتة في المحرر:
 /// خيار جديد في المجمّع يظهر دون تعديل المحرر. (نص المساعدة ليس من عقد الأدوات؛ انظر README.)
-pub fn discover_options(settings: &Settings) -> Result<Vec<CompilerOption>, String> {
+pub fn discover_options(meem: &Meem) -> Result<Vec<CompilerOption>, String> {
     static CACHE: Mutex<Option<(String, Vec<CompilerOption>)>> = Mutex::new(None);
-    let stamp = compiler_stamp(settings);
+    let stamp = compiler_stamp(meem);
     if let (Some(stamp), Some((cached, options))) = (&stamp, CACHE.lock().unwrap().as_ref()) {
         if cached == stamp {
             return Ok(options.clone());
         }
     }
-    let output = run_compiler(compiler_command(settings, &["--help"])?, None)?;
+    let output = run_compiler(compiler_command(meem, &["--help"])?, None)?;
     let mut usage = String::from_utf8_lossy(&output.stdout).to_string();
     usage.push('\n');
     usage.push_str(&String::from_utf8_lossy(&output.stderr));
@@ -191,8 +189,11 @@ pub fn discover_options(settings: &Settings) -> Result<Vec<CompilerOption>, Stri
 
 #[derive(Serialize)]
 pub struct RunCommand {
-    /// الأمر الذي يُكتب في الطرفية: meem إن كان في PATH، وإلا مساره من الإعدادات.
+    /// الأمر القصير (meem: مجلد المجمّع في PATH الطرفيات التي يفتحها المحرر)، ومساره الكامل ومجلده
+    /// لطرفية فُتحت قبل تغيير المجمّع المخصص (فمسارها يشير إلى غيره).
     pub command: String,
+    pub program: String,
+    pub dir: String,
     /// الخيارات المفعّلة مما يعلن عنه المجمّع الآن، ثم الوسائط الإضافية الحرة.
     pub args: Vec<String>,
 }
@@ -202,12 +203,10 @@ pub struct RunCommand {
 pub async fn run_command(state: State<'_, AppState>, name: String) -> Result<RunCommand, String> {
     validate_name(&name)?;
     let settings = state.settings.lock().unwrap().clone();
-    let meem = resolve_meem(&settings)?;
-    let mut args = options::effective_flags(&settings, &discover_options(&settings)?);
+    let meem = state.compiler.wait()?;
+    let mut args = options::effective_flags(&settings, &discover_options(&state.compiler.wait()?)?);
     args.extend(options::extra_args(&settings)?);
-    // من PATH: الاسم القصير كما يكتبه المستخدم؛ من الإعدادات: المسار الذي اختاره
-    let command = if meem.source == "path" { "meem".to_string() } else { meem.program };
-    Ok(RunCommand { command, args })
+    Ok(RunCommand { command: "meem".into(), program: meem.program, dir: meem.dir.to_string_lossy().to_string(), args })
 }
 
 #[derive(Serialize)]
@@ -221,7 +220,7 @@ pub struct RunOptions {
 #[tauri::command]
 pub async fn compiler_options(state: State<'_, AppState>) -> Result<RunOptions, String> {
     let settings = state.settings.lock().unwrap().clone();
-    let options = discover_options(&settings)?;
+    let options = discover_options(&state.compiler.wait()?)?;
     let effective = options::effective_flags(&settings, &options);
     Ok(RunOptions { options, effective })
 }
@@ -251,11 +250,11 @@ pub async fn check_code(
     args.extend(overlay.args.iter().map(String::as_str));
     // الفحص يطابق التشغيل: مع --strict تظهر التحذيرات أخطاءً في المحرر كما ستمنع التنفيذ
     let strict = settings.run_flags.get("--strict").copied().unwrap_or(false)
-        && discover_options(&settings).map(|o| o.iter().any(|x| x.flag == "--strict")).unwrap_or(false);
+        && discover_options(&state.compiler.wait()?).map(|o| o.iter().any(|x| x.flag == "--strict")).unwrap_or(false);
     if strict {
         args.push("--strict");
     }
-    let output = run_compiler(compiler_command(&settings, &args)?, content)?;
+    let output = run_compiler(compiler_command(&state.compiler.wait()?, &args)?, content)?;
     parse_json(&output, "تعذّر الفحص")
 }
 
@@ -279,7 +278,7 @@ pub async fn module_info(
     let dir = project.join(&name).parent().map(Path::to_path_buf).unwrap_or_else(|| project.clone());
     let mut args = vec!["--list-module", spec.as_str(), "--json"];
     args.extend(overlay.args.iter().map(String::as_str));
-    let mut cmd = compiler_command(&settings, &args)?;
+    let mut cmd = compiler_command(&state.compiler.wait()?, &args)?;
     cmd.current_dir(&dir);
     let output = run_compiler(cmd, None)?;
     let Ok(mut info) = serde_json::from_slice::<Value>(&output.stdout) else { return Ok(Value::Null) };
@@ -291,7 +290,7 @@ pub async fn module_info(
     let resolved = info.get("file").and_then(Value::as_str).map(PathBuf::from);
     let unsaved = overlay.args.iter().filter_map(|a| a.split_once('=')).find(|(target, _)| resolved.as_deref() == Some(Path::new(target)));
     if let Some((_, temp)) = unsaved {
-        let fresh = run_compiler(compiler_command(&settings, &["--list-module", temp, "--json"])?, None)?;
+        let fresh = run_compiler(compiler_command(&state.compiler.wait()?, &["--list-module", temp, "--json"])?, None)?;
         if let Ok(mut described) = serde_json::from_slice::<Value>(&fresh.stdout) {
             if described.get("diagnostics").is_none() {
                 for key in ["module", "file"] {
@@ -312,7 +311,7 @@ pub async fn available_modules(state: State<'_, AppState>, name: String) -> Resu
     validate_name(&name)?;
     let settings = state.settings.lock().unwrap().clone();
     let path = settings.project_path()?.join(&name).to_string_lossy().to_string();
-    let output = run_compiler(compiler_command(&settings, &["--list-modules", path.as_str(), "--json"])?, None)?;
+    let output = run_compiler(compiler_command(&state.compiler.wait()?, &["--list-modules", path.as_str(), "--json"])?, None)?;
     parse_json(&output, "تعذّر سرد الوحدات")
 }
 
@@ -358,7 +357,7 @@ pub async fn fix_code(
     let path = project.join(&name).to_string_lossy().to_string();
     let mut args = vec!["--check", "--json", "--stdin", path.as_str()];
     args.extend(overlay.args.iter().map(String::as_str));
-    let checked = run_compiler(compiler_command(&settings, &args)?, Some(content.clone()))?;
+    let checked = run_compiler(compiler_command(&state.compiler.wait()?, &args)?, Some(content.clone()))?;
     let files: Vec<PathBuf> = serde_json::from_slice::<Value>(&checked.stdout)
         .ok()
         .and_then(|v| v.get("files").and_then(Value::as_array).cloned())
@@ -388,7 +387,7 @@ pub async fn fix_code(
     let before = listing(&dir);
 
     let file_name = source.file_name().and_then(|n| n.to_str()).unwrap_or(&name).to_string();
-    let mut cmd = compiler_command(&settings, &["--fix", file_name.as_str()])?;
+    let mut cmd = compiler_command(&state.compiler.wait()?, &["--fix", file_name.as_str()])?;
     cmd.current_dir(&dir);
     let output = run_compiler(cmd, None)?;
 

@@ -36,7 +36,7 @@ export interface ProjectState {
 
 export interface Settings {
   project_dir: string | null;
-  /** مسار الأمر meem؛ null = يُبحث عنه في PATH. */
+  /** «مجمّع مخصص» يستبدل المضمَّن (للتطوير)؛ null = المضمَّن. */
   meem_path: string | null;
   /** اختيار المستخدم الصريح لكل خيار تشغيل (--strict ...)؛ ما لم يُذكر يأخذ افتراضه. */
   run_flags: Record<string, boolean>;
@@ -81,19 +81,37 @@ export interface FixResult {
 
 /** المجمّع كما وجده المحرر: أين هو، إصداره، وهل يوافق عقد أدواته المحرر. */
 export interface EnvInfo {
+  /** الفحص ما زال جارياً في الخلفية (بقية الحقول لم تُملأ بعد). */
+  checking: boolean;
   meem: string;
-  /** "settings" من الإعدادات، "path" من PATH. */
+  /** مجلد المنفِّذ (يُضاف إلى PATH الطرفيات). */
+  dir: string;
+  /** "bundled" المضمَّن في المحرر، "custom" مجمّع مخصص من الإعدادات. */
   source: string;
   version: string;
+  /** إصدار الحزمة التي بُني عليها المحرر، وسطر نجاح الفحص الذاتي. */
+  pinned_version: string;
+  self_test: string;
   contract: number | null;
   supported_contract: number;
   python: string;
   llvmlite: string;
-  /** المجمّع موجود وعقده يوافق المحرر. */
+  /** المجمّع موجود، عقده يوافق المحرر، وفحصه الذاتي نجح. */
   ok: boolean;
-  /** meem غير موجود أصلاً: تُعرض خطوات التثبيت. */
+  /** المنفِّذ غير موجود أصلاً. */
   missing: boolean;
   error: string | null;
+}
+
+/** ما تعرضه نافذة «حول». */
+export interface About {
+  editor_version: string;
+  compiler: EnvInfo;
+  /** bundle-info.json من مجلد المجمّع: الإصدار، الإيداع، المنصة، تاريخ البناء. */
+  bundle: Record<string, unknown> | null;
+  /** نص NOTICE الذي تسلّمه حزمة المجمّع، وأسماء ملفات الرخص بجواره. */
+  notice: string | null;
+  licenses: string[];
 }
 
 export interface LoadedFile {

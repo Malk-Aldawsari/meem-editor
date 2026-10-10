@@ -14,6 +14,7 @@ import { EditorView } from "@codemirror/view";
 import type { LanguageTables } from "../language/info";
 import { CompilerDiagnostic } from "../language/diagnostics";
 import { Problem, buildProblems } from "../language/problems";
+import { bundleOnly, bundleTests } from "./bundle";
 import { explorerOnly, explorerTests } from "./explorer";
 import { rtlOnly, rtlTests } from "./rtl";
 import { clear as clearTerminal, exitKind, key as termKey, screenText, send as termSend, showTerminal, terminalTests } from "./terminal";
@@ -185,11 +186,18 @@ async function colorAt(pos: number): Promise<string> {
   const view = hooks().view()!;
   view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: "center" }) });
   await sleep(120);
-  const start = view.coordsAtPos(pos, 1)!;
-  const end = view.coordsAtPos(pos + 1, -1)!;
-  const el = document.elementFromPoint((start.left + end.left) / 2, (start.top + start.bottom) / 2);
-  if (!el) throw new Error(`لا عنصر مرسوم عند الموضع ${pos}`);
-  return getComputedStyle(el).color;
+  // التلوين يلحق بالتمرير بعد لحظة: السطر الذي لم يُلوَّن بعد نصه مباشرة في ‎.cm-line‎ (لون النص الافتراضي)
+  for (let attempt = 0; ; attempt++) {
+    const start = view.coordsAtPos(pos, 1)!;
+    const end = view.coordsAtPos(pos + 1, -1)!;
+    const el = document.elementFromPoint((start.left + end.left) / 2, (start.top + start.bottom) / 2);
+    if (el && !el.classList.contains("cm-line") && el.closest(".cm-content")) return getComputedStyle(el).color;
+    if (attempt >= 25) {
+      if (!el) throw new Error(`لا عنصر مرسوم عند الموضع ${pos}`);
+      return getComputedStyle(el).color;
+    }
+    await sleep(100);
+  }
 }
 
 /** يطلب التقاط صورة للنافذة من سكربت الاختبار الخارجي. */
@@ -526,19 +534,7 @@ const tests: Test[] = [
     return rows.map((r) => r.getAttribute("data-testid")!.replace(/^(dir|file)-/, "")).join(" | ");
   }],
 
-  ["شريط الحالة: المجمّع meem من PATH، إصداره ورقم عقده", async () => {
-    const info = await waitFor("معلومات المجمّع", () => {
-      const el = q("env-info");
-      return el?.getAttribute("data-ok") === "true" ? el : null;
-    });
-    const text = info.textContent ?? "";
-    check(/meem \d+\.\d+\.\d+/.test(text) && text.includes("من PATH") && /عقد 1/.test(text) && text.includes("llvmlite"), text);
-    check(!q("meem-problem"), "رسالة مشكلة المجمّع ظاهرة والمجمّع سليم");
-    // المشروع لا يحوي المجمّع: المحرر يعمل بالأمر meem وحده
-    const files = (await invoke<{ name: string }[]>("list_files")).map((f) => f.name);
-    check(!files.some((f) => f.includes("my_compiler")), "ملفات المجمّع في المشروع");
-    return text;
-  }],
+  ...bundleTests,
 
   ...languageTests,
 
@@ -596,6 +592,7 @@ const tests: Test[] = [
     await waitExternalEdit("خارجي.م", "تعديل خارجي 2");
     await click("run");
     await click("conflict-overwrite");
+    await waitFor("بدء التشغيل بعد الاستبدال", () => statusKind() === "running" || terminal().includes("من المحرر 2"));
     check((await waitExit()) === "ok", "لم ينجح التشغيل بعد الاستبدال");
     check(terminal().includes("من المحرر 2"), "لم يُشغَّل محتوى المحرر");
     check((await diskContent("خارجي.م")).includes("من المحرر 2"), "لم يُكتب محتوى المحرر بعد الموافقة");
@@ -1079,9 +1076,9 @@ async function withoutCompiler(project: string) {
   const out: string[] = [];
   try {
     await hooks().openProject(project);
-    const message = await waitFor("رسالة غياب المجمّع", () => q("meem-problem"), 15000);
-    check(message.textContent!.includes("meem") && message.textContent!.includes("install.py") && message.textContent!.includes("PATH"), message.textContent!);
-    check(q("env-info")!.getAttribute("data-ok") === "false" && q("env-info")!.textContent!.includes("غير موجود"), q("env-info")!.textContent!);
+    const message = await waitFor("رسالة غياب المجمّع المضمَّن", () => q("meem-problem"), 15000);
+    check(message.textContent!.includes("تثبيت المحرر تالف") && message.textContent!.includes("المجمّع المضمَّن غير موجود") && message.textContent!.includes("أعد تثبيت المحرر"), message.textContent!);
+    check(q("env-info")!.getAttribute("data-ok") === "false" && q("env-info")!.textContent!.includes("تالف"), q("env-info")!.textContent!);
     await waitFor("قائمة الملفات", () => q("file-ا.م"));
     await openFile("ا.م");
     await setEditorText("# التحرير يعمل بلا مجمّع\nاطبع(1)\n");
@@ -1089,20 +1086,19 @@ async function withoutCompiler(project: string) {
     await sleep(1500);
     check(!q("problems") || problemsCount()?.join() === "0,0", "فحص بلا مجمّع");
     await shot("no-meem");
-    out.push("PASS بلا meem في PATH: خطوات التثبيت معروضة، والتحرير يعمل");
+    out.push("PASS الحزمة المضمَّنة مفقودة: رسالة «تثبيت المحرر تالف»، والتحرير يعمل");
     // مجمّع عقده أحدث مما يدعمه المحرر
     const settings = await invoke<Record<string, unknown>>("get_settings");
+    // تغيير المجمّع المخصص يعيد الفحص وحده في الخلفية
     await invoke("set_settings", { settings: { ...settings, meem_path: import.meta.env.VITE_E2E_FAKE_MEEM } });
-    (q("meem-problem")!.querySelectorAll("button")[1] as HTMLButtonElement).click();
     await waitFor("رسالة عدم توافق العقد", () => q("meem-problem")?.textContent?.includes("أحدث من المحرر"), 10000);
     check(/عقد أدواته 99/.test(q("meem-problem")!.textContent!), q("meem-problem")!.textContent!);
     await shot("contract-mismatch");
     out.push("PASS مجمّع بعقد أحدث: رسالة عدم التوافق");
     // مسار في الإعدادات لا يشير إلى ملف
     await invoke("set_settings", { settings: { ...settings, meem_path: "/لا/وجود/له/meem" } });
-    (q("meem-problem")!.querySelectorAll("button")[1] as HTMLButtonElement).click();
     await waitFor("رسالة المسار الخاطئ", () => q("meem-problem")?.textContent?.includes("لا يشير إلى ملف"), 10000);
-    out.push("PASS مسار meem خاطئ في الإعدادات: رسالة واضحة بلا رجوع صامت إلى PATH");
+    out.push("PASS مجمّع مخصص مساره خاطئ: رسالة واضحة بلا رجوع صامت إلى غيره");
   } catch (err) {
     out.push(`FAIL بلا مجمّع — ${(err as Error).message}`);
   }
@@ -1118,6 +1114,11 @@ export async function runScenario() {
   if (import.meta.env.VITE_E2E_MODE === "rtl") {
     await hooks().openProject(project);
     return void (await rtlOnly());
+  }
+  if (import.meta.env.VITE_E2E_MODE === "bundle") {
+    await hooks().openProject(project);
+    await waitFor("تحميل المشروع", () => q("file-ا.م"));
+    return void (await bundleOnly());
   }
   if (import.meta.env.VITE_E2E_MODE === "explorer") {
     await hooks().openProject(project);

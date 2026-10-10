@@ -25,7 +25,7 @@ export interface TerminalPanelHandle {
    * يكتب سطر أمر وينفّذه: في الطرفية النشطة إن كانت عند سطر الصدفة، وإلا في تبويب باسم tabName
    * (يُفتح إن لم يوجد). يرجع رقم الطرفية التي نُفّذ فيها.
    */
-  runCommand: (command: string, tabName: string) => Promise<number>;
+  runCommand: (command: string | ((id: number) => Promise<string>), tabName: string) => Promise<number>;
   /** يرسل بايتات إلى طرفية (Ctrl+C للإيقاف). */
   write: (id: number, data: string) => void;
   focus: () => void;
@@ -202,7 +202,9 @@ export const TerminalPanel = forwardRef<TerminalPanelHandle, Props>(
           }
           await new Promise((r) => window.setTimeout(r, 150));
         }
-        await invoke("term_write", { id, data: `${command}\r` });
+        // الأمر قد يتوقف على الطرفية التي اختيرت (هل مجلد المجمّع الحالي في مسارها؟)
+        const line = typeof command === "string" ? command : await command(id);
+        await invoke("term_write", { id, data: `${line}\r` });
         window.setTimeout(focusTerminal, 30);
         return id;
       },

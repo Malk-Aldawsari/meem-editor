@@ -1,6 +1,6 @@
 // أدوات مشتركة للاختبارات: وصف اللغة من المجمّع الحقيقي، وتقطيع نص بمحلل المحرر.
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { LanguageInfo, LanguageTables, buildTables } from "../src/language/info";
 import { StringStream } from "@codemirror/language";
 import { buildMode } from "../src/language/mode";
@@ -21,18 +21,12 @@ export function compiler(args: string[], input = "", cwd = process.cwd()) {
 }
 
 /**
- * مفسّر بايثون ومجلد حزمة المجمّع المثبَّت، من مشغّل meem نفسه (لمقارنة التلوين برموز المجمّع الداخلية).
- * null إن لم يكن المشغّل بالصيغة التي يكتبها install.py.
+ * مفسّر بايثون ولقطة مصدر المجمّع المثبَّتة مع الحزمة (لمقارنة التلوين برموز المجمّع وشجرته). null إن لم توجد
+ * اللقطة (حزمة بلا مصدر بجوارها): تُتخطى تلك المقارنة.
  */
 export function compilerInternals(): { python: string; lib: string } | null {
-  try {
-    const launcher = readFileSync(MEEM, "utf-8");
-    const python = /^#!(.+)$/m.exec(launcher)?.[1].trim();
-    const lib = /sys\.path\.insert\(0, '([^']+)'\)/.exec(launcher)?.[1];
-    return python && lib ? { python, lib } : null;
-  } catch {
-    return null;
-  }
+  const lib = process.env.MIM_COMPILER_SRC ?? "";
+  return lib && existsSync(lib) ? { python: process.env.MIM_PYTHON ?? "python3", lib } : null;
 }
 
 let cached: LanguageTables | null = null;

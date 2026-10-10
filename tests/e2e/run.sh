@@ -3,15 +3,15 @@
 #
 #   tests/e2e/run.sh [مجلد_عمل]        (الافتراضي: مجلد مؤقت جديد)
 #
-# - المجمّع يُنسخ (للقراءة) من MIM_COMPILER_ROOT/my_compiler، والافتراضي المجلد الأب للمحرر.
-# - المفسّر: MIM_PYTHON، والافتراضي ‎.env/bin/python‎ بجانب المجمّع. يُكتب في إعدادات مؤقتة
-#   (MCE_CONFIG_DIR) فلا تُمسّ إعدادات المستخدم ولا يُنشأ رابط رمزي.
+# - المجمّع: حزمته المثبَّتة بإصدار معروف (MEEM_BUNDLE، وإلا ما يسمّيه src-tauri/meem-bundle.json في ‎../.bundles‎)،
+#   لا شجرة المجمّع الحية. البرامج المرجعية من اللقطة المحفوظة بجوار الحزمة (أو MIM_PROGRAMS).
+# - الإعدادات مؤقتة (MCE_CONFIG_DIR) فلا تُمسّ إعدادات المستخدم.
+# - مجلد العمل يُفضَّل أن يكون على القرص لا في ‎/tmp‎ إن كان ‎/tmp‎ في الذاكرة.
 # - تُفتح نافذة المحرر على الشاشة الحالية بضع دقائق؛ يلزم python-xlib لـ /usr/bin/python3 و ImageMagick (import).
 HERE="$(cd "$(dirname "$0")" && pwd)"
 EDITOR_ROOT="$(cd "$HERE/../.." && pwd)"
-ROOT="${MIM_COMPILER_ROOT:-$(cd "$EDITOR_ROOT/.." && pwd)}"
-PY="${MIM_PYTHON:-$ROOT/.env/bin/python}"
-MODE=full; if [ "$1" = "--no-meem" ]; then MODE=nomeem; shift; elif [ "$1" = "--rtl" ]; then MODE=rtl; shift; elif [ "$1" = "--explorer" ]; then MODE=explorer; shift; fi
+BUNDLE="$("$EDITOR_ROOT/scripts/bundle-path.sh")" || exit 1
+MODE=full; if [ "$1" = "--no-meem" ]; then MODE=nomeem; shift; elif [ "$1" = "--rtl" ]; then MODE=rtl; shift; elif [ "$1" = "--explorer" ]; then MODE=explorer; shift; elif [ "$1" = "--bundle" ]; then MODE=bundle; shift; fi
 W="${1:-$(mktemp -d)}"
 # مجلد العمل يُفرَّغ قبل كل تشغيل: لا نقبل إلا مجلداً أنشأه هذا السكربت (فيه العلامة) أو مجلداً بلا proj
 if [ -e "$W/proj" ] && [ ! -e "$W/.mce-e2e" ]; then
@@ -20,7 +20,7 @@ fi
 mkdir -p "$W/proj" "$W/cfg" "$W/shots" && touch "$W/.mce-e2e"
 
 # المشروع المؤقت لا يحوي المجمّع: المحرر يعمل بالأمر meem وحده. البرامج المرجعية تُنسخ من مصدر المجمّع (للقراءة).
-PROGRAMS="${MIM_PROGRAMS:-$ROOT/my_compiler/tests/programs}"
+PROGRAMS="${MIM_PROGRAMS:-$BUNDLE/../programs}"
 cd "$W/proj" || exit 1
 find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 cp "$HERE"/fixtures/* . && cp "$PROGRAMS/كل_اللغة.م" "$PROGRAMS/كل_اللغة.in" .
@@ -36,16 +36,20 @@ printf 'اطبع("نسخة 1")\n' > خارجي.م
 rm -rf "$W"/cfg/* "$W"/shots/*.png "$W/e2e.log"
 printf '{}' > "$W/cfg/settings.json"
 
-# الأمر meem: يُثبَّت من مصدر المجمّع في مجلد العمل (نسخ ملفات؛ لا يُمسّ المصدر) ويوضع في PATH للتطبيق وطرفيته
-(cd "$ROOT/my_compiler" && PYTHONDONTWRITEBYTECODE=1 "$PY" install.py --prefix "$W/meem" --bin "$W/meem/bin" > "$W/install.log" 2>&1) || { cat "$W/install.log"; exit 1; }
-if [ "$MODE" != nomeem ]; then export PATH="$W/meem/bin:$PATH"; fi
+# المحرر يأخذ المجمّع من الحزمة المضمَّنة: في نسخة التطوير مسارها من MEEM_BUNDLE. وضع --no-meem: مسار بلا حزمة.
+if [ "$MODE" = nomeem ]; then export MEEM_BUNDLE="$W/no-bundle"; else export MEEM_BUNDLE="$BUNDLE"; fi
+# مجمّعات مخصصة للاختبار: غلاف حول المضمَّن فحصه الذاتي بطيء، وآخر فحصه الذاتي يفشل
+mkdir -p "$W/slow" "$W/broken"
+printf '#!/bin/sh\n[ "$1" = --self-test ] && sleep 4\nexec "%s/meem" "$@"\n' "$BUNDLE" > "$W/slow/meem"
+printf '#!/bin/sh\ncase "$1" in --version) exec "%s/meem" "$@";; --self-test) echo "meem: الفحص الذاتي فشل: تعذّر تحميل LLVM" >&2; exit 1;; esac\nexit 1\n' "$BUNDLE" > "$W/broken/meem"
+chmod +x "$W/slow/meem" "$W/broken/meem"
 # مجمّع زائف بعقد أحدث مما يدعمه المحرر (لحالة عدم التوافق)
 mkdir -p "$W/fake" && printf '#!/bin/sh\necho \047{"name": "meem", "version": "9.9.9", "contract": 99, "language_info": 9, "check_json": 9, "python": "3", "llvmlite": "1"}\047\n' > "$W/fake/meem" && chmod +x "$W/fake/meem"
 printf 'قبل-الاختبار' | xclip -i -selection clipboard 2>/dev/null
 
 cd "$EDITOR_ROOT" || exit 1
 ("$HERE/orchestrate.sh" "$W" > /dev/null 2>&1 &)
-MCE_TRASH_DIR="$W/trash" MCE_CONFIG_DIR="$W/cfg" MCE_E2E_LOG="$W/e2e.log" VITE_E2E=1 VITE_E2E_PROJECT="$W/proj" VITE_E2E_MODE="$MODE" VITE_E2E_FAKE_MEEM="$W/fake/meem" \
+VITE_E2E_ZSH="${MCE_E2E_ZSH:-}" MCE_TRASH_DIR="$W/trash" MCE_CONFIG_DIR="$W/cfg" MCE_E2E_LOG="$W/e2e.log" VITE_E2E=1 VITE_E2E_PROJECT="$W/proj" VITE_E2E_MODE="$MODE" VITE_E2E_FAKE_MEEM="$W/fake/meem" VITE_E2E_BUNDLE="$BUNDLE" VITE_E2E_SLOW_MEEM="$W/slow/meem" VITE_E2E_BROKEN_MEEM="$W/broken/meem" \
   timeout 1300 npm run tauri dev > "$W/tauri.log" 2>&1
 echo "tauri dev exit=$?  (مجلد العمل: $W)"
 sleep 5
@@ -54,7 +58,7 @@ grep -a "^FAIL\|^DONE" "$W/e2e.log" | cut -c1-700
 grep -a "عمليات\|المحرر\|FINISHED\|TIMEOUT\|CLIPBOARD\|PROCS\|NOFOCUS\|NOWINDOW" "$W/outside.log"
 grep -a "^NOTE" "$W/e2e.log" | cut -c1-300
 # ملفات القبول: ما رآه المحرر (أسطر MULTI في السجل) يُقارن بما يعطيه المجمّع مباشرة على الملفات الأصلية
-[ "$MODE" = full ] && PYTHONUTF8=1 /usr/bin/python3 - "$W/e2e.log" "$PROGRAMS/متعدد" "$W/meem/bin/meem" <<'PYEOF'
+[ "$MODE" = full ] && PYTHONUTF8=1 /usr/bin/python3 - "$W/e2e.log" "$PROGRAMS/متعدد" "$BUNDLE/meem" <<'PYEOF'
 import json, subprocess, sys
 log, folder, meem = sys.argv[1], sys.argv[2], sys.argv[3]
 seen = [line.split(" ", 4) for line in open(log, encoding="utf-8", errors="replace") if line.startswith("MULTI ")]

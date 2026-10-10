@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# يثبّت حزمة المجمّع التي يُبنى المحرر ويُختبر عليها: ينسخ ناتج scripts/build-bundle.sh (من مستودع المجمّع، للقراءة
+# فقط) إلى مجلد خارج المستودعين، ومعه لقطة من البرامج المرجعية ومصدر المجمّع (لمقارنة التلوين برموزه)، ثم
+# يكتب الإصدار والعقد في src-tauri/meem-bundle.json. الاختبارات والبناء تقرأ من هذه النسخة المثبَّتة، فلا تتأثر
+# بما يُعدَّل بعدها في شجرة المجمّع.
+#
+#   scripts/pin-bundle.sh [مجلد_my_compiler]        (الافتراضي: ../my_compiler)
+#
+# MEEM_BUNDLES: المجلد الذي تُحفظ فيه النسخ المثبَّتة (الافتراضي: ../.bundles بجوار المحرر).
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+EDITOR="$(dirname "$HERE")"
+COMPILER="$(cd "${1:-$EDITOR/../my_compiler}" && pwd)"
+HOME_DIR="${MEEM_BUNDLES:-$EDITOR/../.bundles}"
+ARCH="$(uname -m)"; [ "$ARCH" = amd64 ] && ARCH=x86_64
+case "$(uname -s)" in Linux*) OS=linux ;; Darwin*) OS=macos ;; *) OS=windows ;; esac
+SOURCE="$COMPILER/dist/meem-$OS-$ARCH"
+[ -f "$SOURCE/bundle-info.json" ] || { echo "لا حزمة في $SOURCE: ابنِها أولاً بـ scripts/build-bundle.sh في مستودع المجمّع." >&2; exit 1; }
+field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$SOURCE/bundle-info.json" "$1"; }
+VERSION="$(field version)"; CONTRACT="$(field contract)"; COMMIT="$(field commit)"; DIRTY="$(field dirty)"
+NAME="meem-$VERSION-${COMMIT:0:8}-$OS-$ARCH"
+DEST="$HOME_DIR/$NAME"
+mkdir -p "$HOME_DIR"
+if [ -e "$DEST" ]; then echo "النسخة المثبَّتة موجودة: $DEST (احذفها يدوياً إن أردت إعادة تثبيتها)." >&2; exit 1; fi
+STAGE="$(mktemp -d "$HOME_DIR/.pin-XXXXXX")"
+cp -a "$SOURCE" "$STAGE/bundle"
+cp -r "$COMPILER/tests/programs" "$STAGE/programs"
+# مصدر المجمّع (ملفات بايثون والمكتبة القياسية فقط): لاختبار يقارن تلوين المحرر برموز المجمّع وشجرته
+mkdir -p "$STAGE/src/my_compiler"
+cp "$COMPILER"/*.py "$STAGE/src/my_compiler/"
+cp -r "$COMPILER/stdlib" "$STAGE/src/my_compiler/stdlib"
+find "$STAGE/src" -name __pycache__ -type d -prune -exec rm -rf {} +
+"$STAGE/bundle/meem" --self-test
+mv "$STAGE" "$DEST"
+printf '{\n  "version": "%s",\n  "contract": %s,\n  "commit": "%s",\n  "dirty": %s,\n  "name": "%s"\n}\n' \
+  "$VERSION" "$CONTRACT" "$COMMIT" "$([ "$DIRTY" = True ] && echo true || echo false)" "$NAME" > "$EDITOR/src-tauri/meem-bundle.json"
+echo "ثُبّتت: $DEST"
+echo "للاختبارات والتطوير: MEEM_BUNDLE=$DEST/bundle (الافتراضي من src-tauri/meem-bundle.json)"

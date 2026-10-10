@@ -30,7 +30,7 @@ interface Truth {
 
 function truth(files: string[]): Record<string, Truth> & { unsupported?: string } {
   const internals = compilerInternals();
-  if (!internals) return { unsupported: "مشغّل meem ليس بصيغة install.py، فلا يُعرف مكان حزمة المجمّع" } as never;
+  if (!internals) return { unsupported: "لا لقطة لمصدر المجمّع بجوار الحزمة المثبَّتة (MIM_COMPILER_SRC)" } as never;
   const r = spawnSync(internals.python, [join(process.cwd(), "tests", "ast_truth.py")], {
     input: files.join("\n"), encoding: "utf-8", maxBuffer: 256 * 1024 * 1024,
     env: { ...process.env, PYTHONUTF8: "1", PYTHONPATH: internals.lib, PYTHONDONTWRITEBYTECODE: "1" },

@@ -1,6 +1,7 @@
 // Prevents additional console window on Windows in release
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod compiler;
 mod files;
 mod language;
 mod options;
@@ -20,6 +21,8 @@ pub struct AppState {
     pub settings: Mutex<Settings>,
     /// تجربة الطرفية (spike): الطرفيات المفتوحة.
     pub terminals: terminal::Terminals,
+    /// المجمّع المستعمل ونتيجة فحصه (يجري في الخلفية عند البدء).
+    pub compiler: compiler::Compiler,
     /// مراقبة ملفات المشروع (شجرة المستكشف).
     pub tree: tree::TreeWatch,
     /// هل في الواجهة تعديلات غير محفوظة؟ (تحدّثها الواجهة؛ تُفحص عند طلب إغلاق النافذة)
@@ -60,9 +63,12 @@ fn main() {
                 settings: Mutex::new(loaded),
                 terminals: terminal::Terminals::default(),
                 tree: tree::TreeWatch::default(),
+                compiler: compiler::Compiler::default(),
                 dirty: AtomicBool::new(false),
                 allow_close: AtomicBool::new(false),
             });
+            // الفحص الذاتي للمجمّع لا يؤخر ظهور الواجهة: يبدأ الآن في خيط خلفي
+            compiler::Compiler::start_check(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -81,7 +87,10 @@ fn main() {
             settings::pick_project_dir,
             settings::open_project,
             settings::set_project_state,
-            settings::env_info,
+            compiler::env_info,
+            compiler::recheck_compiler,
+            compiler::about_info,
+            compiler::about_license,
             language::language_info,
             language::check_code,
             language::compiler_options,
@@ -91,6 +100,7 @@ fn main() {
             language::available_modules,
             terminal::term_open,
             terminal::term_write,
+            terminal::term_has_compiler,
             terminal::term_resize,
             terminal::term_scroll,
             terminal::term_search,

@@ -9,7 +9,7 @@ import { TabsState, closeTab, isWithin, openTab, parentOf, remapPath } from "./e
 import { StatusBar } from "./components/StatusBar";
 import { Modal } from "./components/Modal";
 import {
-  CompilerOption, Doc, EnvInfo, FileEntry, FixResult, LoadedFile, ProjectState, RunOptions, RunStatus, SOURCE_EXT, SaveResult, Settings,
+  About, CompilerOption, Doc, EnvInfo, FileEntry, FixResult, LoadedFile, ProjectState, RunOptions, RunStatus, SOURCE_EXT, SaveResult, Settings,
   isDirty,
 } from "./types";
 import { EMPTY_LANGUAGE, LanguageInfo, LanguageTables, buildTables } from "./language/info";
@@ -42,6 +42,7 @@ type ModalState =
   | { type: "close" }
   | { type: "switch-project" }
   | { type: "settings" }
+  | { type: "about" }
   | { type: "preset" };
 
 export default function App() {
@@ -89,6 +90,8 @@ export default function App() {
   filesRef.current = files;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const envRef = useRef(env);
+  envRef.current = env;
 
   const editorRef = useRef<CodeEditorHandle>(null);
   /** لقطة حالة المحرر (مع سجل التراجع) لكل ملف غير معروض حالياً. */
@@ -124,18 +127,13 @@ export default function App() {
 
   // ------------------------------------------------------- المشروع والبيئة
 
-  // وصف اللغة يُطلب من المجمّع مع معلومات البيئة: عند الإقلاع وعند تغيير المشروع أو المفسّر
-  const refreshEnv = useCallback(async () => {
-    setEnv(null);
-    let found: EnvInfo | null = null;
-    try {
-      found = await invoke<EnvInfo>("env_info");
-      setEnv(found);
-    } catch (err) {
-      fail(err);
-    }
-    if (!found?.ok) {
-      setTables(EMPTY_TABLES);          // بلا مجمّع متوافق: تحرير نصي فقط، والرسالة في الشريط تشرح
+  // وصف اللغة يُطلب من المجمّع حين ينجح فحصه. الفحص الذاتي يجري في الخلفية عند البدء وعند تغيير المجمّع
+  // المخصص؛ حالته تصل بحدث «compiler-status»، والواجهة لا تنتظره.
+  const applyEnv = useCallback(async (found: EnvInfo) => {
+    setEnv(found);
+    if (found.checking) return;
+    if (!found.ok) {
+      setTables(EMPTY_TABLES);          // بلا مجمّع سليم: تحرير نصي فقط، والرسالة في الشريط تشرح
       return;
     }
     try {
@@ -145,6 +143,14 @@ export default function App() {
       fail(`تعذّر جلب وصف اللغة من المجمّع، فالتلوين والإكمال محدودان: ${err}`);
     }
   }, []);
+
+  const refreshEnv = useCallback(async () => {
+    try {
+      await applyEnv(await invoke<EnvInfo>("env_info"));
+    } catch (err) {
+      fail(err);
+    }
+  }, [applyEnv]);
 
   const refreshFiles = useCallback(async () => {
     try {
@@ -169,8 +175,7 @@ export default function App() {
       await refreshEnv();
     } else {
       setFiles([]);
-      setEnv(null);
-      setTables(EMPTY_TABLES);
+      await refreshEnv();
     }
     setProblems(null);
     setMainFile((next.project_dir && next.projects?.[next.project_dir]?.main_file) || null);
@@ -386,8 +391,10 @@ export default function App() {
   const startRun = async (name: string) => {
     const doc = docsRef.current[name];
     try {
-      const { command, args } = await invoke<{ command: string; args: string[] }>("run_command", { name });
-      const words = [command, name, ...args].map(shellQuote);
+      // الفحص الذاتي للمجمّع ما زال يجري (بدء المحرر): الأمر ينتظره في الخلفية، والواجهة تبقى تتفاعل
+      if (envRef.current?.checking) setStatus({ kind: "idle", label: "⏳ ينتظر فحص المجمّع…" });
+      const { command, program, dir, args } = await invoke<{ command: string; program: string; dir: string; args: string[] }>("run_command", { name });
+      const words = [name, ...args].map(shellQuote);
       // الإدخال الجاهز (ملف اسم.in بجوار الملف): يُوجَّه إلى البرنامج كما في الطرفية
       if (doc ? doc.input.trim() !== "" : filesRef.current.some((f) => f.name === name && f.has_input)) {
         if (doc && doc.input !== doc.savedInput) {
@@ -401,7 +408,12 @@ export default function App() {
       if (unsaved.length) setInfo(`⚠ ملفات مفتوحة فيها تعديلات غير محفوظة لا يراها التشغيل: ${unsaved.join("، ")}`);
       setMainFile(name);
       if (termHiddenRef.current) toggleTerminal();           // الطرفية هي وسيلة التشغيل الوحيدة: تُظهَر
-      const terminal = await terminalRef.current!.runCommand(words.join(" "), "تشغيل");
+      // «meem» القصير حيث مجلد المجمّع الحالي في مسار الطرفية (كل طرفية يفتحها المحرر)، ومساره الكامل في
+      // طرفية فُتحت قبل تغيير المجمّع المخصص
+      const terminal = await terminalRef.current!.runCommand(async (id) => {
+        const current = await invoke<boolean>("term_has_compiler", { id, dir }).catch(() => false);
+        return [current ? command : shellQuote(program), ...words].join(" ");
+      }, "تشغيل");
       const started = Date.now();
       run.current.terminal = terminal;
       setStatus({ kind: "running", label: `⏳ يعمل: ${name}` });
@@ -669,6 +681,7 @@ export default function App() {
       p.then((un) => (disposed ? un() : unlisteners.push(un)));
 
     track(listen("close-requested", () => setModal({ type: "close" })));
+    track(listen<EnvInfo>("compiler-status", (event) => void applyEnv(event.payload)));
 
     return () => {
       disposed = true;
@@ -821,6 +834,7 @@ export default function App() {
             onRun={handleRun}
             onStop={handleStop}
             onSettings={() => setModal({ type: "settings" })}
+            onAbout={() => setModal({ type: "about" })}
             terminalHidden={termHidden}
             onToggleTerminal={toggleTerminal}
             onPreset={() => setModal({ type: "preset" })}
@@ -840,7 +854,7 @@ export default function App() {
             <div className="notice notice-setup" data-testid="meem-problem">
               <span>{env.error}</span>
               <button className="btn btn-quiet" onClick={() => setModal({ type: "settings" })}>⚙ الإعدادات</button>
-              <button className="btn btn-quiet" onClick={() => void refreshEnv()} title="أعد البحث عن المجمّع">↻ أعد المحاولة</button>
+              <button className="btn btn-quiet" onClick={() => void invoke("recheck_compiler")} title="أعد فحص المجمّع">↻ أعد المحاولة</button>
             </div>
           )}
 
@@ -1053,6 +1067,8 @@ export default function App() {
         </Modal>
       )}
 
+      {modal?.type === "about" && <AboutModal onClose={cancelModal} />}
+
       {modal?.type === "settings" && settings && (
         <SettingsModal
           settings={settings}
@@ -1186,14 +1202,87 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
       </div>
       <p className="field-hint">الطرفية تحتاج خطاً ثابت العرض فيه حروف عربية بعرض الخلية نفسه، مثل DejaVu Sans Mono.</p>
 
-      <label className="field-label" htmlFor="set-meem">مسار المجمّع meem (فارغ = يُبحث عنه في PATH):</label>
+      <label className="field-label" htmlFor="set-meem">مجمّع مخصص، للتطوير (مسار منفِّذ meem؛ فارغ = المجمّع المضمَّن في المحرر):</label>
       <input
         id="set-meem" className="field-input" dir="ltr" value={meemPath} data-testid="settings-meem"
-        onChange={(e) => setMeemPath(e.target.value)} placeholder={env?.meem || "meem"}
+        onChange={(e) => setMeemPath(e.target.value)} placeholder="فارغ: المجمّع المضمَّن"
       />
       <p className="field-hint">
-        {env?.ok ? `المستعمل الآن: meem ${env.version} (عقد الأدوات ${env.contract})` : "المحرر يحتاج المجمّع مثبّتاً كأمر مستقل؛ خطوات التثبيت في docs/cli.md بمجلد المجمّع."}
+        {env?.checking
+          ? "يُفحص المجمّع الآن…"
+          : env?.ok
+            ? `المستعمل الآن: ${env.source === "custom" ? "المجمّع المخصص" : "المجمّع المضمَّن"}، meem ${env.version} (عقد الأدوات ${env.contract}) — ${env.meem}`
+            : "المجمّع الحالي لا يعمل؛ الرسالة في أعلى النافذة تشرح السبب."}
       </p>
+    </Modal>
+  );
+}
+
+/** «حول»: إصدار المحرر، المجمّع المستعمل الآن وإصداره، ورخص المكوّنات المضمَّنة معه (من NOTICE الذي تسلّمه حزمته). */
+function AboutModal({ onClose }: { onClose: () => void }) {
+  const [about, setAbout] = useState<About | null>(null);
+  const [license, setLicense] = useState<{ name: string; text: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    invoke<About>("about_info").then((a) => alive && setAbout(a)).catch((err) => alive && setError(String(err)));
+    return () => { alive = false; };
+  }, []);
+
+  const compiler = about?.compiler;
+  const bundle = about?.bundle ?? null;
+  const field = (key: string) => (bundle && bundle[key] !== undefined ? String(bundle[key]) : "");
+  return (
+    <Modal title="حول محرر ميم" testId="about-modal" onCancel={onClose} actions={[{ label: "إغلاق", testId: "about-close", onClick: onClose }]}>
+      {error && <p className="field-error">{error}</p>}
+      {about && compiler && (
+        <div className="about">
+          <table className="about-table">
+            <tbody>
+              <tr><th>المحرر</th><td dir="ltr" data-testid="about-editor">{about.editor_version}</td></tr>
+              <tr>
+                <th>المجمّع المستعمل الآن</th>
+                <td data-testid="about-compiler">
+                  {compiler.checking ? "يُفحص الآن…" : (
+                    <>
+                      <span dir="ltr">meem {compiler.version || "؟"}</span> — {compiler.source === "custom" ? "مجمّع مخصص من الإعدادات" : "المضمَّن في المحرر"}
+                      {compiler.ok ? " · سليم" : " · لا يعمل"}
+                    </>
+                  )}
+                </td>
+              </tr>
+              <tr><th>مساره</th><td dir="ltr" className="about-path">{compiler.meem || "—"}</td></tr>
+              <tr><th>الحزمة التي بُني عليها المحرر</th><td dir="ltr">meem {compiler.pinned_version} · contract {compiler.supported_contract}</td></tr>
+              {compiler.self_test && <tr><th>الفحص الذاتي</th><td>{compiler.self_test}</td></tr>}
+              {bundle && (
+                <tr>
+                  <th>معلومات الحزمة</th>
+                  <td dir="ltr" data-testid="about-bundle">
+                    {field("platform")} · Python {field("python")} · llvmlite {field("llvmlite")} · commit {field("commit").slice(0, 8)}
+                    {field("dirty") === "true" ? " (dirty)" : ""} · {field("built")}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+          <h4 className="about-heading">رخص المكوّنات المضمَّنة مع المجمّع</h4>
+          {about.notice
+            ? <pre className="about-notice" dir="auto" data-testid="about-notice">{about.notice}</pre>
+            : <p className="field-hint">هذا المجمّع لا يسلّم ملف NOTICE (مجمّع مخصص ليس حزمة مضمَّنة).</p>}
+          {about.licenses.length > 0 && (
+            <div className="about-licenses" data-testid="about-licenses">
+              {about.licenses.map((name) => (
+                <button
+                  key={name} className={`btn btn-quiet ${license?.name === name ? "active" : ""}`} dir="ltr"
+                  onClick={() => invoke<string>("about_license", { name }).then((text) => setLicense({ name, text })).catch((err) => setError(String(err)))}
+                >{name}</button>
+              ))}
+            </div>
+          )}
+          {license && <pre className="about-notice about-license" dir="ltr" data-testid="about-license">{license.text}</pre>}
+        </div>
+      )}
     </Modal>
   );
 }

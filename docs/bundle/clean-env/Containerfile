@@ -1,0 +1,4 @@
+FROM localhost/mce-clean-base
+COPY my-code-editor_0.1.0_amd64.deb /tmp/editor.deb
+# تثبيت الحزمة كما يفعل المستخدم (الاعتماديات مثبَّتة في الصورة الأساس: لا شبكة هنا)
+RUN dpkg -i /tmp/editor.deb && rm /tmp/editor.deb

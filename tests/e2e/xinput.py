@@ -1,6 +1,6 @@
 """تجربة الطرفية: إدخال حقيقي إلى نافذة المحرر عبر XTEST (ضغطات مفاتيح وسحب بالفأرة)، كما يفعل المستخدم.
 
-  xinput.py key ctrl+shift+c        xinput.py drag x1 y1 x2 y2   (إحداثيات داخل النافذة)
+  xinput.py key ctrl+shift+c        xinput.py drag x1 y1 x2 y2        xinput.py click x y [2]   (إحداثيات داخل النافذة)
 
 لا يُرسل شيء إلا بعد أن تصير نافذة المحرر هي النافذة ذات التركيز، كي لا تذهب الضغطات إلى نافذة أخرى.
 """
@@ -87,6 +87,22 @@ if sys.argv[1] == "key":
     for m in reversed(mods):
         tap(m, False)
     print("KEY", sys.argv[2])
+elif sys.argv[1] == "click":
+    # click x y [عدد النقرات]: نقرة (أو نقر مزدوج) بفأرة حقيقية عند إحداثيات داخل النافذة
+    x, y = int(float(sys.argv[2])), int(float(sys.argv[3]))
+    count = int(sys.argv[4]) if len(sys.argv) > 4 else 1
+    origin = win.translate_coords(d.screen().root, 0, 0)
+    xtest.fake_input(d, X.MotionNotify, x=-origin.x + x, y=-origin.y + y)
+    d.sync()
+    time.sleep(0.12)
+    for _ in range(count):
+        xtest.fake_input(d, X.ButtonPress, 1)
+        d.sync()
+        time.sleep(0.04)
+        xtest.fake_input(d, X.ButtonRelease, 1)
+        d.sync()
+        time.sleep(0.09)
+    print("CLICK", x, y, count)
 elif sys.argv[1] == "drag":
     x1, y1, x2, y2 = (int(float(v)) for v in sys.argv[2:6])
     origin = win.translate_coords(d.screen().root, 0, 0)

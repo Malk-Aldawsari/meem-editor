@@ -1,0 +1,74 @@
+// حزمة المجمّع المضمَّنة: تعمل من موقع للقراءة فقط (كتطبيق مثبَّت أو AppImage)، ولا تكتب شيئاً خارج المجلد المؤقت.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { MEEM } from "./helpers";
+
+const BUNDLE = process.env.MEEM_BUNDLE ?? "";
+const bwrap = spawnSync("bwrap", ["--version"]).status === 0;
+
+test("الحزمة فيها ما يحتاجه المحرر: المنفِّذ، معلومات الحزمة، NOTICE والرخص", { skip: !BUNDLE }, () => {
+  const info = JSON.parse(readFileSync(join(BUNDLE, "bundle-info.json"), "utf-8"));
+  const pin = JSON.parse(readFileSync(join(process.cwd(), "src-tauri", "meem-bundle.json"), "utf-8"));
+  assert.equal(info.version, pin.version);
+  assert.equal(info.contract, pin.contract);
+  assert.equal(info.bundled, true);
+  assert.ok(readFileSync(join(BUNDLE, "NOTICE"), "utf-8").includes("llvmlite"));
+  assert.ok(readdirSync(join(BUNDLE, "licenses")).length >= 3);
+  const version = JSON.parse(spawnSync(MEEM, ["--version", "--json"], { encoding: "utf-8" }).stdout);
+  assert.equal(version.version, pin.version);
+  assert.equal(version.bundled, true);
+  const self = spawnSync(MEEM, ["--self-test"], { encoding: "utf-8" });
+  assert.equal(self.status, 0, self.stdout + self.stderr);
+  assert.match(self.stdout, /الفحص الذاتي نجح/);
+});
+
+test("من نظام ملفات للقراءة فقط: فحص وتشغيل واستيراد وحدة ونداء C وإصلاح، والكتابة في المجلد المؤقت وحده", { skip: !BUNDLE || !bwrap }, () => {
+  const work = mkdtempSync(join(tmpdir(), "mce-ro-"));
+  try {
+    writeFileSync(join(work, "وحدة.م"), "داله ضعف(س عدد) عدد:\n    ارجع س * 2\n");
+    writeFileSync(join(work, "رئيسي.م"), [
+      "استورد وحدة",
+      "استورد رياضيات",
+      'خارجي "m" داله جذر_تربيعي(س كسر) كسر باسم "sqrt"',
+      'اطبع("وحدة: ", وحدة.ضعف(21))',
+      'اطبع("خارجي: ", جذر_تربيعي(81))',
+      "",
+    ].join("\n"));
+    // الجذر كله للقراءة فقط (ومعه مجلد الحزمة ومجلد المشروع والبيت)؛ /tmp وحده قابل للكتابة وفارغ
+    const sandbox = (args: string[]) => spawnSync("bwrap", [
+      "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--ro-bind", work, "/tmp/مشروع",
+      "--chdir", "/tmp/مشروع", "--setenv", "HOME", "/nonexistent", "--unsetenv", "XDG_CACHE_HOME", MEEM, ...args,
+    ], { encoding: "utf-8" });
+    const checked = sandbox(["--check", "--json", "رئيسي.م"]);
+    assert.equal(JSON.parse(checked.stdout).summary.errors, 0, checked.stdout + checked.stderr);
+    const ran = sandbox(["رئيسي.م"]);
+    assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+    assert.match(ran.stdout, /وحدة: 42/);
+    assert.match(ran.stdout, /خارجي: 9/);
+    assert.equal(sandbox(["--self-test"]).status, 0);
+    assert.equal(sandbox(["--list-module", "رياضيات", "--json"]).status, 0);
+    // لم يُكتب شيء بجوار المصادر (لا ملفات مؤقتة ولا مخرجات)
+    assert.deepEqual(readdirSync(work).sort(), ["رئيسي.م", "وحدة.م"].sort());
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("الحزمة لا تتغير بتشغيلها (لا ملفات تُكتب داخلها)", { skip: !BUNDLE }, () => {
+  const count = (dir: string): number => readdirSync(dir, { withFileTypes: true })
+    .reduce((n, e) => n + (e.isDirectory() ? count(join(dir, e.name)) : 1), 0);
+  const before = count(BUNDLE);
+  const work = mkdtempSync(join(tmpdir(), "mce-run-"));
+  try {
+    writeFileSync(join(work, "س.م"), 'اطبع("تم")\n');
+    assert.match(spawnSync(MEEM, ["س.م"], { cwd: work, encoding: "utf-8" }).stdout, /تم/);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+  assert.equal(count(BUNDLE), before);
+  assert.ok(!existsSync(join(BUNDLE, "__pycache__")));
+});

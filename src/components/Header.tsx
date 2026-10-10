@@ -16,6 +16,7 @@ interface HeaderProps {
   onRun: () => void;
   onStop: () => void;
   onSettings: () => void;
+  onAbout: () => void;
   /** الإدخال الجاهز (ملف .in) للملف المعروض: فتح نافذته، وهل فيه محتوى. */
   onPreset: () => void;
   hasPreset: boolean;
@@ -28,7 +29,7 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({
   fileName, dirty, hasProject, isRunning, canFix, fixing, warnings, onFix,
-  onOpenFolder, onNewFile, onSave, onRun, onStop, onSettings, onPreset, hasPreset, isSource, runTarget, terminalHidden, onToggleTerminal,
+  onOpenFolder, onNewFile, onSave, onRun, onStop, onSettings, onAbout, onPreset, hasPreset, isSource, runTarget, terminalHidden, onToggleTerminal,
 }) => (
   <header className="app-header">
     <button className="btn" onClick={onOpenFolder} data-testid="open-folder">📂 فتح مجلد</button>
@@ -74,5 +75,6 @@ export const Header: React.FC<HeaderProps> = ({
       title="إظهار الطرفية أو إخفاؤها (Ctrl+`)" data-testid="toggle-terminal"
     >{terminalHidden ? "⌨ إظهار الطرفية" : "⌨"}</button>
     <button className="btn btn-quiet" onClick={onSettings} title="الإعدادات" data-testid="settings">⚙</button>
+    <button className="btn btn-quiet" onClick={onAbout} title="حول المحرر: الإصدارات ورخص المكوّنات" data-testid="about">ℹ</button>
   </header>
 );

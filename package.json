@@ -8,7 +8,8 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test": "node tests/run.mjs"
+    "test": "node tests/run.mjs",
+    "build:app": "bash scripts/prepare-bundle.sh && tauri build --config src-tauri/tauri.bundle.conf.json"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.3",
