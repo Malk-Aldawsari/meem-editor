@@ -56,11 +56,12 @@ fn e2e_report(line: String) {
     }
 }
 
-static WEBKIT_ENV_SET_BY_US: AtomicBool = AtomicBool::new(false);
+/// متغيرات البيئة التي ضبطها المحرر لنفسه لعرض WebKit (لا تُورَّث لصدفة الطرفية).
+static OWN_ENV: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 
-/// هل ضبط المحرر WEBKIT_DISABLE_COMPOSITING_MODE لنفسه (فلا يُورَّث للصدفة)؟
-pub fn webkit_env_is_ours() -> bool {
-    WEBKIT_ENV_SET_BY_US.load(Ordering::SeqCst)
+/// ما ضبطه المحرر لنفسه من متغيرات العرض.
+pub fn own_render_env() -> Vec<&'static str> {
+    OWN_ENV.lock().unwrap().clone()
 }
 
 /// هل يضبط المحرر WEBKIT_DISABLE_COMPOSITING_MODE=1؟ نعم في لينكس ما لم يحدده المستخدم بنفسه (أي قيمة) أو
@@ -69,20 +70,46 @@ pub fn should_disable_compositing(linux: bool, existing: Option<&str>, keep: Opt
     linux && existing.is_none() && !matches!(keep.map(str::trim), Some("1" | "true" | "yes" | "on"))
 }
 
-/// WebKitGTK على بعض أجهزة لينكس (تعريفات رسوميات معيّنة) يعرض نافذة فارغة أو يتعطل في وضع التركيب المسرَّع.
-/// المتغير يجب أن يُضبط قبل إنشاء أي نافذة، فيُضبط هنا أول main، ولا يحتاجه المستخدم في أمر التشغيل.
+/// هل يضبط المحرر LIBGL_ALWAYS_SOFTWARE=1؟ في لينكس حين لا جهاز رسوميات يُفتح (لا ‎/dev/dri/renderD*‎: حاوية، آلة
+/// افتراضية بلا تسريع، جلسة بعيدة)، وما لم يحدده المستخدم. بلا ذلك تفشل عملية WebKit في إنشاء سياق EGL وتبقى
+/// النافذة فارغة (شوهد مع AppImage في حاوية بلا ‎/dev/dri‎).
+pub fn should_use_software_gl(linux: bool, has_render_node: bool, existing: Option<&str>) -> bool {
+    linux && !has_render_node && existing.is_none()
+}
+
+fn has_render_node() -> bool {
+    std::fs::read_dir("/dev/dri")
+        .map(|entries| entries.flatten().any(|e| e.file_name().to_string_lossy().starts_with("renderD")))
+        .unwrap_or(false)
+}
+
+/// متغيرات عرض WebKitGTK يجب أن تُضبط قبل إنشاء أي نافذة، فتُضبط هنا أول main، ولا يحتاجها المستخدم في أمر التشغيل.
 fn prepare_webkit() {
+    let linux = cfg!(target_os = "linux");
+    let mut own = OWN_ENV.lock().unwrap();
     let existing = std::env::var("WEBKIT_DISABLE_COMPOSITING_MODE").ok();
     let keep = std::env::var("MEEM_WEBKIT_COMPOSITING").ok();
-    if should_disable_compositing(cfg!(target_os = "linux"), existing.as_deref(), keep.as_deref()) {
+    if should_disable_compositing(linux, existing.as_deref(), keep.as_deref()) {
         std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
-        WEBKIT_ENV_SET_BY_US.store(true, Ordering::SeqCst);
+        own.push("WEBKIT_DISABLE_COMPOSITING_MODE");
+    }
+    if should_use_software_gl(linux, linux && has_render_node(), std::env::var("LIBGL_ALWAYS_SOFTWARE").ok().as_deref()) {
+        std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+        own.push("LIBGL_ALWAYS_SOFTWARE");
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::should_disable_compositing;
+    use super::{should_disable_compositing, should_use_software_gl};
+
+    #[test]
+    fn software_gl_only_without_a_render_device() {
+        assert!(should_use_software_gl(true, false, None), "لينكس بلا جهاز رسوميات");
+        assert!(!should_use_software_gl(true, true, None), "جهاز رسوميات موجود");
+        assert!(!should_use_software_gl(true, false, Some("0")), "المستخدم حدّد القيمة");
+        assert!(!should_use_software_gl(false, false, None), "غير لينكس");
+    }
 
     #[test]
     fn compositing_is_disabled_on_linux_unless_the_user_decided() {

@@ -410,8 +410,8 @@ impl Session {
             cmd.env("PATH", path);
         }
         // ما ضبطه المحرر لنفسه (عرض WebKit) لا يتسرب إلى صدفة المستخدم وبرامجه
-        if crate::webkit_env_is_ours() {
-            cmd.env_remove("WEBKIT_DISABLE_COMPOSITING_MODE");
+        for name in crate::own_render_env() {
+            cmd.env_remove(name);
         }
         // ترميز UTF-8: إن لم تحدده بيئة المستخدم يُضبط، وإلا عدّت الصدفة الحرف العربي بايتين وأفسدت السطر
         let utf8 = ["LC_ALL", "LC_CTYPE", "LANG"].iter().filter_map(|k| std::env::var(k).ok()).find(|v| !v.is_empty());
