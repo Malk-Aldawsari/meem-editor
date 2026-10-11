@@ -1,0 +1,6 @@
+# خادم عرض افتراضي معزول لاختبارات الواجهة: Xvfb ومدير نوافذ صغير، ولا شيء من جلسة المستخدم.
+FROM docker.io/library/debian:trixie-slim
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends xvfb openbox x11-xserver-utils && rm -rf /var/lib/apt/lists/*
+# -ac: بلا تحقق (الخادم لا يُنشر إلا على 127.0.0.1 ومقبس في مجلد خاص)؛ -listen tcp: يتصل به المحرر من المضيف
+CMD ["sh", "-c", "Xvfb :99 -screen 0 1400x800x24 -ac -listen tcp -nolisten local +extension XTEST & sleep 1; DISPLAY=127.0.0.1:99 exec openbox"]

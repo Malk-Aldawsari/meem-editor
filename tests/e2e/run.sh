@@ -7,10 +7,18 @@
 #   لا شجرة المجمّع الحية. البرامج المرجعية من اللقطة المحفوظة بجوار الحزمة (أو MIM_PROGRAMS).
 # - الإعدادات مؤقتة (MCE_CONFIG_DIR) فلا تُمسّ إعدادات المستخدم.
 # - مجلد العمل يُفضَّل أن يكون على القرص لا في ‎/tmp‎ إن كان ‎/tmp‎ في الذاكرة.
-# - تُفتح نافذة المحرر على الشاشة الحالية بضع دقائق؛ يلزم python-xlib لـ /usr/bin/python3 و ImageMagick (import).
+# - نافذة المحرر وكل نقرة ومفتاح ولقطة على خادم عرض افتراضي معزول في حاوية (tests/e2e/xserver.sh)، لا على
+#   شاشة المستخدم أبداً (docs/agent-rules.md). يلزم podman، و python-xlib لـ /usr/bin/python3، و ImageMagick و xclip.
 HERE="$(cd "$(dirname "$0")" && pwd)"
 EDITOR_ROOT="$(cd "$HERE/../.." && pwd)"
 BUNDLE="$("$EDITOR_ROOT/scripts/bundle-path.sh")" || exit 1
+# العرض: الخادم الافتراضي وحده. لا يُورَّث شيء من جلسة المستخدم (شاشته، تفويضها، Wayland).
+DISPLAY="$("$HERE/xserver.sh" start)" || exit 1
+export DISPLAY
+unset XAUTHORITY WAYLAND_DISPLAY
+export GDK_BACKEND=x11
+# الخادم الافتراضي بلا تسريع رسوميات: تصيير برمجي، وإلا بقيت نافذة WebKit فارغة
+export LIBGL_ALWAYS_SOFTWARE=1
 MODE=full; if [ "$1" = "--no-meem" ]; then MODE=nomeem; shift; elif [ "$1" = "--rtl" ]; then MODE=rtl; shift; elif [ "$1" = "--explorer" ]; then MODE=explorer; shift; elif [ "$1" = "--bundle" ]; then MODE=bundle; shift; elif [ "$1" = "--problems" ]; then MODE=problems; shift; elif [ "$1" = "--terminal" ]; then MODE=terminal; shift; elif [ "$1" = "--build" ]; then MODE=build; shift; fi
 W="${1:-$(mktemp -d)}"
 # مجلد العمل يُفرَّغ قبل كل تشغيل: لا نقبل إلا مجلداً أنشأه هذا السكربت (فيه العلامة) أو مجلداً بلا proj
@@ -67,6 +75,9 @@ VITE_E2E_ZSH="${MCE_E2E_ZSH:-}" MCE_TRASH_DIR="$W/trash" MCE_CONFIG_DIR="$W/cfg"
 echo "tauri dev exit=$?  (مجلد العمل: $W)"
 sleep 5
 echo "PASS=$(grep -ac '^PASS' "$W/e2e.log")"
+if grep -q "^BLANK-WINDOW" "$W/outside.log" 2>/dev/null; then
+  echo "نافذة المحرر ظهرت فارغة على خادم العرض الافتراضي: توقف التشغيل. اسأل صاحب المشروع ولا تجرّب بالنقر (docs/agent-rules.md)."
+fi
 grep -a "^FAIL\|^DONE" "$W/e2e.log" | cut -c1-700
 grep -a "عمليات\|المحرر\|FINISHED\|TIMEOUT\|CLIPBOARD\|PROCS\|NOFOCUS\|NOWINDOW" "$W/outside.log"
 grep -a "^NOTE" "$W/e2e.log" | cut -c1-300

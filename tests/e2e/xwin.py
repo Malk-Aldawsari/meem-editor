@@ -1,5 +1,11 @@
 """أدوات نافذة X للاختبار: العثور على نافذة المحرر، وإرسال طلب الإغلاق (كزر ✕)."""
 import sys
+
+# القاعدة (docs/agent-rules.md): لا إدخال ولا لقطات ولا تحكم بنوافذ إلا على خادم العرض الافتراضي للاختبارات.
+import os
+if not os.environ.get("DISPLAY", "").startswith("127.0.0.1:"):
+    print("REFUSED: DISPLAY ليس خادم العرض الافتراضي للاختبارات (tests/e2e/xserver.sh)؛ لا يُمسّ سطح مكتب المستخدم")
+    raise SystemExit(3)
 from Xlib import X, display, protocol
 
 d = display.Display()

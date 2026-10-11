@@ -4,8 +4,18 @@
 W="$1"; HERE="$(cd "$(dirname "$0")" && pwd)"
 LOG="$W/e2e.log"; OUT="$W/outside.log"; PROJ="$W/proj"
 : > "$OUT"; seen=0; deadline=$((SECONDS + 1320))
+# القاعدة (docs/agent-rules.md): كل ما هنا يجري على خادم العرض الافتراضي وحده، وفيه نافذة المحرر فقط
+case "$DISPLAY" in 127.0.0.1:*) ;; *) echo "REFUSED: DISPLAY=$DISPLAY ليس خادم العرض الافتراضي" >> "$OUT"; exit 3 ;; esac
 xwin() { /usr/bin/python3 "$HERE/xwin.py" "$@"; }
-shot() { id=$(xwin id 2>/dev/null) && import -window "$id" "$W/shots/$1.png" 2>/dev/null && echo "SCREENSHOT $1.png" >> "$OUT"; }
+# اللقطة لنافذة المحرر وحدها (برقمها)، ولا تُحفظ إن كانت النافذة لا ترسم شيئاً (لون واحد)
+shot() {
+  id=$(xwin id 2>/dev/null) || return
+  import -window "$id" "$W/shots/.capture.png" 2>/dev/null || return
+  if [ "$(convert "$W/shots/.capture.png" -format '%[fx:standard_deviation<0.002?1:0]' info: 2>/dev/null)" = 1 ]; then
+    rm -f "$W/shots/.capture.png"; echo "BLANK-WINDOW $1" >> "$OUT"; return
+  fi
+  mv "$W/shots/.capture.png" "$W/shots/$1.png" && echo "SCREENSHOT $1.png" >> "$OUT"
+}
 running() { pgrep -fc 'meem حلقة.م'; }
 while [ $SECONDS -lt $deadline ]; do
   if [ -f "$LOG" ]; then
@@ -13,7 +23,10 @@ while [ $SECONDS -lt $deadline ]; do
     while [ $seen -lt $total ]; do
       seen=$((seen + 1)); line=$(sed -n "${seen}p" "$LOG")
       case "$line" in
-        "START "*) sleep 0.3; xwin resize 1340 730 >> "$OUT" 2>&1 ;;
+        "START "*)
+          sleep 0.3; xwin resize 1340 730 >> "$OUT" 2>&1; sleep 1.2; shot startup
+          # نافذة فارغة: يتوقف التشغيل كله (لا تجريب بالنقر)، والسبب يُسأل عنه صاحب المشروع
+          if grep -q "^BLANK-WINDOW" "$OUT"; then xwin close >> "$OUT" 2>&1; echo FINISHED >> "$OUT"; exit 4; fi ;;
         "SHOT "*) shot "${line#SHOT }" ;;
         "DONE-NOMEEM") sleep 1; xwin close >> "$OUT" 2>&1; echo FINISHED >> "$OUT"; exit 0 ;;
         "RESIZE "*) xwin resize ${line#RESIZE } >> "$OUT" 2>&1 ;;
