@@ -450,3 +450,7 @@ select.field-input {
 
 /* شريط نجاح البناء */
 .notice-built { background-color: #12331f; color: #c9f0d6; }
+
+/* اتجاه الشيفرة كما في موقع ميم: كل قطعة معزولة عن جاراتها، فترتيب القطع من اليمين دائماً (src/language/bidi.ts) */
+.cm-bidi-token { unicode-bidi: isolate; direction: rtl; }
+.cm-bidi-token.cm-bidi-ltr { direction: ltr; }

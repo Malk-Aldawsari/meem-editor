@@ -11,6 +11,10 @@
 #   شاشة المستخدم أبداً (docs/agent-rules.md). يلزم podman، و python-xlib لـ /usr/bin/python3، و ImageMagick و xclip.
 HERE="$(cd "$(dirname "$0")" && pwd)"
 EDITOR_ROOT="$(cd "$HERE/../.." && pwd)"
+# تشغيل واحد في المرة: نسخة محرر باقية من تشغيل سابق أو خادم تطوير على المنفذ 1420 تجعل النافذة الجديدة فارغة
+if pgrep -x my-code-editor >/dev/null || ss -ltn 2>/dev/null | grep -q ":1420 "; then
+  echo "نسخة من المحرر أو خادم التطوير (المنفذ 1420) ما زالت تعمل من تشغيل سابق؛ أوقفها أولاً." >&2; exit 1
+fi
 BUNDLE="$("$EDITOR_ROOT/scripts/bundle-path.sh")" || exit 1
 # العرض: الخادم الافتراضي وحده. لا يُورَّث شيء من جلسة المستخدم (شاشته، تفويضها، Wayland).
 DISPLAY="$("$HERE/xserver.sh" start)" || exit 1
@@ -19,7 +23,7 @@ unset XAUTHORITY WAYLAND_DISPLAY
 export GDK_BACKEND=x11
 # الخادم الافتراضي بلا تسريع رسوميات: تصيير برمجي، وإلا بقيت نافذة WebKit فارغة
 export LIBGL_ALWAYS_SOFTWARE=1
-MODE=full; if [ "$1" = "--no-meem" ]; then MODE=nomeem; shift; elif [ "$1" = "--rtl" ]; then MODE=rtl; shift; elif [ "$1" = "--explorer" ]; then MODE=explorer; shift; elif [ "$1" = "--bundle" ]; then MODE=bundle; shift; elif [ "$1" = "--problems" ]; then MODE=problems; shift; elif [ "$1" = "--terminal" ]; then MODE=terminal; shift; elif [ "$1" = "--build" ]; then MODE=build; shift; fi
+MODE=full; if [ "$1" = "--no-meem" ]; then MODE=nomeem; shift; elif [ "$1" = "--rtl" ]; then MODE=rtl; shift; elif [ "$1" = "--explorer" ]; then MODE=explorer; shift; elif [ "$1" = "--bundle" ]; then MODE=bundle; shift; elif [ "$1" = "--problems" ]; then MODE=problems; shift; elif [ "$1" = "--terminal" ]; then MODE=terminal; shift; elif [ "$1" = "--build" ]; then MODE=build; shift; elif [ "$1" = "--bidi" ]; then MODE=bidi; shift; fi
 W="${1:-$(mktemp -d)}"
 # مجلد العمل يُفرَّغ قبل كل تشغيل: لا نقبل إلا مجلداً أنشأه هذا السكربت (فيه العلامة) أو مجلداً بلا proj
 if [ -e "$W/proj" ] && [ ! -e "$W/.mce-e2e" ]; then

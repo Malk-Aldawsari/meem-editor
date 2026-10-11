@@ -14,6 +14,7 @@ import { EditorView } from "@codemirror/view";
 import type { LanguageTables } from "../language/info";
 import { CompilerDiagnostic } from "../language/diagnostics";
 import { Problem, buildProblems } from "../language/problems";
+import { bidiOnly, bidiTests } from "./bidi";
 import { buildOnly } from "./build";
 import { bundleOnly, bundleTests } from "./bundle";
 import { explorerOnly, explorerTests } from "./explorer";
@@ -1029,6 +1030,7 @@ const tests: Test[] = [
     return flags.join(" ");
   }],
 
+  ...bidiTests,
   ...explorerTests,
 
   ["الحفظ: علامة «غير محفوظ» و Ctrl+S", async () => {
@@ -1134,6 +1136,11 @@ export async function runScenario() {
   if (import.meta.env.VITE_E2E_MODE === "rtl") {
     await hooks().openProject(project);
     return void (await rtlOnly());
+  }
+  if (import.meta.env.VITE_E2E_MODE === "bidi") {
+    await hooks().openProject(project);
+    await waitFor("تحميل المشروع", () => q("file-ا.م"));
+    return void (await bidiOnly());
   }
   if (import.meta.env.VITE_E2E_MODE === "build") {
     await hooks().openProject(project);
