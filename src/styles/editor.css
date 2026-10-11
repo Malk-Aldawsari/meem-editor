@@ -447,3 +447,6 @@ select.field-input {
 .problem-deprecated .problem-icon { color: #c586c0; }
 .problem-deprecated .problem-source mark { text-decoration: underline dashed #c586c0; }
 .cm-lintRange.cm-lint-deprecated { background-image: none; text-decoration: underline dashed #c586c0; text-decoration-thickness: 2px; text-decoration-skip-ink: none; text-underline-offset: 3px; }
+
+/* شريط نجاح البناء */
+.notice-built { background-color: #12331f; color: #c9f0d6; }

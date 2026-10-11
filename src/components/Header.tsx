@@ -23,13 +23,16 @@ interface HeaderProps {
   /** هل المعروض ملف مصدري (.م)؟ وما الذي يشغّله زر التشغيل (الملف الرئيسي للمشروع إن عُيّن، وإلا المعروض). */
   isSource: boolean;
   runTarget: string | null;
+  /** أمر «بناء» (ملف تنفيذي مستقل): لا يظهر إلا إن أعلن المجمّع دعمه. */
+  canBuild: boolean;
+  onBuild: () => void;
   terminalHidden: boolean;
   onToggleTerminal: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   fileName, dirty, hasProject, isRunning, canFix, fixing, warnings, onFix,
-  onOpenFolder, onNewFile, onSave, onRun, onStop, onSettings, onAbout, onPreset, hasPreset, isSource, runTarget, terminalHidden, onToggleTerminal,
+  onOpenFolder, onNewFile, onSave, onRun, onStop, onSettings, onAbout, onPreset, hasPreset, isSource, runTarget, canBuild, onBuild, terminalHidden, onToggleTerminal,
 }) => (
   <header className="app-header">
     <button className="btn" onClick={onOpenFolder} data-testid="open-folder">📂 فتح مجلد</button>
@@ -44,6 +47,12 @@ export const Header: React.FC<HeaderProps> = ({
         className="btn btn-run" onClick={onRun} disabled={!runTarget} data-testid="run"
         title={runTarget ? `يحفظ ثم يشغّل: ${runTarget}` : "افتح ملف .م أو عيّن ملفاً رئيسياً للمشروع"}
       >▶ تشغيل</button>
+    )}
+    {canBuild && (
+      <button
+        className="btn btn-quiet" onClick={onBuild} disabled={!runTarget || isRunning} data-testid="build"
+        title={runTarget ? `يبني ملفاً تنفيذياً مستقلاً من: ${runTarget} (يعمل بلا ميم)` : "افتح ملف .م أو عيّن ملفاً رئيسياً للمشروع"}
+      >🔨 بناء</button>
     )}
     {canFix && (
       <button

@@ -141,6 +141,7 @@ fn main() {
             language::check_code,
             language::compiler_options,
             language::run_command,
+            language::build_program,
             language::fix_code,
             language::module_info,
             language::available_modules,

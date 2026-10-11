@@ -64,10 +64,15 @@ export interface CompilerOption {
   description: string;
   /** خيار تطوير: مفعّل افتراضياً في وضع «تطوير» ولا يُمرَّر في «نهائي». */
   dev_only: boolean;
+  /** القسم في مساعدة المجمّع: "run" خيارات التشغيل، "build" خيارات meem build. */
+  scope: string;
+  takes_value: boolean;
 }
 
 export interface RunOptions {
   options: CompilerOption[];
+  /** خيارات البناء التي لا تأخذ قيمة (تُعرض في نافذة «بناء»). */
+  build_options: CompilerOption[];
   effective: string[];
 }
 

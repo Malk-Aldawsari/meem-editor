@@ -68,12 +68,13 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
                   title={`[${p.diag.phase_label}] ${text}${p.diag.hint ? `\nتلميح: ${oneLine(p.diag.hint)}` : ""}\n(انقر للتفاصيل${p.file ? " وللانتقال إلى الموضع" : ""})`}
                   onClick={() => {
                     setOpen(expanded ? null : group.key);
-                    if (p.file) onOpen(p.file, p.diag.line, p.diag.column);
+                    if (p.file && p.diag.line > 0) onOpen(p.file, p.diag.line, p.diag.column);
                   }}
                 >
                   <span className="problem-icon">{ICON[p.diag.severity] ?? "ℹ"}</span>
                   <span className={`problem-where ${p.file === activeName ? "problem-here" : ""}`}>
-                    <bdi>{p.label}</bdi>:<span dir="ltr">{p.diag.line}:{p.diag.column}</span>
+                    {/* تشخيص بلا موضع (فشل الربط عند البناء): الملف وحده */}
+                    <bdi>{p.label}</bdi>{p.diag.line > 0 && <>:<span dir="ltr">{p.diag.line}:{p.diag.column}</span></>}
                   </span>
                   {p.diag.deprecated && (
                     <span className="problem-tag" title={`صيغة ما زالت مقبولة وسيلغيها المجمّع لاحقاً (${p.diag.deprecated})`}>{DEPRECATED_LABEL}</span>

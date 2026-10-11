@@ -1,0 +1,60 @@
+// أمر «بناء»: ملف تنفيذي مستقل من الملف الحالي (meem build --json). هنا ما لا يحتاج الواجهة: الاسم الافتراضي
+// للناتج، التحقق المبكر من اسمه (الخلفية هي المرجع)، سطر تشغيله في الطرفية، ووصف النتيجة.
+import { shellQuote } from "../terminal/keys";
+import { CheckResult } from "./diagnostics";
+
+/** وصف الناتج في خرج البناء (عقد الأدوات). */
+export interface BuildInfo {
+  output: string;
+  object: boolean;
+  static: boolean | null;
+  linker: string | null;
+  target: string | null;
+  libraries: string[];
+}
+
+/** خرج `meem build --json`: تشخيصات بصيغة الفحص، و build (null إن فشل البناء). */
+export interface BuildResult extends CheckResult { build: BuildInfo | null }
+
+/** هل يعلن المجمّع دعم البناء؟ (features في وصف اللغة.) بلا إعلان لا يظهر الأمر. */
+export const supportsBuild = (features: string[]) => features.includes("build");
+
+/** الاسم الافتراضي للناتج: اسم المصدر بلا امتداده، بجواره. */
+export function defaultOutput(source: string, extension: string): string {
+  return source.endsWith(extension) ? source.slice(0, -extension.length) : `${source}.out`;
+}
+
+/** لماذا لا يصلح هذا الاسم ناتجاً (أو null). مسار نسبي داخل المشروع. */
+export function outputProblem(output: string, source: string, extension: string): string | null {
+  const name = output.trim();
+  if (name === "") return "اكتب اسم الملف الناتج";
+  if (name.startsWith("/") || name.includes("\\") || name.split("/").some((part) => part === "" || part === "." || part === "..")) {
+    return "اسم الناتج مسار نسبي داخل المشروع، بلا '..' ولا '/' في أوله";
+  }
+  if (name === source || name.endsWith(extension)) return `اسم الناتج لا يكون ملفاً مصدرياً (${extension}): سيُكتب فوقه`;
+  const last = name.slice(name.lastIndexOf("/") + 1);
+  if (last.startsWith("-")) return "الاسم لا يبدأ بـ '-'";
+  if (/[:*?"<>|\u0000-\u001f]/.test(last)) return "في الاسم رمز غير مسموح";
+  return null;
+}
+
+/** المسار كما يُعرض ويُشغَّل: نسبي للمشروع إن كان داخله. */
+export function relativeOutput(output: string, projectDir: string): string {
+  const root = projectDir.replace(/\/+$/, "");
+  return root && output.startsWith(`${root}/`) ? output.slice(root.length + 1) : output;
+}
+
+/** سطر تشغيل الناتج في طرفية مجلدها المشروع: «./مسار» مقتبساً للصدفة. */
+export function runLine(output: string, projectDir: string): string {
+  const relative = relativeOutput(output, projectDir);
+  return shellQuote(relative.startsWith("/") ? relative : `./${relative}`);
+}
+
+/** وصف قصير لما بُني. */
+export function describeBuild(build: BuildInfo): string {
+  if (build.object) return "ملف كائني (بلا ربط)";
+  const parts = [build.static ? "ساكن: يعمل بلا ميم ولا مكتبات" : "حركي: يعتمد على مكتبة C للنظام"];
+  if (build.target) parts.push(build.target);
+  if (build.libraries.length) parts.push(`مكتبات C: ${build.libraries.join("، ")}`);
+  return parts.join(" · ");
+}

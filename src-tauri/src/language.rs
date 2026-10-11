@@ -16,6 +16,7 @@ use tauri::State;
 use crate::files::{validate_name, SOURCE_EXT};
 use crate::options::{self, CompilerOption};
 use crate::compiler::Meem;
+use crate::settings::Settings;
 use crate::AppState;
 
 /// أقصى مدة لأمر قصير للمجمّع؛ بعدها تُقتل العملية (لا ينفّذ كود المستخدم، فهذه حماية من تعليقه).
@@ -60,7 +61,14 @@ fn kill_pid(pid: u32) {
 }
 
 /// يشغّل أمراً قصيراً للمجمّع مع مهلة، ويرجع مخرجاته.
-fn run_compiler(mut cmd: Command, input: Option<String>) -> Result<std::process::Output, String> {
+fn run_compiler(cmd: Command, input: Option<String>) -> Result<std::process::Output, String> {
+    run_compiler_within(cmd, input, CHECK_TIMEOUT)
+}
+
+/// مهلة بناء ملف تنفيذي (ترجمة وربط): أطول من مهلة الفحص.
+const BUILD_TIMEOUT: Duration = Duration::from_secs(180);
+
+fn run_compiler_within(mut cmd: Command, input: Option<String>, limit: Duration) -> Result<std::process::Output, String> {
     cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -77,7 +85,7 @@ fn run_compiler(mut cmd: Command, input: Option<String>) -> Result<std::process:
         thread::spawn(move || {
             let step = Duration::from_millis(100);
             let mut waited = Duration::ZERO;
-            while waited < CHECK_TIMEOUT && !finished.load(Ordering::SeqCst) {
+            while waited < limit && !finished.load(Ordering::SeqCst) {
                 thread::sleep(step);
                 waited += step;
             }
@@ -211,8 +219,10 @@ pub async fn run_command(state: State<'_, AppState>, name: String) -> Result<Run
 
 #[derive(Serialize)]
 pub struct RunOptions {
-    /// خيارات المجمّع المتاحة للتبديل (عدا ما يديره المحرر).
+    /// خيارات التشغيل المتاحة للتبديل (عدا ما يديره المحرر).
     pub options: Vec<CompilerOption>,
+    /// خيارات «meem build» التي لا تأخذ قيمة (--static، --dynamic ...): تُعرض في نافذة البناء.
+    pub build_options: Vec<CompilerOption>,
     /// ما سيُمرَّر عند التشغيل بالإعدادات الحالية.
     pub effective: Vec<String>,
 }
@@ -220,9 +230,81 @@ pub struct RunOptions {
 #[tauri::command]
 pub async fn compiler_options(state: State<'_, AppState>) -> Result<RunOptions, String> {
     let settings = state.settings.lock().unwrap().clone();
-    let options = discover_options(&state.compiler.wait()?)?;
-    let effective = options::effective_flags(&settings, &options);
-    Ok(RunOptions { options, effective })
+    let all = discover_options(&state.compiler.wait()?)?;
+    let effective = options::effective_flags(&settings, &all);
+    let (build, options): (Vec<_>, Vec<_>) = all.into_iter().partition(|o| o.scope == "build");
+    Ok(RunOptions { options, build_options: build.into_iter().filter(|o| !o.takes_value).collect(), effective })
+}
+
+/// وسائط «meem build» لملف من المشروع. output: مسار الناتج الكامل (None = بجوار المصدر باسمه بلا امتداد).
+/// flags: خيارات بناء اختارها المستخدم، ولا يُقبل منها إلا ما يعلنه المجمّع بلا قيمة.
+pub fn build_args(
+    name: &str,
+    output: Option<&Path>,
+    flags: &[String],
+    settings: &Settings,
+    supported: &[CompilerOption],
+) -> Result<Vec<String>, String> {
+    let mut args = vec!["build".to_string(), name.to_string()];
+    if let Some(output) = output {
+        args.push("-o".into());
+        args.push(output.to_string_lossy().to_string());
+    }
+    for flag in flags {
+        if !supported.iter().any(|o| o.scope == "build" && !o.takes_value && o.flag == *flag) {
+            return Err(format!("خيار البناء '{flag}' لا يعلنه المجمّع الحالي"));
+        }
+        args.push(flag.clone());
+    }
+    args.extend(options::build_run_flags(settings, supported));
+    args.push("--json".into());
+    Ok(args)
+}
+
+/// مسار ناتج البناء داخل المشروع: نسبي، لا يخرج من الجذر، وليس مجلداً ولا ملفاً مصدرياً ولا المصدر نفسه.
+pub fn build_output(project: &Path, source: &str, output: &str) -> Result<PathBuf, String> {
+    let output = output.trim();
+    if output.is_empty() {
+        return Err("اكتب اسم الملف الناتج".into());
+    }
+    crate::tree::check_entry_name(output.rsplit('/').next().unwrap_or(output))?;
+    if output == source || output.ends_with(SOURCE_EXT) {
+        return Err("اسم الناتج لا يكون ملفاً مصدرياً (.م): سيُكتب فوقه".into());
+    }
+    let path = crate::tree::resolve(project, output, false)?;
+    if path.is_dir() {
+        return Err(format!("'{output}' مجلد موجود؛ اختر اسماً آخر للناتج"));
+    }
+    if !path.parent().map(Path::is_dir).unwrap_or(false) {
+        return Err("مجلد الناتج غير موجود في المشروع".into());
+    }
+    Ok(path)
+}
+
+/// يبني ملفاً تنفيذياً مستقلاً من ملف محفوظ (meem build --json) ويرجع خرجه كما هو: تشخيصات بصيغة الفحص، ومعها
+/// `build` (وصف الناتج، أو null إن فشل). لا يُبنى إلا ما على القرص: الواجهة تحفظ أولاً.
+#[tauri::command]
+pub async fn build_program(
+    state: State<'_, AppState>,
+    name: String,
+    output: Option<String>,
+    flags: Option<Vec<String>>,
+) -> Result<Value, String> {
+    validate_name(&name)?;
+    let settings = state.settings.lock().unwrap().clone();
+    let project = settings.project_path()?;
+    let meem = state.compiler.wait()?;
+    let target = match output.as_deref().map(str::trim).filter(|o| !o.is_empty()) {
+        Some(o) => Some(build_output(&project, &name, o)?),
+        None => None,
+    };
+    let args = build_args(&name, target.as_deref(), &flags.unwrap_or_default(), &settings, &discover_options(&meem)?)?;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut cmd = compiler_command(&meem, &args)?;
+    cmd.current_dir(&project);
+    let out = run_compiler_within(cmd, None, BUILD_TIMEOUT)?;
+    // النتيجة والتشخيصات JSON على stdout (رمز الخروج 0 أو 2)؛ خطأ الاستعمال (رمز 1) نص على stderr
+    parse_json(&out, "تعذّر بناء الملف التنفيذي")
 }
 
 /// يفحص ملفاً دون تنفيذه ويرجع خرج `meem --check --json` كما هو (التشخيصات، ومعها imports و files).
@@ -433,5 +515,35 @@ mod tests {
         assert!(!Path::new(&file).exists());
         assert!(overlays(&project, &[]).unwrap().args.is_empty());
         assert!(overlays(&project, &[Buffer { name: "../خارج.م".into(), content: String::new() }]).is_err());
+    }
+
+    #[test]
+    fn build_arguments_and_output_stay_inside_the_project() {
+        let supported = options::parse_options("خيارات التشغيل:\n  --strict   خطأ\n  --debug-mem   ذاكرة\nخيارات البناء:\n  --static   ساكن\n  --target هدف   هدف\n");
+        let mut settings = Settings::default();
+        let args = |output: Option<&Path>, flags: &[&str], settings: &Settings| {
+            build_args("ادوات/س.م", output, &flags.iter().map(|f| f.to_string()).collect::<Vec<_>>(), settings, &supported)
+        };
+        assert_eq!(args(None, &[], &settings).unwrap(), ["build", "ادوات/س.م", "--json"]);
+        settings.run_flags.insert("--strict".into(), true);
+        settings.run_flags.insert("--debug-mem".into(), true);
+        // خيارات التطوير لا تدخل ملفاً تنفيذياً، وخيار البناء يُقبل إن أعلنه المجمّع بلا قيمة
+        assert_eq!(
+            args(Some(Path::new("/مشروع/ناتج")), &["--static"], &settings).unwrap(),
+            ["build", "ادوات/س.م", "-o", "/مشروع/ناتج", "--static", "--strict", "--json"]
+        );
+        assert!(args(None, &["--target"], &settings).is_err(), "خيار يأخذ قيمة");
+        assert!(args(None, &["--strict"], &settings).is_err(), "خيار تشغيل ليس خيار بناء");
+        assert!(args(None, &["-o"], &settings).is_err());
+
+        let dir = std::env::temp_dir().join(format!("mce-build-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ادوات")).unwrap();
+        let ok = build_output(&dir, "س.م", "ادوات/برنامج").unwrap();
+        assert!(ok.ends_with("ادوات/برنامج") && ok.starts_with(dir.canonicalize().unwrap()));
+        for bad in ["", "  ", "../خارج", "/tmp/خارج", "س.م", "ادوات/آخر.م", "ادوات", "غائب/برنامج", "-o", "ا:ب"] {
+            assert!(build_output(&dir, "س.م", bad).is_err(), "{bad:?}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

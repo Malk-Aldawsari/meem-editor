@@ -254,7 +254,21 @@ fn quiet(program: &str, args: &[&str]) -> Command {
 }
 
 /// يشغّل أمراً قصيراً بمهلة ويرجع (نجح؟، خرجه). الأمر الذي لا ينتهي يُقتل.
-fn run_with_timeout(mut cmd: Command, limit: Duration) -> Result<(bool, String), String> {
+/// خرج أمر قصير: stdout (حيث JSON والنتيجة) و stderr (حيث التحذيرات والأخطاء النصية) منفصلين.
+struct Ran {
+    ok: bool,
+    stdout: String,
+    stderr: String,
+}
+
+impl Ran {
+    /// نص للعرض في رسالة خطأ: كل ما طُبع.
+    fn all(&self) -> String {
+        format!("{}{}", self.stdout, self.stderr)
+    }
+}
+
+fn run_with_timeout(mut cmd: Command, limit: Duration) -> Result<Ran, String> {
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     let started = Instant::now();
     loop {
@@ -269,8 +283,11 @@ fn run_with_timeout(mut cmd: Command, limit: Duration) -> Result<(bool, String),
         }
     }
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    Ok((out.status.success(), text))
+    Ok(Ran {
+        ok: out.status.success(),
+        stdout: String::from_utf8_lossy(&out.stdout).to_string(),
+        stderr: String::from_utf8_lossy(&out.stderr).to_string(),
+    })
 }
 
 /// الفحص كله (يُجرى في خيط خلفي): وجود المنفِّذ، إصداره وعقده، ثم الفحص الذاتي.
@@ -294,14 +311,17 @@ pub fn inspect(settings: &Settings, bundled: &Bundled) -> (Option<Meem>, EnvInfo
     let damaged = if meem.source == "bundled" { "تثبيت المحرر تالف: " } else { "" };
     let last = |text: &str| text.trim().lines().last().unwrap_or("بلا رسالة").trim().to_string();
     match run_with_timeout(quiet(&meem.program, &["--version", "--json"]), Duration::from_secs(60)) {
-        Ok((true, text)) => read_version(&text, &mut info),
-        Ok((false, text)) => info.error = Some(format!("{damaged}تعذّر تشغيل {what} («{} --version --json»): {}", meem.program, last(&text))),
+        // JSON يُقرأ من stdout وحده: ما يطبعه المجمّع على stderr (تحذير مثلاً) لا يفسد تحليله
+        Ok(ran) if ran.ok => read_version(&ran.stdout, &mut info),
+        Ok(ran) => info.error = Some(format!("{damaged}تعذّر تشغيل {what} («{} --version --json»): {}", meem.program, last(&ran.all()))),
         Err(e) => info.error = Some(format!("{damaged}تعذّر تشغيل {what} («{}»): {e}", meem.program)),
     }
     if !info.ok {
         return (Some(meem), info);
     }
-    if meem.source == "bundled" && info.version != PINNED_VERSION {
+    // حزمة وجّه إليها المطوّر صراحةً بـ MEEM_BUNDLE (للعمل على حزمة لم تُثبَّت بعد) لا تُقارن بالمثبَّتة
+    let pinned_expected = meem.source == "bundled" && bundled.origin != "env";
+    if pinned_expected && info.version != PINNED_VERSION {
         info.ok = false;
         info.error = Some(format!(
             "تثبيت المحرر تالف: المجمّع المضمَّن بالإصدار {} والمحرر بُني مع الإصدار {PINNED_VERSION}. أعد تثبيت المحرر.",
@@ -309,7 +329,7 @@ pub fn inspect(settings: &Settings, bundled: &Bundled) -> (Option<Meem>, EnvInfo
         ));
         return (Some(meem), info);
     }
-    if meem.source == "bundled" && other_commit(&info.commit, PINNED_COMMIT) {
+    if pinned_expected && other_commit(&info.commit, PINNED_COMMIT) {
         info.ok = false;
         let short = |c: &str| c.chars().take(8).collect::<String>();
         info.error = Some(format!(
@@ -322,10 +342,11 @@ pub fn inspect(settings: &Settings, bundled: &Bundled) -> (Option<Meem>, EnvInfo
         return (Some(meem), info);
     }
     match run_with_timeout(quiet(&meem.program, &["--self-test"]), Duration::from_secs(120)) {
-        Ok((true, text)) => info.self_test = last(&text),
-        Ok((false, text)) => {
+        // سطر النجاح على stdout (للعرض فقط، لا يُحلَّل)؛ والحكم برمز الخروج
+        Ok(ran) if ran.ok => info.self_test = last(if ran.stdout.trim().is_empty() { &ran.stderr } else { &ran.stdout }),
+        Ok(ran) => {
             info.ok = false;
-            info.error = Some(format!("{damaged}فشل الفحص الذاتي لـ{what} (meem --self-test):\n{}", text.trim()));
+            info.error = Some(format!("{damaged}فشل الفحص الذاتي لـ{what} (meem --self-test):\n{}", ran.all().trim()));
         }
         Err(e) => {
             info.ok = false;
@@ -633,6 +654,14 @@ mod tests {
         let (_, info) = inspect(&settings, &at(&good));
         let error = info.error.unwrap();
         assert!(info.source == "custom" && error.contains("أحدث من المحرر") && !error.contains("تالف"), "{error}");
+        // تحذير على stderr لا يفسد قراءة JSON من stdout
+        let noisy = temp("noisy");
+        script(&noisy, &format!("case \"$1\" in --version) echo 'تحذير: شيء' >&2; echo '{version}';; --self-test) echo 'ملاحظة' >&2; echo 'meem: الفحص الذاتي نجح';; esac"));
+        let (_, info) = inspect(&Settings::default(), &at(&noisy));
+        assert!(info.ok && info.self_test == "meem: الفحص الذاتي نجح", "{info:?}");
+        // حزمة من MEEM_BUNDLE (غير مثبَّتة بعد) بإصدار آخر: تُقبل، فالمطوّر وجّه إليها صراحةً
+        let (_, info) = inspect(&Settings::default(), &Bundled { dir: Some(other.clone()), origin: "env", help: String::new() });
+        assert!(info.error.as_deref().map(|e| !e.contains("بُني مع")).unwrap_or(true), "{info:?}");
         // غياب المضمَّن
         let (meem, info) = inspect(&Settings::default(), &bundled_release(Some(temp("none"))));
         assert!(meem.is_none() && info.missing && info.error.unwrap().contains("غير موجود"));

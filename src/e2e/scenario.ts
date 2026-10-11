@@ -14,6 +14,7 @@ import { EditorView } from "@codemirror/view";
 import type { LanguageTables } from "../language/info";
 import { CompilerDiagnostic } from "../language/diagnostics";
 import { Problem, buildProblems } from "../language/problems";
+import { buildOnly } from "./build";
 import { bundleOnly, bundleTests } from "./bundle";
 import { explorerOnly, explorerTests } from "./explorer";
 import { problemsOnly } from "./problems";
@@ -1133,6 +1134,11 @@ export async function runScenario() {
   if (import.meta.env.VITE_E2E_MODE === "rtl") {
     await hooks().openProject(project);
     return void (await rtlOnly());
+  }
+  if (import.meta.env.VITE_E2E_MODE === "build") {
+    await hooks().openProject(project);
+    await waitFor("تحميل المشروع", () => q("file-ا.م"));
+    return void (await buildOnly());
   }
   if (import.meta.env.VITE_E2E_MODE === "terminal") {
     // حالات الطرفية وحدها (tests/e2e/run.sh --terminal)

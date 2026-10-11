@@ -14,6 +14,7 @@ import {
 } from "./types";
 import { EMPTY_LANGUAGE, LanguageInfo, LanguageTables, buildTables } from "./language/info";
 import { CheckResult, CompilerDiagnostic } from "./language/diagnostics";
+import { BuildInfo, BuildResult, defaultOutput, describeBuild, outputProblem, relativeOutput, runLine, supportsBuild } from "./language/build";
 import { Problem, buildProblems, countProblems, dirOf, markersFor, mergeProblems, projectName, resolvePath } from "./language/problems";
 import { ModuleCandidate, ModuleInfo, ModuleServices } from "./language/assist";
 import { ProblemsPanel } from "./components/ProblemsPanel";
@@ -47,6 +48,7 @@ type ModalState =
   | { type: "switch-project" }
   | { type: "settings" }
   | { type: "about" }
+  | { type: "build"; target: string }
   | { type: "preset" };
 
 export default function App() {
@@ -64,6 +66,8 @@ export default function App() {
   const [modal, setModal] = useState<ModalState | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [fixing, setFixing] = useState(false);
+  /** آخر ملف تنفيذي بُني بنجاح (يُعرض شريطه وفيه «تشغيل الناتج»). */
+  const [built, setBuilt] = useState<{ source: string; info: BuildInfo } | null>(null);
   /** رسالة إعلامية (تقرير الإصلاح...) تُعرض في شريط محايد، لا شريط الخطأ. */
   const [info, setInfo] = useState<string | null>(null);
   const terminalRef = useRef<TerminalPanelHandle>(null);
@@ -433,24 +437,78 @@ export default function App() {
         const current = await invoke<boolean>("term_has_compiler", { id, dir }).catch(() => false);
         return [current ? command : shellQuote(program), ...words].join(" ");
       }, "تشغيل");
-      const started = Date.now();
-      run.current.terminal = terminal;
-      setStatus({ kind: "running", label: `⏳ يعمل: ${name}` });
-      // انتهى حين تعود الطرفية إلى سطر الصدفة (لا برنامج في واجهتها)
-      window.clearInterval(run.current.timer);
-      let quiet = 0;
-      run.current.timer = window.setInterval(async () => {
-        const busy = await invoke<boolean>("term_busy", { id: terminal }).catch(() => false);
-        quiet = busy ? 0 : quiet + 1;
-        if (quiet >= 2 && run.current.terminal === terminal) {
-          window.clearInterval(run.current.timer);
-          run.current.terminal = null;
-          setStatus({ kind: "finished", label: `■ انتهى التشغيل: ${name} · ${((Date.now() - started) / 1000).toFixed(1)} ث` });
-        }
-      }, 150);
+      watchRun(terminal, name);
     } catch (err) {
       fail(err);
       setStatus({ kind: "failed", label: "❌ تعذّر بدء التشغيل" });
+    }
+  };
+
+  /** يتابع برنامجاً كُتب أمره في طرفية: «يعمل» حتى تعود الطرفية إلى سطر الصدفة (لا برنامج في واجهتها). */
+  const watchRun = (terminal: number, label: string) => {
+    const started = Date.now();
+    run.current.terminal = terminal;
+    setStatus({ kind: "running", label: `⏳ يعمل: ${label}` });
+    window.clearInterval(run.current.timer);
+    let quiet = 0;
+    run.current.timer = window.setInterval(async () => {
+      const busy = await invoke<boolean>("term_busy", { id: terminal }).catch(() => false);
+      quiet = busy ? 0 : quiet + 1;
+      if (quiet >= 2 && run.current.terminal === terminal) {
+        window.clearInterval(run.current.timer);
+        run.current.terminal = null;
+        setStatus({ kind: "finished", label: `■ انتهى التشغيل: ${label} · ${((Date.now() - started) / 1000).toFixed(1)} ث` });
+      }
+    }, 150);
+  };
+
+  /**
+   * «بناء»: ملف تنفيذي مستقل من target (meem build --json). يُبنى ما على القرص، فالمعروض والهدف يُحفظان أولاً.
+   * التشخيصات (أخطاء الترجمة والربط والتحذيرات) تدخل قائمة المشاكل نفسها؛ والنجاح شريط فيه «تشغيل الناتج».
+   */
+  const startBuild = async (target: string, output: string, flags: string[]) => {
+    setModal(null);
+    try {
+      for (const name of [activeRef.current, target]) {
+        if (!name || !dirtyName(name)) continue;
+        const saved = await saveDoc(name, false);
+        if (saved !== "saved") return setModal({ type: saved, name, then: "nothing" });
+      }
+      const unsaved = unsavedExcept(target).map((d) => d.name);
+      if (unsaved.length) setInfo(`⚠ ملفات مفتوحة فيها تعديلات غير محفوظة لا يراها البناء: ${unsaved.join("، ")}`);
+      setBuilt(null);
+      setStatus({ kind: "idle", label: `🔨 يبني: ${target}…` });
+      const result = await invoke<BuildResult>("build_program", { name: target, output: output.trim() || null, flags });
+      const projectDir = settingsRef.current?.project_dir ?? "";
+      const items = buildProblems(target, result.diagnostics ?? [], projectDir);
+      // تشخيصات البناء في قائمة المشاكل نفسها (تبقى حتى الفحص التالي للملف المعروض)
+      setProblems({ name: activeRef.current ?? target, items });
+      if (items.length) {
+        setProblemsOpen(true);
+        setProblemsCollapsed(false);
+      }
+      if (result.build) {
+        setBuilt({ source: target, info: result.build });
+        setStatus({ kind: "finished", label: `✔ بُني: ${relativeOutput(result.build.output, projectDir)}` });
+      } else {
+        setStatus({ kind: "failed", label: `❌ فشل البناء: ${result.summary?.errors ?? items.length} خطأ` });
+      }
+    } catch (err) {
+      fail(err);
+      setStatus({ kind: "failed", label: "❌ تعذّر البناء" });
+    }
+  };
+
+  /** يشغّل الملف المبني في الطرفية (./الناتج)، كما يكتبه المستخدم. */
+  const runBuilt = async () => {
+    if (!built || isRunning) return;
+    try {
+      const projectDir = settingsRef.current?.project_dir ?? "";
+      if (termHiddenRef.current) toggleTerminal();
+      const terminal = await terminalRef.current!.runCommand(runLine(built.info.output, projectDir), "تشغيل");
+      watchRun(terminal, relativeOutput(built.info.output, projectDir));
+    } catch (err) {
+      fail(err);
     }
   };
 
@@ -875,6 +933,8 @@ export default function App() {
             hasPreset={Boolean(activeDoc?.input.trim())}
             isSource={activeIsSource}
             runTarget={runTargetOf(active)}
+            canBuild={supportsBuild(tables.info.features)}
+            onBuild={() => { const target = runTargetOf(activeRef.current); if (target) setModal({ type: "build", target }); }}
           />
 
           {notice && <Notice key={notice} text={notice} testId="notice" onClose={() => setNotice(null)} />}
@@ -887,6 +947,19 @@ export default function App() {
           )}
 
           {info && <Notice key={info} text={info} kind="notice-info" testId="info" onClose={() => setInfo(null)} />}
+
+          {built && (
+            <Notice
+              key={built.info.output} kind="notice-built" testId="built" onClose={() => setBuilt(null)}
+              text={`✔ بُني الملف التنفيذي: ${relativeOutput(built.info.output, settings?.project_dir ?? "")} — ${describeBuild(built.info)}`}
+            >
+              {!built.info.object && (
+                <button className="btn btn-run" onClick={() => void runBuilt()} disabled={isRunning} data-testid="run-built" title="يكتب مسار الناتج في الطرفية ويشغّله">
+                  ▶ تشغيل الناتج
+                </button>
+              )}
+            </Notice>
+          )}
 
           {!(termMaximized && !termHidden && hasProject) && (
             <Tabs
@@ -1095,6 +1168,10 @@ export default function App() {
       )}
 
       {modal?.type === "about" && <AboutModal onClose={cancelModal} />}
+
+      {modal?.type === "build" && (
+        <BuildModal target={modal.target} extension={extension} onBuild={(output, flags) => void startBuild(modal.target, output, flags)} onCancel={cancelModal} />
+      )}
 
       {modal?.type === "settings" && settings && (
         <SettingsModal
@@ -1381,6 +1458,59 @@ function AboutModal({ onClose }: { onClose: () => void }) {
           {license && <pre className="about-notice about-license" dir="ltr" data-testid="about-license">{license.text}</pre>}
           <EditorLicenses />
         </div>
+      )}
+    </Modal>
+  );
+}
+
+/** نافذة «بناء»: اسم الملف الناتج (الافتراضي بجوار المصدر باسمه بلا امتداد) وخيارات البناء التي يعلنها المجمّع. */
+function BuildModal({ target, extension, onBuild, onCancel }: {
+  target: string; extension: string; onBuild: (output: string, flags: string[]) => void; onCancel: () => void;
+}) {
+  const fallback = defaultOutput(target, extension);
+  const [output, setOutput] = useState(fallback);
+  const [options, setOptions] = useState<CompilerOption[]>([]);
+  const [flags, setFlags] = useState<Record<string, boolean>>({});
+  const problem = outputProblem(output, target, extension);
+
+  useEffect(() => {
+    let alive = true;
+    invoke<RunOptions>("compiler_options").then((r) => alive && setOptions(r.build_options ?? [])).catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
+
+  const build = () => { if (!problem) onBuild(output.trim() === fallback ? "" : output, options.filter((o) => flags[o.flag]).map((o) => o.flag)); };
+  return (
+    <Modal
+      title={`بناء ملف تنفيذي — ${target}`} testId="build-modal" onCancel={onCancel}
+      actions={[
+        { label: "🔨 بناء", kind: "primary", testId: "build-confirm", disabled: Boolean(problem), onClick: build },
+        { label: "إلغاء", onClick: onCancel },
+      ]}
+    >
+      <p className="field-hint">ملف مستقل يعمل بلا ميم ولا بايثون. يُحفظ الملف أولاً، وتظهر أخطاء البناء في قائمة المشاكل.</p>
+      <label className="field-label" htmlFor="build-output">اسم الملف الناتج (مسار نسبي في المشروع):</label>
+      <input
+        id="build-output" className="field-input" dir="auto" autoFocus value={output} spellCheck={false} data-testid="build-output"
+        onChange={(e) => setOutput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") build(); }}
+      />
+      {problem && <p className="field-error" data-testid="build-output-error">{problem}</p>}
+      {options.length > 0 && (
+        <>
+          <label className="field-label">خيارات البناء:</label>
+          <div className="option-list" data-testid="build-options">
+            {options.map((o) => (
+              <label key={o.flag} className="option-item" title={o.description}>
+                <input
+                  type="checkbox" checked={Boolean(flags[o.flag])} data-testid={`build-flag-${o.flag}`}
+                  onChange={(e) => setFlags((prev) => ({ ...prev, [o.flag]: e.target.checked }))}
+                />
+                <code dir="ltr">{o.flag}</code>
+                <span className="option-text">{o.description}</span>
+              </label>
+            ))}
+          </div>
+        </>
       )}
     </Modal>
   );

@@ -11,7 +11,7 @@
 HERE="$(cd "$(dirname "$0")" && pwd)"
 EDITOR_ROOT="$(cd "$HERE/../.." && pwd)"
 BUNDLE="$("$EDITOR_ROOT/scripts/bundle-path.sh")" || exit 1
-MODE=full; if [ "$1" = "--no-meem" ]; then MODE=nomeem; shift; elif [ "$1" = "--rtl" ]; then MODE=rtl; shift; elif [ "$1" = "--explorer" ]; then MODE=explorer; shift; elif [ "$1" = "--bundle" ]; then MODE=bundle; shift; elif [ "$1" = "--problems" ]; then MODE=problems; shift; elif [ "$1" = "--terminal" ]; then MODE=terminal; shift; fi
+MODE=full; if [ "$1" = "--no-meem" ]; then MODE=nomeem; shift; elif [ "$1" = "--rtl" ]; then MODE=rtl; shift; elif [ "$1" = "--explorer" ]; then MODE=explorer; shift; elif [ "$1" = "--bundle" ]; then MODE=bundle; shift; elif [ "$1" = "--problems" ]; then MODE=problems; shift; elif [ "$1" = "--terminal" ]; then MODE=terminal; shift; elif [ "$1" = "--build" ]; then MODE=build; shift; fi
 W="${1:-$(mktemp -d)}"
 # مجلد العمل يُفرَّغ قبل كل تشغيل: لا نقبل إلا مجلداً أنشأه هذا السكربت (فيه العلامة) أو مجلداً بلا proj
 if [ -e "$W/proj" ] && [ ! -e "$W/.mce-e2e" ]; then
@@ -21,6 +21,8 @@ mkdir -p "$W/proj" "$W/cfg" "$W/shots" && touch "$W/.mce-e2e"
 
 # المشروع المؤقت لا يحوي المجمّع: المحرر يعمل بالأمر meem وحده. البرامج المرجعية تُنسخ من مصدر المجمّع (للقراءة).
 PROGRAMS="${MIM_PROGRAMS:-$BUNDLE/../programs}"
+# حزمة غير مثبَّتة (MEEM_BUNDLE يشير إلى ناتج بناء المجمّع مباشرة) بلا لقطة برامج بجوارها: برامج النسخة المثبَّتة
+if [ ! -d "$PROGRAMS" ]; then PROGRAMS="$(env -u MEEM_BUNDLE "$EDITOR_ROOT/scripts/bundle-path.sh")/../programs"; fi
 cd "$W/proj" || exit 1
 find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 cp "$HERE"/fixtures/* . && cp "$PROGRAMS/كل_اللغة.م" "$PROGRAMS/كل_اللغة.in" .
@@ -50,14 +52,17 @@ if [ "$MODE" = bundle ]; then export MEEM_DEBUG_INPUT="$W/proj/.input-debug.log"
 mkdir -p "$W/slow" "$W/broken"
 printf '#!/bin/sh\n[ "$1" = --self-test ] && sleep 4\nexec "%s/meem" "$@"\n' "$BUNDLE" > "$W/slow/meem"
 printf '#!/bin/sh\ncase "$1" in --version) exec "%s/meem" "$@";; --self-test) echo "meem: الفحص الذاتي فشل: تعذّر تحميل LLVM" >&2; exit 1;; esac\nexit 1\n' "$BUNDLE" > "$W/broken/meem"
-chmod +x "$W/slow/meem" "$W/broken/meem"
+# مجمّع مخصص يعلن دعم البناء (features) فوق الحزمة نفسها: لاختبار أمر «بناء» قبل أن يعلنه المجمّع
+mkdir -p "$W/withbuild"
+printf '#!/bin/sh\ncase " $* " in *" --list-keywords "*) "%s/meem" "$@" | sed \047s/"features": \\[/"features": ["build", /\047 ;; *) exec "%s/meem" "$@" ;; esac\n' "$BUNDLE" "$BUNDLE" > "$W/withbuild/meem"
+chmod +x "$W/slow/meem" "$W/broken/meem" "$W/withbuild/meem"
 # مجمّع زائف بعقد أحدث مما يدعمه المحرر (لحالة عدم التوافق)
 mkdir -p "$W/fake" && printf '#!/bin/sh\necho \047{"name": "meem", "version": "9.9.9", "contract": 99, "language_info": 9, "check_json": 9, "python": "3", "llvmlite": "1"}\047\n' > "$W/fake/meem" && chmod +x "$W/fake/meem"
 printf 'قبل-الاختبار' | xclip -i -selection clipboard 2>/dev/null
 
 cd "$EDITOR_ROOT" || exit 1
 ("$HERE/orchestrate.sh" "$W" > /dev/null 2>&1 &)
-VITE_E2E_ZSH="${MCE_E2E_ZSH:-}" MCE_TRASH_DIR="$W/trash" MCE_CONFIG_DIR="$W/cfg" MCE_E2E_LOG="$W/e2e.log" VITE_E2E=1 VITE_E2E_PROJECT="$W/proj" VITE_E2E_MODE="$MODE" VITE_E2E_FAKE_MEEM="$W/fake/meem" VITE_E2E_BUNDLE="$BUNDLE" VITE_E2E_SLOW_MEEM="$W/slow/meem" VITE_E2E_BROKEN_MEEM="$W/broken/meem" \
+VITE_E2E_ZSH="${MCE_E2E_ZSH:-}" MCE_TRASH_DIR="$W/trash" MCE_CONFIG_DIR="$W/cfg" MCE_E2E_LOG="$W/e2e.log" VITE_E2E=1 VITE_E2E_PROJECT="$W/proj" VITE_E2E_MODE="$MODE" VITE_E2E_FAKE_MEEM="$W/fake/meem" VITE_E2E_BUNDLE="$BUNDLE" VITE_E2E_SLOW_MEEM="$W/slow/meem" VITE_E2E_BROKEN_MEEM="$W/broken/meem" VITE_E2E_BUILD_MEEM="$W/withbuild/meem" \
   timeout 1300 npm run tauri dev > "$W/tauri.log" 2>&1
 echo "tauri dev exit=$?  (مجلد العمل: $W)"
 sleep 5

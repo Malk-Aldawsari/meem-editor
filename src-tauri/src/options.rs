@@ -20,28 +20,54 @@ pub struct CompilerOption {
     pub flag: String,
     pub description: String,
     pub dev_only: bool,
+    /// القسم الذي ورد فيه الخيار في نص المساعدة: "run" خيارات التشغيل، "build" خيارات البناء (meem build).
+    pub scope: &'static str,
+    /// الخيار يأخذ قيمة بعده (--target هدف): لا يُعرض مربّع اختيار.
+    pub takes_value: bool,
+}
+
+/// قسم نص المساعدة من عنوانه (سطر غير مُزاح ينتهي بنقطتين): البناء، أو ما يديره المحرر (الفحص والأدوات)، وإلا التشغيل.
+fn scope_of(heading: &str) -> Option<&'static str> {
+    if heading.contains("البناء") || heading.contains("build") {
+        Some("build")
+    } else if heading.contains("الفحص") || heading.contains("للأدوات") {
+        None
+    } else {
+        Some("run")
+    }
 }
 
 /// يستخرج الخيارات من نص المساعدة: كل سطر يبدأ (بعد مسافة بادئة) بـ `--اسم` ثم وصفه.
 pub fn parse_options(usage: &str) -> Vec<CompilerOption> {
     let mut found: Vec<CompilerOption> = Vec::new();
+    let mut scope: Option<&'static str> = Some("run");
     for line in usage.lines() {
         let trimmed = line.trim_start();
+        if trimmed.len() == line.len() && line.trim_end().ends_with(':') {
+            scope = scope_of(line); // عنوان قسم
+            continue;
+        }
         if !trimmed.starts_with("--") || trimmed.len() == line.len() {
             continue; // سطر الخيار مُزاح؛ ما عداه شرح أو مثال
         }
+        let Some(scope) = scope else { continue };
         let mut parts = trimmed.splitn(2, char::is_whitespace);
         let flag = parts.next().unwrap_or("");
+        // «--target هدف      وصف»: فراغ واحد ثم اسم القيمة ثم فراغات؛ «--static     وصف»: فراغات ثم الوصف
+        let rest = &trimmed[flag.len()..];
+        let takes_value = rest.starts_with(' ') && !rest.starts_with("  ") && rest.trim_start().split("  ").count() > 1;
         let valid = flag.len() > 2
             && flag[2..].chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
             && flag[2..].starts_with(|c: char| c.is_ascii_lowercase());
-        if !valid || MANAGED.contains(&flag) || found.iter().any(|o| o.flag == flag) {
+        if !valid || MANAGED.contains(&flag) || found.iter().any(|o| o.flag == flag && o.scope == scope) {
             continue;
         }
         found.push(CompilerOption {
             flag: flag.to_string(),
             description: parts.next().unwrap_or("").trim().to_string(),
             dev_only: DEV_ONLY.contains(&flag),
+            scope,
+            takes_value,
         });
     }
     found
@@ -61,7 +87,17 @@ pub fn enabled(settings: &Settings, option: &CompilerOption) -> bool {
 
 /// الخيارات التي تُمرَّر فعلاً: المفعّلة من بين ما يدعمه المجمّع الحالي فقط.
 pub fn effective_flags(settings: &Settings, supported: &[CompilerOption]) -> Vec<String> {
-    supported.iter().filter(|o| enabled(settings, o)).map(|o| o.flag.clone()).collect()
+    supported.iter().filter(|o| o.scope == "run" && enabled(settings, o)).map(|o| o.flag.clone()).collect()
+}
+
+/// خيارات التشغيل التي تُمرَّر عند بناء ملف تنفيذي: ما فعّله المستخدم صراحةً، بلا خيارات التطوير (كشف الذاكرة
+/// لا يدخل ملفاً يُوزَّع).
+pub fn build_run_flags(settings: &Settings, supported: &[CompilerOption]) -> Vec<String> {
+    supported
+        .iter()
+        .filter(|o| o.scope == "run" && !o.dev_only && !o.takes_value && settings.run_flags.get(&o.flag).copied().unwrap_or(false))
+        .map(|o| o.flag.clone())
+        .collect()
 }
 
 /// يقسم الوسائط الحرة عند الفراغات، مع دعم علامات التنصيص لوسيط فيه فراغ.
@@ -190,5 +226,50 @@ mod tests {
         for managed in MANAGED {
             assert!(extra_args(&settings("", &[], &format!("--strict {managed}"))).is_err(), "{managed}");
         }
+    }
+
+    #[test]
+    fn build_options_are_a_separate_section_and_never_run_flags() {
+        let usage = "meem — مجمّع
+الاستعمال:
+  meem build ملف.م [-o ناتج]     بناء ملف تنفيذي
+
+خيارات التشغيل:
+  --strict          كل تحذير خطأ
+  --debug-mem       كشف أخطاء الذاكرة
+  --emit-ir[=ملف]   حفظ IR
+
+خيارات البناء (مع build، ومعها خيارات التشغيل عدا --emit-ir بلا مسار):
+  -o ناتج           اسم الملف الناتج
+  --static          ربط ساكن
+  --dynamic         ربط حركي
+  --target هدف      بناء لهدف آخر (x86_64-linux-musl)
+  --link-arg وسيط   وسيط إضافي للرابط؛ يتكرر
+  --json            نتيجة البناء بصيغة JSON
+
+خيارات الفحص (مع --check):
+  --json            خرج منظّم
+  --quiet           لا يطبع شيئاً
+
+للأدوات (كلها تقبل --json):
+  meem --list-keywords           كلمات اللغة
+";
+        let all = parse_options(usage);
+        let of = |scope: &str| all.iter().filter(|o| o.scope == scope).map(|o| o.flag.as_str()).collect::<Vec<_>>();
+        assert_eq!(of("run"), ["--strict", "--debug-mem"]);
+        assert_eq!(of("build"), ["--static", "--dynamic", "--target", "--link-arg"]);
+        let value = |flag: &str| all.iter().find(|o| o.flag == flag).unwrap().takes_value;
+        assert!(value("--target") && value("--link-arg") && !value("--static") && !value("--strict"));
+        // خيارات الفحص والأدوات لا تُعرض أبداً
+        assert!(!all.iter().any(|o| o.flag == "--quiet"));
+        // ما يُمرَّر عند التشغيل لا يحوي خيار بناء ولو فعّله ملف إعدادات قديم
+        let mut settings = Settings::default();
+        settings.run_flags.insert("--static".into(), true);
+        settings.run_flags.insert("--strict".into(), true);
+        assert_eq!(effective_flags(&settings, &all), ["--strict", "--debug-mem"]);
+        // وعند البناء: ما فعّله المستخدم صراحةً من خيارات التشغيل، بلا خيارات التطوير
+        assert_eq!(build_run_flags(&settings, &all), ["--strict"]);
+        // نص مساعدة بلا عناوين أقسام (مجمّع أقدم): كل الخيارات خيارات تشغيل كما كان
+        assert!(parse_options("  --strict   كل تحذير خطأ\n").iter().all(|o| o.scope == "run"));
     }
 }
