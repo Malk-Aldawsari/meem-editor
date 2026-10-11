@@ -36,9 +36,11 @@ libc = "0.2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+# بلا LTO: قيس في 2026-10-11 أن LTO الكامل يصغّر الحزمة النهائية 0.5% فقط (المجمّع المضمَّن يحكم حجمها) ولا يغيّر
+# زمن البدء، ويأخذ 31 دقيقة على جهاز 8 غيغا. التفاصيل في docs/release-build.md.
 [profile.release]
-codegen-units = 1
-lto = true
+codegen-units = 8
+lto = false
 opt-level = 3
 panic = "abort"
 strip = true

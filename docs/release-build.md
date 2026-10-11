@@ -8,12 +8,18 @@ npm run build:app -- --bundles deb,appimage
 ```
 
 `build:app` ينسخ الحزمة المثبَّتة إلى `src-tauri/resources/meem` (خارج git)، يولّد رخص مكوّنات المحرر، ثم يشغّل
-`tauri build` بإعدادات `[profile.release]` في `src-tauri/Cargo.toml`: `lto = true`، `codegen-units = 1`،
-`opt-level = 3`، `strip = true`. `build.rs` يرفض البناء إن غابت الحزمة أو خالف إصدارها أو عقدها المثبَّت.
+`tauri build` بإعدادات `[profile.release]` في `src-tauri/Cargo.toml`: **بلا LTO** (`lto = false`، `codegen-units = 8`،
+`opt-level = 3`، `strip = true`). `build.rs` يرفض البناء إن غابت الحزمة أو خالف إصدارها أو عقدها المثبَّت.
+
+## القرار: لا LTO
+
+LTO الكامل جُرّب وقيس (الجدول أدناه) ولم يُعتمد: يوفّر نصف بالمئة من حجم الحزمة النهائية ولا يغيّر زمن البدء، مقابل
+31 دقيقة بناء على جهاز 8 غيغا. لا تُبنَ الإصدارات به. من أراد إعادة القياس:
+`CARGO_PROFILE_RELEASE_LTO=true CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_TARGET_DIR=src-tauri/target-lto CARGO_BUILD_JOBS=2 npm run build:app`.
 
 ## ما قيس (2026-10-11، لينكس x86-64، 8 غيغا ذاكرة، المجمّع 0.4.0+42d5437)
 
-| | بلا LTO (`CARGO_PROFILE_RELEASE_LTO=false`، 8 وحدات توليد) | LTO كامل (إعدادات Cargo.toml) |
+| | بلا LTO (المعتمد) | LTO كامل، وحدة توليد واحدة (غير معتمد) |
 |---|---|---|
 | منفِّذ المحرر | 9.68 ميغابايت | 8.17 ميغابايت |
 | حزمة deb | 64.03 MiB | 63.71 MiB |
@@ -27,18 +33,17 @@ npm run build:app -- --bundles deb,appimage
 
 ## الذاكرة
 
-بناء LTO الكامل نجح على جهاز 8 غيغا وفيه متصفح ومحرر مفتوحان، بـ `CARGO_BUILD_JOBS=2`، وبلغت ذاكرة الترجمة
-والربط 1.8 غيغابايت. ما يلزم:
+الجهاز الذي يُبنى عليه 8 غيغا وفيه متصفح ومحرر مفتوحان. ما يلزم:
 
 - نحو 2 غيغابايت ذاكرة متاحة أثناء الربط. إن كانت أقل فالجهاز يتبادل (swap) والربط الواحد يأخذ عشرات الدقائق.
-- `CARGO_BUILD_JOBS=2` (أو 1) على جهاز ذاكرته قليلة.
-- مجلد هدف مستقل للإصدار (`CARGO_TARGET_DIR=src-tauri/target-lto`) كي لا تُعاد ترجمة نسخة التطوير بعده.
-- إن ضاقت الذاكرة: `CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8` يعطي حزمة بالوظيفة
-  نفسها أكبر بنصف بالمئة.
+- `CARGO_BUILD_JOBS=2` (أو 1) إن ضاقت الذاكرة.
+- تغيير `src-tauri/meem-bundle.json` (تثبيت حزمة) يعيد ترجمة حزمة المحرر وربطها في التطوير والإصدار، فلا يُثبَّت
+  إلا عند نقاط الإصدار.
 
 ## التحقق من الحزمة
 
-سكربتات البيئة النظيفة في `docs/bundle/clean-env/` (حاوية ديبيان بلا بايثون ولا أدوات تطوير، نافذتها على شاشة المضيف):
+سكربتات البيئة النظيفة في `docs/bundle/clean-env/` (حاوية ديبيان بلا بايثون ولا أدوات تطوير). نافذة التطبيق على
+خادم العرض الافتراضي للاختبارات (`tests/e2e/xserver.sh`)، **لا على شاشة المستخدم** ([agent-rules.md](agent-rules.md)):
 
 - `run-deb.sh`: حزمة deb مثبَّتة، ونظام ملفات الحاوية للقراءة فقط.
 - `run-appimage-file.sh`: ملف AppImage نفسه؛ يركّب نفسه بـ FUSE للقراءة فقط (الحاوية تحتاج `/dev/fuse` و`fusermount`).
