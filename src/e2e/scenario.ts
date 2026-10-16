@@ -528,6 +528,118 @@ const languageTests: Test[] = [
   }],
 ];
 
+/** الوحدات القياسية والدوال الجديدة وأخطاء الترجمة الجديدة (المجمّع 0.5.2): كل ما يُعرض مأخوذ من المجمّع. */
+const stdlibTests: Test[] = [
+  ["الوحدات والدوال الجديدة: التلوين والإكمال والتشخيص من المجمّع (نظام، ملفات، عشوائي، رياضيات، انتهى_الدخل)", async () => {
+    await openFile("وحدات_جديدة.م");
+    const program = editorText();
+    await waitProblems(0, 0, 20000);
+    const imported = ["نظام", "ملفات", "عشوائي", "رياضيات"];
+    // الوحدات كما يعلنها المجمّع (--list-modules): الأربع قياسية
+    const found = await invoke<{ modules: { name: string; origin: string }[] }>("available_modules", { name: "وحدات_جديدة.م" });
+    const standard = found.modules.filter((m) => m.origin === "standard").map((m) => m.name);
+    for (const module of imported) check(standard.includes(module), `ليست وحدة قياسية عند المجمّع: ${module} (${standard})`);
+    // التلوين: اسم الوحدة وحدة، والدالة المدمجة الجديدة مدمجة (من --list-keywords)
+    const all = tokens();
+    const kinds = (text: string) => [...new Set(all.filter(([t]) => t === text).map(([, k]) => k))].join();
+    for (const module of imported) check(kinds(module) === "langModule", `تصنيف ${module}: ${kinds(module)}`);
+    check(hooks().tables().builtins.has("انتهى_الدخل"), "المجمّع لا يعلن انتهى_الدخل في builtins");
+    check(kinds("انتهى_الدخل") === "langBuiltin", `تصنيف انتهى_الدخل: ${kinds("انتهى_الدخل")}`);
+    const moduleColor = await colorAt(program.indexOf("نظام.مؤقت"));
+    const builtinColor = await colorAt(program.indexOf("انتهى_الدخل()"));
+    const variableColor = await colorAt(program.indexOf("وسائطي ="));
+    check(new Set([moduleColor, builtinColor, variableColor]).size === 3, `ألوان غير مميَّزة: ${moduleColor} ${builtinColor} ${variableColor}`);
+    // التشخيص: عضو لا تحويه الوحدة، وإسناد إلى ثابت وحدة، بموضعهما
+    await setEditorText(program.replace("نظام.انهِ(0)", "نظام.غير_موجودة()\nرياضيات.باي = 3.0"));
+    await waitProblems(2, 0, 15000);
+    await waitFor("تشخيصا الوحدات في المحرر", () => editorDiagnostics().filter((d) => d.severity === "error").length === 2, 8000);
+    const diags = editorDiagnostics().filter((d) => d.severity === "error");
+    const missing = diags.find((d) => d.message.includes("لا تحوي"));
+    const assigned = diags.find((d) => d.message.includes("رياضيات.باي"));
+    check(missing?.text === "غير_موجودة", `موضع العضو المجهول: ${JSON.stringify(diags)}`);
+    check(assigned && editorText().slice(0, assigned.from).split("\n").length === program.split("\n").length, `موضع الإسناد إلى الثابت: ${JSON.stringify(assigned)}`);
+    hooks().view()!.dispatch({ effects: EditorView.scrollIntoView(missing.from, { y: "center" }) });
+    await sleep(300);
+    await shot("n1-stdlib-diagnostics");
+    // الإكمال: أعضاء كل وحدة من --list-module
+    const expected: Record<string, string[]> = {
+      نظام: ["وسائط", "بيئة", "انهِ", "الوقت", "مؤقت"],
+      ملفات: ["اقرأ_ملف", "اكتب_ملف", "الحق_بملف", "يوجد_ملف"],
+      عشوائي: ["بذرة", "صحيح", "كسر"],
+      رياضيات: ["جذر", "اس", "قرب", "قاسم_مشترك", "باي", "اويلر"],
+    };
+    const counts: string[] = [];
+    for (const module of imported) {
+      await setEditorText(program);
+      cursorToEnd();
+      await typeText(`\nس = ${module}.`);
+      const labels = await completionLabels();
+      for (const member of expected[module]) check(labels.includes(member), `ناقص في إكمال ${module}: ${member} (${labels})`);
+      check(!labels.includes("اطبع") && !labels.includes("اذا"), `كلمات اللغة بين أعضاء ${module}`);
+      counts.push(`${module} ${labels.length}`);
+    }
+    await shot("n2-stdlib-completion");
+    // بعد «استورد»: الوحدات القياسية كلها؛ وفي أول الجملة: الدالة المدمجة الجديدة
+    await setEditorText("استورد ");
+    cursorToEnd();
+    let labels = await completionLabels();
+    for (const module of standard) check(labels.includes(module), `ناقص بعد استورد: ${module} (${labels})`);
+    await setEditorText("س = 1\n");
+    cursorToEnd();
+    await typeText("انت");
+    labels = await completionLabels();
+    check(labels.includes("انتهى_الدخل"), `انتهى_الدخل ليست في الإكمال: ${labels}`);
+    await setEditorText(program);
+    await waitProblems(0, 0, 15000);
+    return counts.join("، ");
+  }],
+
+  ["أخطاء الترجمة الجديدة: حالات على كسر، حقل بلا قيمة افتراضية بعد حقل له قيمة، وحدة ليست UTF-8: تشخيص بموضعه", async () => {
+    await openFile("ا.م");
+    const original = editorText();
+    const at = (d: { from: number }) => { const line = hooks().view()!.state.doc.lineAt(d.from); return `${line.number}:${d.from - line.from + 1}`; };
+    const only = async (what: string) => {
+      await waitProblems(1, 0, 15000);
+      // عدّاد المشاكل يسبق رسم التشخيص في المحرر بلحظة
+      await waitFor(`تشخيص في المحرر: ${what}`, () => editorDiagnostics().some((d) => d.severity === "error"), 8000);
+      const errors = editorDiagnostics().filter((d) => d.severity === "error");
+      check(errors.length === 1, `${what}: ${JSON.stringify(errors)}`);
+      return errors[0];
+    };
+    // 1) حالات على كسر: الخطأ عند المتغير في سطر «حالات»
+    await setEditorText('س = 1.5\nحالات س:\n    حاله 1.5:\n        اطبع("ا")\n    حاله _:\n        اطبع("ب")\n');
+    const cases = await only("حالات على كسر");
+    check(cases.message.includes("كسر") && cases.message.includes("حالات") && at(cases) === "2:7" && cases.text === "س", `حالات على كسر: ${at(cases)} ${JSON.stringify(cases)}`);
+    check(cases.message.includes("قارن بـ"), `تلميح المجمّع غير معروض: ${cases.message}`);
+    await click("problems");
+    const row = await waitFor("صف المشكلة", () => {
+      const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="problem"]')];
+      return rows.length === 1 ? rows[0] : null;
+    });
+    check(row.textContent!.includes("ا.م:2:7"), row.textContent!);
+    await shot("n3-cases-on-float");
+    // 2) حقل بلا قيمة افتراضية بعد حقل له قيمة: الخطأ عند اسم الحقل
+    await setEditorText("هيكل نقطة:\n    س عدد = 1\n    ص عدد\nاطبع(1)\n");
+    await waitFor("تشخيص الحقل", () => editorDiagnostics().some((d) => d.message.includes("بلا قيمة افتراضية")), 15000);
+    const field = await only("حقل بلا قيمة افتراضية");
+    check(at(field) === "3:5" && field.text === "ص" && field.message.includes("'س'"), `الحقل: ${at(field)} ${JSON.stringify(field)}`);
+    await waitFor("صف الحقل", () => document.querySelector<HTMLElement>('[data-testid="problem"]')?.textContent?.includes("ا.م:3:5"));
+    await shot("n4-field-default-order");
+    await setEditorText(original);
+    await waitProblems(0, 0, 15000);
+    // 3) استيراد وحدة ليست UTF-8: الخطأ عند سطر الاستيراد، والملف نفسه لا يُفتح نصاً
+    await openFile("ترميز/يستورد.م");
+    const encoding = await only("وحدة ليست UTF-8");
+    check(encoding.message.includes("مكسور.م") && encoding.message.includes("UTF-8") && at(encoding) === "1:1", `الترميز: ${at(encoding)} ${JSON.stringify(encoding)}`);
+    await waitFor("صف الترميز", () => document.querySelector<HTMLElement>('[data-testid="problem"]')?.textContent?.includes("يستورد.م:1:1"));
+    await shot("n5-import-not-utf8");
+    const refused = await invoke("read_file", { name: "ترميز/مكسور.م" }).then(() => "", (e) => String(e));
+    check(refused.includes("UTF-8"), `فتح ملف ليس UTF-8: ${refused}`);
+    await click("problems");
+    return `${cases.message.slice(0, 40)} · ${field.message.slice(0, 40)} · ${encoding.message}`;
+  }],
+];
+
 const tests: Test[] = [
   ["شجرة الملفات: المجلدات أولاً ثم الملفات، وشارة ملف الإدخال", async () => {
     const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="file-tree"] .tree-row')];
@@ -1030,6 +1142,7 @@ const tests: Test[] = [
     return flags.join(" ");
   }],
 
+  ...stdlibTests,
   ...bidiTests,
   ...explorerTests,
 
@@ -1078,6 +1191,18 @@ const tests: Test[] = [
     }
   }],
 ];
+
+async function stdlibOnly() {
+  for (const [name, body] of stdlibTests) {
+    try {
+      const note = await body();
+      await report(`PASS ${name}${note ? ` — ${note}` : ""}`);
+    } catch (err) {
+      await report(`FAIL ${name} — ${(err as Error)?.message ?? String(err)}`);
+    }
+  }
+  await report("DONE-NOMEEM");
+}
 
 /**
  * وضع «بلا مجمّع»: المحرر يُشغَّل و meem ليس في PATH. تُعرض خطوات التثبيت، والتحرير يبقى ممكناً؛ ثم مجمّع
@@ -1141,6 +1266,11 @@ export async function runScenario() {
     await hooks().openProject(project);
     await waitFor("تحميل المشروع", () => q("file-ا.م"));
     return void (await bidiOnly());
+  }
+  if (import.meta.env.VITE_E2E_MODE === "stdlib") {
+    await hooks().openProject(project);
+    await waitFor("تحميل المشروع", () => q("file-ا.م"));
+    return void (await stdlibOnly());
   }
   if (import.meta.env.VITE_E2E_MODE === "build") {
     await hooks().openProject(project);
