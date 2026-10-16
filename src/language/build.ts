@@ -11,6 +11,8 @@ export interface BuildInfo {
   linker: string | null;
   target: string | null;
   libraries: string[];
+  /** بُني بـ ‎-O‎ (يذكره المجمّع منذ 0.5.2). */
+  optimized?: boolean;
 }
 
 /** خرج `meem build --json`: تشخيصات بصيغة الفحص، و build (null إن فشل البناء). */
@@ -18,6 +20,9 @@ export interface BuildResult extends CheckResult { build: BuildInfo | null }
 
 /** هل يعلن المجمّع دعم البناء؟ (features في وصف اللغة.) بلا إعلان لا يظهر الأمر. */
 export const supportsBuild = (features: string[]) => features.includes("build");
+
+/** خيار «محسّن» في نافذة البناء: يُمرَّر إلى meem build حين يعلن المجمّع الميزة build-opt (الخلفية هي المرجع). */
+export const OPTIMIZE_FLAG = "-O";
 
 /** الاسم الافتراضي للناتج: اسم المصدر بلا امتداده، بجواره. */
 export function defaultOutput(source: string, extension: string): string {
@@ -54,6 +59,7 @@ export function runLine(output: string, projectDir: string): string {
 export function describeBuild(build: BuildInfo): string {
   if (build.object) return "ملف كائني (بلا ربط)";
   const parts = [build.static ? "ساكن: يعمل بلا ميم ولا مكتبات" : "حركي: يعتمد على مكتبة C للنظام"];
+  if (build.optimized) parts.push("محسّن (‎-O‎)");
   if (build.target) parts.push(build.target);
   if (build.libraries.length) parts.push(`مكتبات C: ${build.libraries.join("، ")}`);
   return parts.join(" · ");

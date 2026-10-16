@@ -74,6 +74,10 @@ export interface RunOptions {
   /** خيارات البناء التي لا تأخذ قيمة (تُعرض في نافذة «بناء»). */
   build_options: CompilerOption[];
   effective: string[];
+  /** وصف خيار «محسّن» (‎-O‎) إن أعلن المجمّع الميزة build-opt، وإلا null. */
+  optimize?: string | null;
+  /** مصدر الخيارات: "list-options" (meem --list-options --json) أو "help" (محلل نص المساعدة). */
+  source?: string;
 }
 
 /** ناتج «إصلاح الصيغة القديمة» (المجمّع --fix على نسخة مؤقتة). */

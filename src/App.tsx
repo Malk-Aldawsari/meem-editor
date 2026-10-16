@@ -14,7 +14,7 @@ import {
 } from "./types";
 import { EMPTY_LANGUAGE, LanguageInfo, LanguageTables, buildTables } from "./language/info";
 import { CheckResult, CompilerDiagnostic } from "./language/diagnostics";
-import { BuildInfo, BuildResult, defaultOutput, describeBuild, outputProblem, relativeOutput, runLine, supportsBuild } from "./language/build";
+import { BuildInfo, BuildResult, OPTIMIZE_FLAG, defaultOutput, describeBuild, outputProblem, relativeOutput, runLine, supportsBuild } from "./language/build";
 import { Problem, buildProblems, countProblems, dirOf, markersFor, mergeProblems, projectName, resolvePath } from "./language/problems";
 import { ModuleCandidate, ModuleInfo, ModuleServices } from "./language/assist";
 import { ProblemsPanel } from "./components/ProblemsPanel";
@@ -1471,15 +1471,26 @@ function BuildModal({ target, extension, onBuild, onCancel }: {
   const [output, setOutput] = useState(fallback);
   const [options, setOptions] = useState<CompilerOption[]>([]);
   const [flags, setFlags] = useState<Record<string, boolean>>({});
+  // «محسّن» (‎-O‎): وصفه من المجمّع إن أعلن الميزة build-opt، وإلا null فلا يُعرض
+  const [optimizeHint, setOptimizeHint] = useState<string | null>(null);
+  const [optimize, setOptimize] = useState(false);
   const problem = outputProblem(output, target, extension);
 
   useEffect(() => {
     let alive = true;
-    invoke<RunOptions>("compiler_options").then((r) => alive && setOptions(r.build_options ?? [])).catch(() => undefined);
+    invoke<RunOptions>("compiler_options").then((r) => {
+      if (!alive) return;
+      setOptions(r.build_options ?? []);
+      setOptimizeHint(r.optimize ?? null);
+    }).catch(() => undefined);
     return () => { alive = false; };
   }, []);
 
-  const build = () => { if (!problem) onBuild(output.trim() === fallback ? "" : output, options.filter((o) => flags[o.flag]).map((o) => o.flag)); };
+  const build = () => {
+    if (problem) return;
+    const chosen = options.filter((o) => flags[o.flag]).map((o) => o.flag);
+    onBuild(output.trim() === fallback ? "" : output, optimizeHint !== null && optimize ? [OPTIMIZE_FLAG, ...chosen] : chosen);
+  };
   return (
     <Modal
       title={`بناء ملف تنفيذي — ${target}`} testId="build-modal" onCancel={onCancel}
@@ -1495,6 +1506,14 @@ function BuildModal({ target, extension, onBuild, onCancel }: {
         onChange={(e) => setOutput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") build(); }}
       />
       {problem && <p className="field-error" data-testid="build-output-error">{problem}</p>}
+      {optimizeHint !== null && (
+        <label className="option-item" title={optimizeHint} data-testid="build-optimize-row">
+          <input type="checkbox" checked={optimize} data-testid="build-optimize" onChange={(e) => setOptimize(e.target.checked)} />
+          <strong>محسّن</strong>
+          <code dir="ltr">{OPTIMIZE_FLAG}</code>
+          <span className="option-text">{optimizeHint}</span>
+        </label>
+      )}
       {options.length > 0 && (
         <>
           <label className="field-label">خيارات البناء:</label>

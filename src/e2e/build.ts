@@ -8,6 +8,18 @@ import { Test, check, clear, q, report, screenText, shot, showTerminal, sleep, w
 interface Hooks { openFile: (name: string) => Promise<void>; view: () => EditorView | null; tables: () => { info: { features: string[] } } }
 const hooks = () => (window as unknown as { __mce: Hooks }).__mce;
 const WITH_BUILD = import.meta.env.VITE_E2E_BUILD_MEEM as string;
+const LOGGED = import.meta.env.VITE_E2E_LOGGED_MEEM as string;
+const OLD = import.meta.env.VITE_E2E_OLD_MEEM as string;
+const CALLS = ".meem-calls.log";
+interface Options { build_options: { flag: string }[]; options: { flag: string }[]; optimize: string | null; source: string }
+/** أسطر سجل المجمّع المسجِّل (وسائط كل استدعاء) التي تبدأ بـ build. */
+const buildCalls = async () =>
+  (await invoke<{ content: string }>("read_file", { name: CALLS }).then((f) => f.content, () => "")).split("\n").filter((l) => l.startsWith("build "));
+const useCompiler = async (path: string) => {
+  await setCustom(path);
+  await waitFor("المجمّع المخصص جاهز", () => q("env-info")?.getAttribute("data-source") === "custom" && q("env-info")?.getAttribute("data-ok") === "true", 60000);
+  await sleep(600);
+};
 const listed = (dir: string) => invoke<{ name: string }[]>("tree_list", { dir, hidden: true }).then((e) => e.map((x) => x.name));
 const setCustom = async (path: string | null) => {
   const settings = await invoke<Settings>("get_settings");
@@ -118,6 +130,69 @@ export const buildTests: Test[] = [
     await waitFor("ناتج النسخة المصححة", () => /^أُصلح ثم بُني$/m.test(screenText()), 15000);
     await waitFor("انتهاء التشغيل", () => q("run-status")?.getAttribute("data-kind") === "finished", 15000);
     await setCustom(null);
+  }],
+
+  ["بناء: «محسّن» يظهر حين يعلن المجمّع build-opt، والأمر المنفَّذ فيه -O، والخيارات من --list-options", async () => {
+    await useCompiler(LOGGED);
+    await open("عربي.م");
+    check(hooks().tables().info.features.includes("build-opt") && hooks().tables().info.features.includes("list-options"), "الحزمة لا تعلن build-opt و list-options");
+    const options = await invoke<Options>("compiler_options");
+    check(options.source === "list-options", `مصدر الخيارات: ${options.source}`);
+    check(options.optimize !== null && options.optimize !== "", `وصف «محسّن»: ${options.optimize}`);
+    check(!options.build_options.some((o) => o.flag === "-O" || o.flag === "-o"), "‎-O أو -o بين خيارات البناء العامة");
+    check(options.options.some((o) => o.flag === "--strict") && !options.options.some((o) => ["--", "--check", "--json", "--static"].includes(o.flag)), `خيارات التشغيل: ${options.options.map((o) => o.flag)}`);
+    // 1) بلا «محسّن»: لا -O في الأمر
+    q("build")!.click();
+    const box = (await waitFor("خيار «محسّن»", () => q("build-optimize"), 8000)) as HTMLInputElement;
+    check(!box.checked, "«محسّن» مفعّل افتراضياً");
+    check(q("build-optimize-row")!.textContent!.includes("محسّن") && q("build-optimize-row")!.textContent!.includes(options.optimize!), q("build-optimize-row")!.textContent!);
+    await typeInto("build-output", "عربي_عادي");
+    q("build-confirm")!.click();
+    await waitFor("بناء بلا تحسين", () => q("built")?.textContent?.includes("عربي_عادي"), 60000);
+    check(!q("built")!.textContent!.includes("محسّن"), q("built")!.textContent!);
+    let calls = await buildCalls();
+    check(calls.length === 1 && !calls[0].split(" ").includes("-O") && calls[0].endsWith("--json"), `الأمر بلا تحسين: ${calls}`);
+    // 2) مع «محسّن»: -O في الأمر، والمجمّع يؤكد optimized
+    q("build")!.click();
+    (await waitFor("خيار «محسّن»", () => q("build-optimize"), 8000)).click();
+    await typeInto("build-output", "عربي_محسّن");
+    await shot("k5-build-optimized");
+    q("build-confirm")!.click();
+    await waitFor("بناء محسّن", () => q("built")?.textContent?.includes("عربي_محسّن"), 90000);
+    check(q("built")!.textContent!.includes("محسّن"), q("built")!.textContent!);
+    calls = await buildCalls();
+    const words = calls[1]?.split(" ") ?? [];
+    check(calls.length === 2 && words[0] === "build" && words[1] === "عربي.م" && words[2] === "-o" && words[3].endsWith("/عربي_محسّن") && words[4] === "-O" && words[words.length - 1] === "--json", `الأمر المحسّن: ${calls[1]}`);
+    await showTerminal();
+    await clear();
+    q("run-built")!.click();
+    await waitFor("ناتج الملف المحسّن", () => /^مرحبا بالعالم$/m.test(screenText()), 15000);
+    await waitFor("انتهاء التشغيل", () => q("run-status")?.getAttribute("data-kind") === "finished", 15000);
+    await shot("k6-built-optimized");
+    return `${calls[1]} — ${options.build_options.map((o) => o.flag).join(" ")}`;
+  }],
+
+  ["بناء: مجمّع لا يعلن build-opt ولا list-options: «محسّن» يختفي، والخلفية ترفض -O، والخيارات من نص --help", async () => {
+    await useCompiler(OLD);
+    await open("عربي.م");
+    check(!hooks().tables().info.features.includes("build-opt") && !hooks().tables().info.features.includes("list-options"), "المجمّع القديم يعلن الميزتين");
+    const options = await invoke<Options>("compiler_options");
+    check(options.source === "help", `مصدر الخيارات: ${options.source}`);
+    check(options.optimize === null, `«محسّن» معروض لمجمّع لا يعلنه: ${options.optimize}`);
+    check(options.build_options.some((o) => o.flag === "--static") && options.options.some((o) => o.flag === "--strict"), "محلل المساعدة لم يجد الخيارات");
+    q("build")!.click();
+    await waitFor("خيارات البناء من نص المساعدة", () => q("build-flag---static") && q("build-flag---dynamic"), 8000);
+    await sleep(500);
+    check(!q("build-optimize") && !q("build-optimize-row"), "«محسّن» ظاهر مع مجمّع لا يعلن build-opt");
+    await shot("k7-build-no-optimize");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await waitFor("إغلاق نافذة البناء", () => !q("build-modal"));
+    const before = (await buildCalls()).length;
+    const refused = await invoke("build_program", { name: "عربي.م", output: null, flags: ["-O"] }).then(() => "", (e) => String(e));
+    check(refused.includes("-O") && (await buildCalls()).length === before, `الخلفية قبلت -O: ${refused}`);
+    await setCustom(null);
+    await waitFor("العودة إلى المضمَّن", () => q("env-info")?.getAttribute("data-source") === "bundled" && q("env-info")?.getAttribute("data-ok") === "true", 60000);
+    return `المصدر ${options.source}؛ الرفض: ${refused}`;
   }],
 ];
 

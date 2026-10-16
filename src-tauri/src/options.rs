@@ -1,7 +1,8 @@
-//! خيارات تشغيل المجمّع: تُكتشف من نص مساعدته (لا قائمة ثابتة في المحرر)، ثم يُحسب منها ومن
-//! الإعدادات ما يُمرَّر فعلاً عند التشغيل.
+//! خيارات تشغيل المجمّع وبنائه: تُكتشف منه (لا قائمة ثابتة في المحرر) من `--list-options --json` حين يعلن الميزة
+//! list-options، وإلا من نص مساعدته، ثم يُحسب منها ومن الإعدادات ما يُمرَّر فعلاً عند التشغيل.
 
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::settings::Settings;
 
@@ -14,6 +15,13 @@ pub const MANAGED: [&str; 11] = [
 /// خيارات تطوير: إن وُجدت في المجمّع فهي مفعّلة افتراضياً في وضع «تطوير» ولا تُمرَّر في «نهائي».
 /// (اسم هنا لا يعني أن الخيار موجود: لا يُمرَّر إلا ما يعلن عنه المجمّع.)
 pub const DEV_ONLY: [&str; 1] = ["--debug-mem"];
+
+/// خيار «محسّن» في نافذة البناء: يُعرض وحده حين يعلن المجمّع الميزة build-opt، لا ضمن قائمة خيارات البناء.
+pub const OPTIMIZE: &str = "-O";
+pub const OPTIMIZE_FEATURE: &str = "build-opt";
+
+/// خيارات يضعها المحرر نفسه في مكانها من الأمر (اسم الناتج، وفاصل وسائط البرنامج): لا تُعرض تبديلاً.
+const PLACED: [&str; 2] = ["-o", "--"];
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct CompilerOption {
@@ -71,6 +79,44 @@ pub fn parse_options(usage: &str) -> Vec<CompilerOption> {
         });
     }
     found
+}
+
+/// اسم خيار صالح للتبديل: `--اسم-طويل` بأحرف لاتينية صغيرة، أو حرف واحد بعد شرطة (-O).
+fn valid_flag(flag: &str) -> bool {
+    match flag.strip_prefix("--") {
+        Some(long) => {
+            long.starts_with(|c: char| c.is_ascii_lowercase())
+                && long.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        }
+        None => flag.len() == 2 && flag.starts_with('-') && flag[1..].chars().all(|c| c.is_ascii_alphabetic()),
+    }
+}
+
+/// الخيارات من خرج `meem --list-options --json` (عقد الأدوات): خيارات التشغيل (scope=run) والبناء (scope=build)
+/// وحدها؛ ما عداها (الفحص والأدوات) يديره المحرر. None إن لم يكن الخرج بالشكل المعلن.
+pub fn options_from_json(listing: &Value) -> Option<Vec<CompilerOption>> {
+    let mut found: Vec<CompilerOption> = Vec::new();
+    for entry in listing.get("options")?.as_array()? {
+        let flag = entry.get("name")?.as_str()?;
+        let scope = match entry.get("scope").and_then(Value::as_str) {
+            Some("run") => "run",
+            Some("build") => "build",
+            _ => continue,
+        };
+        if !valid_flag(flag) || MANAGED.contains(&flag) || PLACED.contains(&flag) || found.iter().any(|o| o.flag == flag && o.scope == scope) {
+            continue;
+        }
+        let flag_of = |key: &str| entry.get(key).and_then(Value::as_bool).unwrap_or(false);
+        found.push(CompilerOption {
+            flag: flag.to_string(),
+            description: entry.get("description").and_then(Value::as_str).unwrap_or("").to_string(),
+            dev_only: DEV_ONLY.contains(&flag),
+            scope,
+            // قيمة اختيارية (--emit-ir[=ملف]): الخيار يصلح بلا قيمة فيُعرض تبديلاً
+            takes_value: flag_of("takes_value") && !flag_of("value_optional"),
+        });
+    }
+    Some(found)
 }
 
 pub fn is_final(settings: &Settings) -> bool {
@@ -226,6 +272,45 @@ mod tests {
         for managed in MANAGED {
             assert!(extra_args(&settings("", &[], &format!("--strict {managed}"))).is_err(), "{managed}");
         }
+    }
+
+    #[test]
+    fn options_come_from_the_json_listing_by_scope() {
+        let listing: Value = serde_json::from_str(r#"{"version": 1, "contract": 1, "options": [
+            {"name": "--check", "takes_value": false, "value_optional": false, "scope": "tool", "description": "فحص"},
+            {"name": "--json", "takes_value": false, "value_optional": false, "scope": "any", "description": "خرج"},
+            {"name": "--overlay", "takes_value": true, "value": "مسار=ملف", "value_optional": false, "scope": "check", "description": "x"},
+            {"name": "--strict", "takes_value": false, "value_optional": false, "scope": "run", "description": "كل تحذير خطأ"},
+            {"name": "--debug-mem", "takes_value": false, "value_optional": false, "scope": "run", "description": "ذاكرة"},
+            {"name": "--emit-ir", "takes_value": true, "value": "ملف", "value_optional": true, "scope": "run", "description": "IR"},
+            {"name": "--", "takes_value": true, "value": "وسائط...", "value_optional": false, "scope": "run", "description": "وسائط البرنامج"},
+            {"name": "-o", "takes_value": true, "value": "ناتج", "value_optional": false, "scope": "build", "description": "الناتج"},
+            {"name": "-O", "takes_value": false, "value_optional": false, "scope": "build", "description": "تحسين أقوى"},
+            {"name": "--static", "takes_value": false, "value_optional": false, "scope": "build", "description": "ساكن"},
+            {"name": "--target", "takes_value": true, "value": "هدف", "value_optional": false, "scope": "build", "description": "هدف"},
+            {"name": "--Bad", "takes_value": false, "scope": "run", "description": "اسم غير صالح"},
+            {"name": "--strict", "takes_value": false, "scope": "run", "description": "مكرر"},
+            {"name": "--future", "takes_value": false, "scope": "something-new", "description": "نطاق لا يعرفه المحرر"}
+        ]}"#).unwrap();
+        let all = options_from_json(&listing).unwrap();
+        let of = |scope: &str| all.iter().filter(|o| o.scope == scope).map(|o| o.flag.as_str()).collect::<Vec<_>>();
+        assert_eq!(of("run"), ["--strict", "--debug-mem", "--emit-ir"]);
+        assert_eq!(of("build"), ["-O", "--static", "--target"]);
+        let option = |flag: &str| all.iter().find(|o| o.flag == flag).unwrap();
+        assert_eq!(option("--strict").description, "كل تحذير خطأ");
+        assert!(option("--debug-mem").dev_only && !option("--strict").dev_only);
+        assert!(option("--target").takes_value && !option("--emit-ir").takes_value && !option("-O").takes_value);
+        // السلوك نفسه كما مع نص المساعدة: خيار بناء لا يُمرَّر عند التشغيل، وخيار التطوير لا يدخل البناء
+        let mut settings = Settings::default();
+        settings.run_flags.insert("--static".into(), true);
+        settings.run_flags.insert("--strict".into(), true);
+        assert_eq!(effective_flags(&settings, &all), ["--strict", "--debug-mem"]);
+        assert_eq!(build_run_flags(&settings, &all), ["--strict"]);
+        // خرج ليس بالشكل المعلن: None ليرجع المحرر إلى نص المساعدة
+        for bad in [r#"{}"#, r#"{"options": 3}"#, r#"{"options": [{"scope": "run"}]}"#, r#"[]"#] {
+            assert!(options_from_json(&serde_json::from_str(bad).unwrap()).is_none(), "{bad}");
+        }
+        assert!(options_from_json(&serde_json::from_str(r#"{"options": []}"#).unwrap()).unwrap().is_empty());
     }
 
     #[test]

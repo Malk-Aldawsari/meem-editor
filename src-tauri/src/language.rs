@@ -148,10 +148,21 @@ fn overlays(project: &Path, buffers: &[Buffer]) -> Result<Overlays, String> {
     Ok(Overlays { _dir: Some(dir), args })
 }
 
+/// سطر الخطأ من خرج نصي للمجمّع (خطأ استعمال أو خطأ ملف، على stderr منذ 0.5.2 وعلى stdout قبله): أول سطر يبدأ
+/// بـ «خطأ» أو «[خطأ»، لا سطر «للمساعدة» أو «تلميح» الذي يليه؛ وإلا آخر سطر.
+fn failure_line(text: &str) -> &str {
+    let lines = || text.lines().map(str::trim).filter(|l| !l.is_empty());
+    lines()
+        .find(|l| l.starts_with("خطأ") || l.starts_with("[خطأ"))
+        .or_else(|| lines().last())
+        .unwrap_or("المجمّع لم يُرجع نتيجة")
+}
+
+/// JSON الأدوات يُقرأ من stdout وحده؛ إن لم يكن JSON فالرسالة من النص على stdout و stderr معاً.
 fn parse_json(output: &std::process::Output, what: &str) -> Result<Value, String> {
     serde_json::from_slice::<Value>(&output.stdout).map_err(|_| {
-        let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-        format!("{what}: {}", text.trim().lines().last().unwrap_or("المجمّع لم يُرجع نتيجة").trim())
+        let text = format!("{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        format!("{what}: {}", failure_line(&text))
     })
 }
 
@@ -174,25 +185,64 @@ fn compiler_stamp(meem: &Meem) -> Option<String> {
     Some(format!("{}|{nanos}", meem.program))
 }
 
-/// خيارات التشغيل التي يعلن عنها المجمّع الحالي في مساعدته (meem --help). لا قائمة ثابتة في المحرر:
-/// خيار جديد في المجمّع يظهر دون تعديل المحرر. (نص المساعدة ليس من عقد الأدوات؛ انظر README.)
-pub fn discover_options(meem: &Meem) -> Result<Vec<CompilerOption>, String> {
-    static CACHE: Mutex<Option<(String, Vec<CompilerOption>)>> = Mutex::new(None);
-    let stamp = compiler_stamp(meem);
-    if let (Some(stamp), Some((cached, options))) = (&stamp, CACHE.lock().unwrap().as_ref()) {
-        if cached == stamp {
-            return Ok(options.clone());
+/// ما يعلنه المجمّع الحالي: ميزاته (features في وصف اللغة) وخياراته، ومن أين أُخذت الخيارات.
+#[derive(Clone, Debug)]
+pub struct Discovered {
+    pub options: Vec<CompilerOption>,
+    pub features: Vec<String>,
+    /// "list-options" (meem --list-options --json) أو "help" (محلل نص meem --help، لمجمّع لا يعلن الميزة).
+    pub source: &'static str,
+}
+
+impl Discovered {
+    pub fn has(&self, feature: &str) -> bool {
+        self.features.iter().any(|f| f == feature)
+    }
+}
+
+fn features_of(meem: &Meem) -> Vec<String> {
+    let Ok(cmd) = compiler_command(meem, &["--list-keywords", "--json"]) else { return Vec::new() };
+    let Ok(output) = run_compiler(cmd, None) else { return Vec::new() };
+    let Ok(info) = serde_json::from_slice::<Value>(&output.stdout) else { return Vec::new() };
+    info.get("features")
+        .and_then(Value::as_array)
+        .map(|list| list.iter().filter_map(|f| f.as_str().map(str::to_string)).collect())
+        .unwrap_or_default()
+}
+
+/// خيارات المجمّع الحالي وميزاته، بلا ذاكرة مؤقتة. لا قائمة ثابتة في المحرر: خيار جديد في المجمّع يظهر دون تعديل
+/// المحرر. المصدر `--list-options --json` (من عقد الأدوات) حين يعلن المجمّع الميزة list-options؛ وإلا، أو إن لم يكن
+/// خرجه بالشكل المعلن، محلل نص `--help` (وهو ليس من العقد؛ انظر README).
+pub fn discover_fresh(meem: &Meem) -> Result<Discovered, String> {
+    let features = features_of(meem);
+    if features.iter().any(|f| f == "list-options") {
+        let output = run_compiler(compiler_command(meem, &["--list-options", "--json"])?, None)?;
+        let listed = serde_json::from_slice::<Value>(&output.stdout).ok().and_then(|v| options::options_from_json(&v));
+        if let Some(options) = listed {
+            return Ok(Discovered { options, features, source: "list-options" });
         }
     }
     let output = run_compiler(compiler_command(meem, &["--help"])?, None)?;
     let mut usage = String::from_utf8_lossy(&output.stdout).to_string();
     usage.push('\n');
     usage.push_str(&String::from_utf8_lossy(&output.stderr));
-    let options = options::parse_options(&usage);
-    if let Some(stamp) = stamp {
-        *CACHE.lock().unwrap() = Some((stamp, options.clone()));
+    Ok(Discovered { options: options::parse_options(&usage), features, source: "help" })
+}
+
+/// كـ discover_fresh، محفوظاً ما دام منفِّذ المجمّع لم يتغيّر.
+pub fn discover(meem: &Meem) -> Result<Discovered, String> {
+    static CACHE: Mutex<Option<(String, Discovered)>> = Mutex::new(None);
+    let stamp = compiler_stamp(meem);
+    if let (Some(stamp), Some((cached, found))) = (&stamp, CACHE.lock().unwrap().as_ref()) {
+        if cached == stamp {
+            return Ok(found.clone());
+        }
     }
-    Ok(options)
+    let found = discover_fresh(meem)?;
+    if let Some(stamp) = stamp {
+        *CACHE.lock().unwrap() = Some((stamp, found.clone()));
+    }
+    Ok(found)
 }
 
 #[derive(Serialize)]
@@ -212,7 +262,7 @@ pub async fn run_command(state: State<'_, AppState>, name: String) -> Result<Run
     validate_name(&name)?;
     let settings = state.settings.lock().unwrap().clone();
     let meem = state.compiler.wait()?;
-    let mut args = options::effective_flags(&settings, &discover_options(&state.compiler.wait()?)?);
+    let mut args = options::effective_flags(&settings, &discover(&meem)?.options);
     args.extend(options::extra_args(&settings)?);
     Ok(RunCommand { command: "meem".into(), program: meem.program, dir: meem.dir.to_string_lossy().to_string(), args })
 }
@@ -225,33 +275,50 @@ pub struct RunOptions {
     pub build_options: Vec<CompilerOption>,
     /// ما سيُمرَّر عند التشغيل بالإعدادات الحالية.
     pub effective: Vec<String>,
+    /// وصف خيار «محسّن» (‎-O‎) إن أعلن المجمّع الميزة build-opt، وإلا null فلا يُعرض.
+    pub optimize: Option<String>,
+    /// مصدر الخيارات: "list-options" أو "help".
+    pub source: &'static str,
 }
 
 #[tauri::command]
 pub async fn compiler_options(state: State<'_, AppState>) -> Result<RunOptions, String> {
     let settings = state.settings.lock().unwrap().clone();
-    let all = discover_options(&state.compiler.wait()?)?;
-    let effective = options::effective_flags(&settings, &all);
-    let (build, options): (Vec<_>, Vec<_>) = all.into_iter().partition(|o| o.scope == "build");
-    Ok(RunOptions { options, build_options: build.into_iter().filter(|o| !o.takes_value).collect(), effective })
+    let found = discover(&state.compiler.wait()?)?;
+    let effective = options::effective_flags(&settings, &found.options);
+    let optimize = found.has(options::OPTIMIZE_FEATURE).then(|| {
+        let listed = found.options.iter().find(|o| o.scope == "build" && o.flag == options::OPTIMIZE);
+        listed.map(|o| o.description.clone()).unwrap_or_default()
+    });
+    let source = found.source;
+    let (build, options): (Vec<_>, Vec<_>) = found.options.into_iter().partition(|o| o.scope == "build");
+    let build_options = build.into_iter().filter(|o| !o.takes_value && o.flag != options::OPTIMIZE).collect();
+    Ok(RunOptions { options, build_options, effective, optimize, source })
 }
 
 /// وسائط «meem build» لملف من المشروع. output: مسار الناتج الكامل (None = بجوار المصدر باسمه بلا امتداد).
-/// flags: خيارات بناء اختارها المستخدم، ولا يُقبل منها إلا ما يعلنه المجمّع بلا قيمة.
+/// flags: خيارات بناء اختارها المستخدم، ولا يُقبل منها إلا ما يعلنه المجمّع بلا قيمة؛ و«محسّن» (‎-O‎) يُقبل حين
+/// يعلن المجمّع الميزة build-opt وحدها.
 pub fn build_args(
     name: &str,
     output: Option<&Path>,
     flags: &[String],
     settings: &Settings,
-    supported: &[CompilerOption],
+    found: &Discovered,
 ) -> Result<Vec<String>, String> {
+    let supported = &found.options;
     let mut args = vec!["build".to_string(), name.to_string()];
     if let Some(output) = output {
         args.push("-o".into());
         args.push(output.to_string_lossy().to_string());
     }
     for flag in flags {
-        if !supported.iter().any(|o| o.scope == "build" && !o.takes_value && o.flag == *flag) {
+        let declared = if flag == options::OPTIMIZE {
+            found.has(options::OPTIMIZE_FEATURE)
+        } else {
+            supported.iter().any(|o| o.scope == "build" && !o.takes_value && o.flag == *flag)
+        };
+        if !declared {
             return Err(format!("خيار البناء '{flag}' لا يعلنه المجمّع الحالي"));
         }
         args.push(flag.clone());
@@ -298,7 +365,7 @@ pub async fn build_program(
         Some(o) => Some(build_output(&project, &name, o)?),
         None => None,
     };
-    let args = build_args(&name, target.as_deref(), &flags.unwrap_or_default(), &settings, &discover_options(&meem)?)?;
+    let args = build_args(&name, target.as_deref(), &flags.unwrap_or_default(), &settings, &discover(&meem)?)?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let mut cmd = compiler_command(&meem, &args)?;
     cmd.current_dir(&project);
@@ -332,7 +399,7 @@ pub async fn check_code(
     args.extend(overlay.args.iter().map(String::as_str));
     // الفحص يطابق التشغيل: مع --strict تظهر التحذيرات أخطاءً في المحرر كما ستمنع التنفيذ
     let strict = settings.run_flags.get("--strict").copied().unwrap_or(false)
-        && discover_options(&state.compiler.wait()?).map(|o| o.iter().any(|x| x.flag == "--strict")).unwrap_or(false);
+        && discover(&state.compiler.wait()?).map(|found| found.options.iter().any(|x| x.flag == "--strict")).unwrap_or(false);
     if strict {
         args.push("--strict");
     }
@@ -494,6 +561,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_failed_command_reports_the_error_line_from_either_stream() {
+        use std::process::{ExitStatus, Output};
+        let output = |stdout: &str, stderr: &str| Output {
+            status: ExitStatus::default(),
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: stderr.as_bytes().to_vec(),
+        };
+        // خطأ استعمال على stderr (0.5.2) أو على stdout (قبله): الرسالة سطر الخطأ، لا سطر «للمساعدة»
+        let usage = "خطأ: خيار غير معروف: --bogus\nللمساعدة:  meem --help\n";
+        for out in [output("", usage), output(usage, "")] {
+            assert_eq!(parse_json(&out, "تعذّر الفحص").unwrap_err(), "تعذّر الفحص: خطأ: خيار غير معروف: --bogus");
+        }
+        // ملف ليس UTF-8: سطر الخطأ لا سطر التلميح
+        let file = "\n[خطأ في الملف] سطر 1 - الملف س.م ليس بترميز UTF-8 (بايت غير صالح 0xff عند الموضع 10)\n  تلميح: احفظ الملف بترميز UTF-8\n";
+        assert!(parse_json(&output("", file), "تعذّر البناء").unwrap_err().starts_with("تعذّر البناء: [خطأ في الملف] سطر 1"));
+        // نص بلا سطر خطأ: آخر سطر؛ ولا شيء: رسالة ثابتة
+        assert_eq!(parse_json(&output("أول\n", "أخير\n"), "س").unwrap_err(), "س: أخير");
+        assert_eq!(parse_json(&output("", ""), "س").unwrap_err(), "س: المجمّع لم يُرجع نتيجة");
+        // JSON على stdout يُقبل ولو طُبع تحذير على stderr
+        assert_eq!(parse_json(&output("{\"ok\": true}", "تحذير\n"), "س").unwrap()["ok"], true);
+    }
+
+    #[test]
     fn unsaved_buffers_become_overlay_arguments_outside_the_project() {
         let project = std::env::temp_dir().join(format!("mce-project-{}", std::process::id()));
         let buffers = vec![
@@ -517,9 +607,69 @@ mod tests {
         assert!(overlays(&project, &[Buffer { name: "../خارج.م".into(), content: String::new() }]).is_err());
     }
 
+    /// مجمّع زائف: يجيب عن --list-keywords بالميزات المعطاة، وعن --list-options و--help بما يُعطى، ويسجّل ما طُلب منه.
+    #[cfg(unix)]
+    fn fake_compiler(tag: &str, features: &str, listing: &str) -> (Meem, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("mce-options-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("listing.json"), listing).unwrap();
+        let help = "خيارات التشغيل:\n  --strict   من المساعدة\n  --debug-mem   ذاكرة\nخيارات البناء:\n  -O   تحسين\n  --static   ساكن\n";
+        std::fs::write(dir.join("help.txt"), help).unwrap();
+        let body = format!(
+            "#!/bin/sh\nhere=\"$(dirname \"$0\")\"\necho \"$1\" >> \"$here/calls.log\"\ncase \"$1\" in\n  --list-keywords) echo '{{\"features\": [{features}]}}' ;;\n  --list-options) cat \"$here/listing.json\" ;;\n  --help) cat \"$here/help.txt\" ;;\nesac\n"
+        );
+        let program = dir.join("meem");
+        std::fs::write(&program, body).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (Meem { program: program.to_string_lossy().to_string(), source: "custom", dir: dir.clone() }, dir)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn options_come_from_list_options_when_declared_and_from_help_otherwise() {
+        let listing = r#"{"version": 1, "contract": 1, "options": [
+            {"name": "--strict", "takes_value": false, "value_optional": false, "scope": "run", "description": "من القائمة"},
+            {"name": "--new-run", "takes_value": false, "value_optional": false, "scope": "run", "description": "جديد"},
+            {"name": "-O", "takes_value": false, "value_optional": false, "scope": "build", "description": "تحسين أقوى"},
+            {"name": "--static", "takes_value": false, "value_optional": false, "scope": "build", "description": "ساكن"}]}"#;
+        let flags = |found: &Discovered| found.options.iter().map(|o| format!("{}:{}", o.scope, o.flag)).collect::<Vec<_>>();
+        let calls = |dir: &Path| std::fs::read_to_string(dir.join("calls.log")).unwrap().lines().map(str::to_string).collect::<Vec<_>>();
+
+        // 1) المجمّع يعلن list-options: الخيارات من JSON، ولا يُطلب نص المساعدة
+        let (meem, dir) = fake_compiler("json", r#""build", "build-opt", "list-options""#, listing);
+        let found = discover_fresh(&meem).unwrap();
+        assert_eq!(found.source, "list-options");
+        assert_eq!(flags(&found), ["run:--strict", "run:--new-run", "build:-O", "build:--static"]);
+        assert_eq!(found.options[0].description, "من القائمة");
+        assert!(found.has("build-opt"));
+        assert_eq!(calls(&dir), ["--list-keywords", "--list-options"]);
+        let _ = std::fs::remove_dir_all(dir);
+
+        // 2) لا يعلن الميزة: محلل نص المساعدة، ولا يُطلب --list-options (والمحلل لا يرى -O)
+        let (meem, dir) = fake_compiler("help", r#""build""#, listing);
+        let found = discover_fresh(&meem).unwrap();
+        assert_eq!(found.source, "help");
+        assert_eq!(flags(&found), ["run:--strict", "run:--debug-mem", "build:--static"]);
+        assert_eq!(found.options[0].description, "من المساعدة");
+        assert!(!found.has("build-opt") && !found.has("list-options"));
+        assert_eq!(calls(&dir), ["--list-keywords", "--help"]);
+        let _ = std::fs::remove_dir_all(dir);
+
+        // 3) يعلن الميزة وخرجه ليس بالشكل المعلن: رجوع إلى نص المساعدة
+        let (meem, dir) = fake_compiler("broken", r#""list-options""#, "ليس JSON");
+        let found = discover_fresh(&meem).unwrap();
+        assert_eq!(found.source, "help");
+        assert_eq!(flags(&found), ["run:--strict", "run:--debug-mem", "build:--static"]);
+        assert_eq!(calls(&dir), ["--list-keywords", "--list-options", "--help"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn build_arguments_and_output_stay_inside_the_project() {
-        let supported = options::parse_options("خيارات التشغيل:\n  --strict   خطأ\n  --debug-mem   ذاكرة\nخيارات البناء:\n  --static   ساكن\n  --target هدف   هدف\n");
+        let options = options::parse_options("خيارات التشغيل:\n  --strict   خطأ\n  --debug-mem   ذاكرة\nخيارات البناء:\n  --static   ساكن\n  --target هدف   هدف\n");
+        let supported = Discovered { options, features: vec!["build".into()], source: "help" };
         let mut settings = Settings::default();
         let args = |output: Option<&Path>, flags: &[&str], settings: &Settings| {
             build_args("ادوات/س.م", output, &flags.iter().map(|f| f.to_string()).collect::<Vec<_>>(), settings, &supported)
@@ -535,6 +685,13 @@ mod tests {
         assert!(args(None, &["--target"], &settings).is_err(), "خيار يأخذ قيمة");
         assert!(args(None, &["--strict"], &settings).is_err(), "خيار تشغيل ليس خيار بناء");
         assert!(args(None, &["-o"], &settings).is_err());
+        // «محسّن»: يُرفض ما لم يعلن المجمّع الميزة build-opt، ويُمرَّر -O حين يعلنها
+        assert!(args(None, &["-O"], &settings).unwrap_err().contains("-O"));
+        let optimizing = Discovered { features: vec!["build".into(), "build-opt".into()], ..supported.clone() };
+        assert_eq!(
+            build_args("س.م", None, &["-O".to_string(), "--static".to_string()], &settings, &optimizing).unwrap(),
+            ["build", "س.م", "-O", "--static", "--strict", "--json"]
+        );
 
         let dir = std::env::temp_dir().join(format!("mce-build-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

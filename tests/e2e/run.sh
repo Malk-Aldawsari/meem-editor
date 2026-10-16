@@ -23,7 +23,7 @@ unset XAUTHORITY WAYLAND_DISPLAY
 export GDK_BACKEND=x11
 # الخادم الافتراضي بلا تسريع رسوميات: تصيير برمجي، وإلا بقيت نافذة WebKit فارغة
 export LIBGL_ALWAYS_SOFTWARE=1
-MODE=full; if [ "$1" = "--no-meem" ]; then MODE=nomeem; shift; elif [ "$1" = "--rtl" ]; then MODE=rtl; shift; elif [ "$1" = "--explorer" ]; then MODE=explorer; shift; elif [ "$1" = "--bundle" ]; then MODE=bundle; shift; elif [ "$1" = "--problems" ]; then MODE=problems; shift; elif [ "$1" = "--terminal" ]; then MODE=terminal; shift; elif [ "$1" = "--build" ]; then MODE=build; shift; elif [ "$1" = "--bidi" ]; then MODE=bidi; shift; fi
+MODE=full; if [ "$1" = "--no-meem" ]; then MODE=nomeem; shift; elif [ "$1" = "--rtl" ]; then MODE=rtl; shift; elif [ "$1" = "--explorer" ]; then MODE=explorer; shift; elif [ "$1" = "--bundle" ]; then MODE=bundle; shift; elif [ "$1" = "--problems" ]; then MODE=problems; shift; elif [ "$1" = "--terminal" ]; then MODE=terminal; shift; elif [ "$1" = "--build" ]; then MODE=build; shift; elif [ "$1" = "--bidi" ]; then MODE=bidi; shift; elif [ "$1" = "--stdlib" ]; then MODE=stdlib; shift; fi
 W="${1:-$(mktemp -d)}"
 # مجلد العمل يُفرَّغ قبل كل تشغيل: لا نقبل إلا مجلداً أنشأه هذا السكربت (فيه العلامة) أو مجلداً بلا proj
 if [ -e "$W/proj" ] && [ ! -e "$W/.mce-e2e" ]; then
@@ -47,6 +47,8 @@ printf 'اطبع(غير_معرف)\n' > خطأ_كود.م
 printf '# ملف ا\nاطبع("ا")\n' > ا.م
 printf '# ملف ب\nاطبع("ب")\n' > ب.م
 printf 'اطبع("نسخة 1")\n' > خارجي.م
+# وحدة ليست بترميز UTF-8 وملف يستوردها (المجمّع يبلّغ عند سطر الاستيراد)
+mkdir -p ترميز && printf '\377\376 ليس نصا' > ترميز/مكسور.م && printf 'استورد مكسور\nاطبع(1)\n' > ترميز/يستورد.م
 rm -rf "$W"/cfg/* "$W"/shots/*.png "$W/e2e.log"
 printf '{}' > "$W/cfg/settings.json"
 
@@ -67,14 +69,19 @@ printf '#!/bin/sh\ncase "$1" in --version) exec "%s/meem" "$@";; --self-test) ec
 # مجمّع مخصص يعلن دعم البناء (features) فوق الحزمة نفسها: لاختبار أمر «بناء» قبل أن يعلنه المجمّع
 mkdir -p "$W/withbuild"
 printf '#!/bin/sh\ncase " $* " in *" --list-keywords "*) "%s/meem" "$@" | sed \047s/"features": \\[/"features": ["build", /\047 ;; *) exec "%s/meem" "$@" ;; esac\n' "$BUNDLE" "$BUNDLE" > "$W/withbuild/meem"
-chmod +x "$W/slow/meem" "$W/broken/meem" "$W/withbuild/meem"
+# مجمّع مخصص يسجّل وسائط كل استدعاء في ملف مخفي بالمشروع (ليتحقق الاختبار من الأمر المنفَّذ فعلاً) ثم ينفّذ المضمَّن،
+# وآخر كمجمّع أقدم: لا يعلن الميزتين build-opt و list-options ويرفض --list-options (فيُستعمل محلل نص --help)
+mkdir -p "$W/logged" "$W/old"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/proj/.meem-calls.log"\nexec "%s/meem" "$@"\n' "$W" "$BUNDLE" > "$W/logged/meem"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/proj/.meem-calls.log"\ncase " $* " in\n  *" --list-options "*) echo "خطأ: خيار غير معروف: --list-options" >&2; exit 1 ;;\n  *" --list-keywords "*) "%s/meem" "$@" | sed -e \047s/"build-opt"/"x-build-opt"/\047 -e \047s/"list-options"/"x-list-options"/\047 ;;\n  *) exec "%s/meem" "$@" ;;\nesac\n' "$W" "$BUNDLE" "$BUNDLE" > "$W/old/meem"
+chmod +x "$W/slow/meem" "$W/broken/meem" "$W/withbuild/meem" "$W/logged/meem" "$W/old/meem"
 # مجمّع زائف بعقد أحدث مما يدعمه المحرر (لحالة عدم التوافق)
 mkdir -p "$W/fake" && printf '#!/bin/sh\necho \047{"name": "meem", "version": "9.9.9", "contract": 99, "language_info": 9, "check_json": 9, "python": "3", "llvmlite": "1"}\047\n' > "$W/fake/meem" && chmod +x "$W/fake/meem"
 printf 'قبل-الاختبار' | xclip -i -selection clipboard 2>/dev/null
 
 cd "$EDITOR_ROOT" || exit 1
 ("$HERE/orchestrate.sh" "$W" > /dev/null 2>&1 &)
-VITE_E2E_ZSH="${MCE_E2E_ZSH:-}" MCE_TRASH_DIR="$W/trash" MCE_CONFIG_DIR="$W/cfg" MCE_E2E_LOG="$W/e2e.log" VITE_E2E=1 VITE_E2E_PROJECT="$W/proj" VITE_E2E_MODE="$MODE" VITE_E2E_FAKE_MEEM="$W/fake/meem" VITE_E2E_BUNDLE="$BUNDLE" VITE_E2E_SLOW_MEEM="$W/slow/meem" VITE_E2E_BROKEN_MEEM="$W/broken/meem" VITE_E2E_BUILD_MEEM="$W/withbuild/meem" \
+VITE_E2E_ZSH="${MCE_E2E_ZSH:-}" MCE_TRASH_DIR="$W/trash" MCE_CONFIG_DIR="$W/cfg" MCE_E2E_LOG="$W/e2e.log" VITE_E2E=1 VITE_E2E_PROJECT="$W/proj" VITE_E2E_MODE="$MODE" VITE_E2E_FAKE_MEEM="$W/fake/meem" VITE_E2E_BUNDLE="$BUNDLE" VITE_E2E_SLOW_MEEM="$W/slow/meem" VITE_E2E_BROKEN_MEEM="$W/broken/meem" VITE_E2E_BUILD_MEEM="$W/withbuild/meem" VITE_E2E_LOGGED_MEEM="$W/logged/meem" VITE_E2E_OLD_MEEM="$W/old/meem" \
   timeout 1300 npm run tauri dev > "$W/tauri.log" 2>&1
 echo "tauri dev exit=$?  (مجلد العمل: $W)"
 sleep 5
