@@ -500,6 +500,13 @@ mod tests {
         dir
     }
 
+    /// يحذف مجلدات temp() التي أنشأها الاختبار (لا يُترك شيء في ‎/tmp‎).
+    fn clean(tags: &[&str]) {
+        for tag in tags {
+            let _ = fs::remove_dir_all(std::env::temp_dir().join(format!("mce-compiler-test-{}-{tag}", std::process::id())));
+        }
+    }
+
     /// حزمة مضمَّنة موجودة في dir.
     fn at(dir: &Path) -> Bundled {
         Bundled { dir: Some(dir.to_path_buf()), origin: "resources", help: String::new() }
@@ -556,6 +563,7 @@ mod tests {
         let settings = Settings { meem_path: Some(custom.to_string_lossy().to_string()), ..Default::default() };
         assert_eq!(resolve(&settings, &none).unwrap().source, "custom");
         assert_eq!(resolve(&Settings::default(), &none).unwrap_err(), none.help);
+        clean(&["dev", "dev-env", "dev-home"]);
     }
 
     #[cfg(unix)]
@@ -594,6 +602,7 @@ mod tests {
         }
         assert!(error.contains("تثبيت المحرر تالف") && error.contains("غير موجود"), "{error}");
         assert!(resolve(&Settings::default(), &bundled_release(None)).unwrap_err().contains("تثبيت المحرر تالف"));
+        clean(&["bundle", "custom", "empty", "path"]);
     }
 
     #[test]
@@ -665,5 +674,6 @@ mod tests {
         // غياب المضمَّن
         let (meem, info) = inspect(&Settings::default(), &bundled_release(Some(temp("none"))));
         assert!(meem.is_none() && info.missing && info.error.unwrap().contains("غير موجود"));
+        clean(&["broken", "custom", "dead", "good", "noisy", "none", "other"]);
     }
 }

@@ -312,6 +312,13 @@ export const rtlTests: Test[] = [
     await waitFor("إيقاف وضع الفأرة", () => term().screen()?.mouse === "", 5000);
     await clear();
   }],
+
+  ["يميني: حذف المجلد المؤقت ‎/tmp/ميم الذي أنشأه «يميني 1»، والعودة إلى المشروع", async () => {
+    await showTerminal();
+    await send(KILL + `cd ${JSON.stringify(import.meta.env.VITE_E2E_PROJECT)} && rm -rf /tmp/ميم\r`);
+    await sleep(500);
+    await clear();
+  }],
 ];
 
 /** تشغيل هذه الحالات وحدها (tests/e2e/run.sh --rtl). */

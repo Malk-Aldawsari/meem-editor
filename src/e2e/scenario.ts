@@ -531,12 +531,12 @@ const languageTests: Test[] = [
 /** الوحدات القياسية والدوال الجديدة وأخطاء الترجمة الجديدة (المجمّع 0.5.2): كل ما يُعرض مأخوذ من المجمّع. */
 const stdlibTests: Test[] = [
   ["الوحدات والدوال الجديدة: التلوين والإكمال والتشخيص من المجمّع (نظام، ملفات، عشوائي، رياضيات، انتهى_الدخل)", async () => {
-    await openFile("وحدات_جديدة.م");
+    await openFile("وحدات_قياسية.م");
     const program = editorText();
     await waitProblems(0, 0, 20000);
     const imported = ["نظام", "ملفات", "عشوائي", "رياضيات"];
     // الوحدات كما يعلنها المجمّع (--list-modules): الأربع قياسية
-    const found = await invoke<{ modules: { name: string; origin: string }[] }>("available_modules", { name: "وحدات_جديدة.م" });
+    const found = await invoke<{ modules: { name: string; origin: string }[] }>("available_modules", { name: "وحدات_قياسية.م" });
     const standard = found.modules.filter((m) => m.origin === "standard").map((m) => m.name);
     for (const module of imported) check(standard.includes(module), `ليست وحدة قياسية عند المجمّع: ${module} (${standard})`);
     // التلوين: اسم الوحدة وحدة، والدالة المدمجة الجديدة مدمجة (من --list-keywords)
