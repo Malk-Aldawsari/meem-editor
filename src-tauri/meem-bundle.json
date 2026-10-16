@@ -1,7 +1,7 @@
 {
-  "version": "0.5.0",
+  "version": "0.5.2",
   "contract": 1,
-  "commit": "f0cfdce0530369335110813ead3e23257280b9dd",
+  "commit": "0403fd83b2eb4f702d5c17d37196aa64fee17305",
   "dirty": false,
-  "name": "meem-0.5.0-f0cfdce0-linux-x86_64"
+  "name": "meem-0.5.2-0403fd83-linux-x86_64"
 }
