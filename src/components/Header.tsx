@@ -16,11 +16,23 @@ interface HeaderProps {
   onRun: () => void;
   onStop: () => void;
   onSettings: () => void;
+  onAbout: () => void;
+  /** الإدخال الجاهز (ملف .in) للملف المعروض: فتح نافذته، وهل فيه محتوى. */
+  onPreset: () => void;
+  hasPreset: boolean;
+  /** هل المعروض ملف مصدري (.م)؟ وما الذي يشغّله زر التشغيل (الملف الرئيسي للمشروع إن عُيّن، وإلا المعروض). */
+  isSource: boolean;
+  runTarget: string | null;
+  /** أمر «بناء» (ملف تنفيذي مستقل): لا يظهر إلا إن أعلن المجمّع دعمه. */
+  canBuild: boolean;
+  onBuild: () => void;
+  terminalHidden: boolean;
+  onToggleTerminal: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   fileName, dirty, hasProject, isRunning, canFix, fixing, warnings, onFix,
-  onOpenFolder, onNewFile, onSave, onRun, onStop, onSettings,
+  onOpenFolder, onNewFile, onSave, onRun, onStop, onSettings, onAbout, onPreset, hasPreset, isSource, runTarget, canBuild, onBuild, terminalHidden, onToggleTerminal,
 }) => (
   <header className="app-header">
     <button className="btn" onClick={onOpenFolder} data-testid="open-folder">📂 فتح مجلد</button>
@@ -31,13 +43,22 @@ export const Header: React.FC<HeaderProps> = ({
     {isRunning ? (
       <button className="btn btn-stop" onClick={onStop} data-testid="stop">■ إيقاف</button>
     ) : (
-      <button className="btn btn-run" onClick={onRun} disabled={!fileName} data-testid="run">▶ تشغيل</button>
+      <button
+        className="btn btn-run" onClick={onRun} disabled={!runTarget} data-testid="run"
+        title={runTarget ? `يحفظ ثم يشغّل: ${runTarget}` : "افتح ملف .م أو عيّن ملفاً رئيسياً للمشروع"}
+      >▶ تشغيل</button>
+    )}
+    {canBuild && (
+      <button
+        className="btn btn-quiet" onClick={onBuild} disabled={!runTarget || isRunning} data-testid="build"
+        title={runTarget ? `يبني ملفاً تنفيذياً مستقلاً من: ${runTarget} (يعمل بلا ميم)` : "افتح ملف .م أو عيّن ملفاً رئيسياً للمشروع"}
+      >🔨 بناء</button>
     )}
     {canFix && (
       <button
         className={`btn ${warnings > 0 ? "btn-fix" : "btn-quiet"}`}
         onClick={onFix}
-        disabled={!fileName || fixing}
+        disabled={!isSource || fixing}
         title="يحوّل الصيغ القديمة إلى الجديدة في المحرر (المجمّع --fix على نسخة مؤقتة). لا يُكتب شيء على القرص، و Ctrl+Z يتراجع."
         data-testid="fix"
       >
@@ -55,6 +76,14 @@ export const Header: React.FC<HeaderProps> = ({
         "لا يوجد ملف محدد"
       )}
     </span>
+    <button className="btn btn-quiet" onClick={onPreset} disabled={!isSource} title="إدخال جاهز يُوجَّه إلى البرنامج عند التشغيل" data-testid="preset-toggle">
+      ⌨ إدخال جاهز{hasPreset ? " ●" : ""}
+    </button>
+    <button
+      className={`btn ${terminalHidden ? "" : "btn-quiet"}`} onClick={onToggleTerminal} disabled={!hasProject}
+      title="إظهار الطرفية أو إخفاؤها (Ctrl+`)" data-testid="toggle-terminal"
+    >{terminalHidden ? "⌨ إظهار الطرفية" : "⌨"}</button>
     <button className="btn btn-quiet" onClick={onSettings} title="الإعدادات" data-testid="settings">⚙</button>
+    <button className="btn btn-quiet" onClick={onAbout} title="حول المحرر: الإصدارات ورخص المكوّنات" data-testid="about">ℹ</button>
   </header>
 );

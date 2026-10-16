@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Text } from "@codemirror/state";
-import { parseTextDiagnostics, positionOf, toEditorDiagnostics } from "../src/language/diagnostics";
-import { check, compiler } from "./helpers";
+import { positionOf, toEditorDiagnostics } from "../src/language/diagnostics";
+import { check } from "./helpers";
 
 /** العلامات كما تظهر في المحرر: «النص المعلَّم | الشدة | أول سطر من الرسالة». */
 function marks(source: string, extra: string[] = []) {
@@ -20,11 +20,11 @@ function marks(source: string, extra: string[] = []) {
 test("العمود لا ينزاح مع التشكيل والأحرف خارج المستوى الأساسي", () => {
   // قبل الخطأ: تشكيل (كل حركة حرف مستقل عند المجمّع) ووجه تعبيري (وحدتا UTF-16 في المحرر، حرف واحد عند المجمّع)
   const cases: [string, string][] = [
-    ['نَصٌّ = "مَرْحَبًا 😀 بِكُمْ" .. غير_معرف', "غير_معرف"],
-    ['س = "😀😀😀" .. "𝒳" .. مجهول', "مجهول"],
+    ['نَصٌّ = "مَرْحَبًا 😀 بِكُمْ" + غير_معرف', "غير_معرف"],
+    ['س = "😀😀😀" + "𝒳" + مجهول', "مجهول"],
     ["اطبع(عَدَدٌ)", "عَدَدٌ"],
     ['اطبع("ـــ ﷺ ‏ ‎", ناقص)', "ناقص"],
-    ['حرّك = 1\nس = "😀" .. (حرّك + "مَدّ")', "+"],
+    ['حرّك = 1\nس = "😀" + (حرّك + "مَدّ")', "+"],
   ];
   for (const [source, expected] of cases) {
     const got = marks(source);
@@ -53,7 +53,9 @@ test("التحذيرات تقع على موضعها وتُميَّز عن الأ
   assert.deepEqual(at(5).map((m) => [m.text, m.severity]), [["جديد", "warning"]]);
   assert.equal(at(6)[0].severity, "warning");
   assert.deepEqual(at(8).map((m) => [m.text, m.severity]), [["غير_معرف", "error"]]);
-  assert.ok(got.every((m) => m.message.startsWith(m.severity === "warning" ? "[تحذير" : "[خطأ")));
+  // التحذير عن صيغة قديمة يحمل وسم «صيغة مهجورة» (حقل deprecated في الحزم الحديثة)، وغيره «تحذير»
+  assert.ok(got.every((m) => (m.severity === "warning" ? /^\[(تحذير|صيغة مهجورة) /.test(m.message) : m.message.startsWith("[خطأ"))));
+  assert.ok(at(5)[0].message.startsWith("[تحذير"), "تحذير عادي لا يوسم مهجوراً");
   // مع --strict يصير كل تحذير خطأ في الموضع نفسه
   const strict = marks(source, ["--strict"]);
   assert.ok(strict.length >= got.length && strict.every((m) => m.severity === "error"));
@@ -90,13 +92,19 @@ test("شدة لا يعرفها المحرر تُعرض ملاحظة، وموضع
   assert.deepEqual(got.map((m) => [m.from, m.to, m.severity]), [[0, 1, "info"], [0, 0, "error"], [7, 7, "warning"]]);
 });
 
-test("التحليل النصي الاحتياطي يقرأ رسائل المجمّع النصية الحالية", () => {
-  const source = 'نَصٌّ = "😀" .. غير_معرف\nجديد(1)\n';
-  const text = compiler(["--check", "--stdin", "اختبار.م"], source);
-  const parsed = parseTextDiagnostics(text.stdout + "\n" + text.stderr);
-  const json = check(source).diagnostics;
-  assert.deepEqual(
-    parsed.map((d) => [d.severity, d.line, d.column, d.length, d.message]),
-    json.map((d) => [d.severity, d.line, d.column, d.length, d.message]),
-  );
+test("الصيغة المهجورة (حقل deprecated): تحذير يحمل معرّف الصيغة، وعلامته في المحرر مميّزة", () => {
+  const source = 'س = "ا" .. "ب"\nاطبع(س)\n';
+  const result = check(source);
+  // المجمّع الذي حذف «..» نهائياً يعطي خطأ لا تحذير إهمال: يسقط هذا الفحص وحده
+  const old = result.diagnostics.find((d) => d.deprecated);
+  if (!old) return;
+  assert.equal(old.severity, "warning");
+  assert.equal(old.deprecated, "concat-dots");
+  assert.ok((old.notes ?? []).some((n) => n.includes("صيغة مهجورة")), JSON.stringify(old.notes));
+  const [mark] = toEditorDiagnostics(Text.of(source.split("\n")), [old]);
+  assert.equal(mark.markClass, "cm-lint-deprecated");
+  assert.ok(mark.message.startsWith("[صيغة مهجورة "), mark.message);
+  assert.equal(source.slice(mark.from, mark.to), "..");
+  // البديل لا تحذير عليه
+  assert.equal(check('س = "ا" + "ب"\nاطبع(س, نص(5))\n').diagnostics.length, 0);
 });

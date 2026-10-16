@@ -18,17 +18,12 @@ function shortPath(path: string, parts: number): string {
   return pieces.length <= parts ? path : "…/" + pieces.slice(-parts).join("/");
 }
 
-const SOURCE_LABEL: Record<string, string> = {
-  env: "بيئة .env",
-  path: "من PATH",
-  custom: "من الإعدادات",
-};
+const SOURCE_LABEL: Record<string, string> = { bundled: "المضمَّن", custom: "مخصص" };
 
 export const StatusBar: React.FC<StatusBarProps> = ({ projectDir, env, status, problems, mainFile, onToggleProblems }) => (
   <footer className="status-bar" data-testid="status-bar">
     <span className={`status-chip status-${status.kind}`} data-testid="run-status" data-kind={status.kind}>
       {status.label}
-      {status.code !== null && ` (رمز الخروج ${status.code})`}
     </span>
     <span className="status-item" title={projectDir ?? ""}>
       📂 <span dir="ltr">{projectDir ? shortPath(projectDir, 2) : "لم يُفتح مجلد"}</span>
@@ -42,14 +37,20 @@ export const StatusBar: React.FC<StatusBarProps> = ({ projectDir, env, status, p
     <span className="header-spacer" />
     {env === null ? (
       <span className="status-item">…</span>
+    ) : env.checking ? (
+      <span className="status-item" data-testid="env-info" data-ok="checking" title="الفحص الذاتي للمجمّع يجري في الخلفية؛ الفحص والتشغيل ينتظران نتيجته">
+        ⏳ يُفحص المجمّع…
+      </span>
     ) : env.error ? (
-      <span className="status-item status-env-error" data-testid="env-info" title={env.interpreter}>
-        ⚠ {env.error}
+      <span className="status-item status-env-error" data-testid="env-info" data-ok="false" title={env.error}>
+        ⚠ {env.missing
+          ? (env.source === "custom" ? "المجمّع المخصص غير موجود" : env.origin === "resources" ? "تالف: المجمّع المضمَّن غير موجود" : "لا حزمة مجمّع (نسخة تطوير): الأمر في الشريط أعلاه")
+          : env.error.split("\n")[0]}
       </span>
     ) : (
-      <span className="status-item" data-testid="env-info" title={env.interpreter}>
-        🐍 <span dir="ltr">{shortPath(env.interpreter, 3)}</span> ({SOURCE_LABEL[env.source] ?? env.source}) ·
-        Python {env.python_version} · llvmlite {env.llvmlite_version}
+      <span className="status-item" data-testid="env-info" data-ok="true" data-source={env.source} data-origin={env.origin} title={`${env.meem}\n${env.self_test}`}>
+        ✓ <span dir="ltr">meem {env.build || env.version}</span> ({SOURCE_LABEL[env.source] ?? env.source}) · سليم · عقد {env.contract} ·
+        Python {env.python} · llvmlite {env.llvmlite}
       </span>
     )}
   </footer>

@@ -3,91 +3,53 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Header } from "./components/Header";
 import { CodeEditor, CodeEditorHandle } from "./components/CodeEditor";
-import { Sidebar, SidebarItem } from "./components/Sidebar";
-import { Terminal } from "./components/Terminal";
+import { Tabs } from "./components/Tabs";
+import { Explorer, ExplorerHandle } from "./explorer/Explorer";
+import { TabsState, closeTab, isWithin, openTab, parentOf, remapPath } from "./explorer/tree";
 import { StatusBar } from "./components/StatusBar";
 import { Modal } from "./components/Modal";
 import {
-  CompilerOption, Doc, EnvInfo, ExitEvent, FileEntry, FixResult, LoadedFile, OutputBlock, OutputEvent, RunOptions, RunStarted,
-  RunStatus, SOURCE_EXT, SaveResult, Segment, SegmentKind, Settings, isDirty, validateFileName,
+  About, CompilerOption, Doc, EnvInfo, FileEntry, FixResult, LoadedFile, ProjectState, RunOptions, RunStatus, SOURCE_EXT, SaveResult, Settings,
+  isDirty,
 } from "./types";
 import { EMPTY_LANGUAGE, LanguageInfo, LanguageTables, buildTables } from "./language/info";
-import { CheckResult, CompilerDiagnostic, parseTextDiagnostics } from "./language/diagnostics";
-import { Problem, buildProblems, countProblems, dirOf, markersFor, mergeProblems, resolvePath } from "./language/problems";
-import { buildOutline } from "./language/outline";
+import { CheckResult, CompilerDiagnostic } from "./language/diagnostics";
+import { BuildInfo, BuildResult, OPTIMIZE_FLAG, defaultOutput, describeBuild, outputProblem, relativeOutput, runLine, supportsBuild } from "./language/build";
+import { Problem, buildProblems, countProblems, dirOf, markersFor, mergeProblems, projectName, resolvePath } from "./language/problems";
 import { ModuleCandidate, ModuleInfo, ModuleServices } from "./language/assist";
 import { ProblemsPanel } from "./components/ProblemsPanel";
-import { classifyExit, explainExit } from "./run/status";
+import { Notice } from "./components/Notice";
+import { DEFAULT_TERMINAL_FONT, DEFAULT_TERMINAL_FONT_SIZE, TerminalPanel, TerminalPanelHandle } from "./terminal/TerminalPanel";
+import { shellQuote } from "./terminal/keys";
+import { TERMINAL_HEIGHT, clampTerminalHeight } from "./terminal/layout";
 import "./styles/editor.css";
 
-const IDLE: RunStatus = { kind: "idle", label: "جاهز", code: null };
-const RUNNING: RunStatus = { kind: "running", label: "⏳ قيد التشغيل…", code: null };
-
-/** أقصى ما يُحتفظ به من نص المخرجات؛ الأقدم يُحذف كي لا تثقل الواجهة مع البرامج الغزيرة. */
-const MAX_OUTPUT_CHARS = 200_000;
-/** أقل فاصل بين تحديثين لعرض المخرجات (ms). */
-const FLUSH_INTERVAL_MS = 80;
+const IDLE: RunStatus = { kind: "idle", label: "جاهز" };
 
 /** مدة التوقف عن الكتابة قبل الفحص التلقائي (ms). */
 const CHECK_DELAY_MS = 1000;
 const NO_DIAGNOSTICS: CompilerDiagnostic[] = [];
 const NO_PROBLEMS: Problem[] = [];
 const EMPTY_TABLES = buildTables(EMPTY_LANGUAGE);
+const NO_TABS: TabsState = { tabs: [], preview: null };
+/** ارتفاع قائمة المشاكل الافتراضي (شريطها وثلاثة صفوف)، وحدّاه عند السحب. */
+const PROBLEMS_HEIGHT = 104;
+const PROBLEMS_MIN = 56;
+const NO_PROJECT_STATE: ProjectState = { main_file: null, expanded: [], show_hidden: false };
 
 /** ما يُنفَّذ بعد نجاح الحفظ. */
 type AfterSave = "nothing" | "run";
 
 type ModalState =
-  | { type: "new-file" }
+  | { type: "close-tab"; name: string }
   | { type: "conflict"; name: string; then: AfterSave }
   | { type: "exists"; name: string; then: AfterSave }
   | { type: "close" }
   | { type: "switch-project" }
-  | { type: "settings" };
-
-/** كتلة المخرجات تُغلق عند أول نهاية سطر بعد بلوغ هذا الحجم. */
-const BLOCK_CHARS = 2000;
-const BLOCK_HARD_LIMIT = 50_000;
-let nextBlockId = 1;
-
-/** يلحق مخرجات جديدة بقائمة الكتل؛ الكتل المغلقة تبقى بهويتها فلا يعيد React رسمها. */
-function appendOutput(prev: OutputBlock[], added: Segment[]): OutputBlock[] {
-  const out = prev.slice();
-  for (const seg of added) {
-    let text = seg.text;
-    while (text.length > 0) {
-      let last = out[out.length - 1];
-      if (!last || last.closed) {
-        last = { id: nextBlockId++, segs: [], chars: 0, closed: false };
-        out.push(last);
-      } else {
-        last = { ...last, segs: last.segs.slice() };
-        out[out.length - 1] = last;
-      }
-      let take = text;
-      if (last.chars + text.length >= BLOCK_CHARS) {
-        const newline = text.indexOf("\n", Math.max(0, BLOCK_CHARS - last.chars - 1));
-        if (newline >= 0) {
-          take = text.slice(0, newline + 1);
-          last.closed = true;
-        } else if (last.chars + text.length >= BLOCK_HARD_LIMIT) {
-          last.closed = true;       // سطر واحد طويل جداً
-        }
-      }
-      const tail = last.segs[last.segs.length - 1];
-      if (tail && tail.kind === seg.kind) last.segs[last.segs.length - 1] = { kind: seg.kind, text: tail.text + take };
-      else last.segs.push({ kind: seg.kind, text: take });
-      last.chars += take.length;
-      text = text.slice(take.length);
-    }
-  }
-  let total = out.reduce((n, b) => n + b.chars, 0);
-  while (total > MAX_OUTPUT_CHARS && out.length > 1) {
-    total -= out[0].chars;
-    out.shift();
-  }
-  return out;
-}
+  | { type: "settings" }
+  | { type: "about" }
+  | { type: "build"; target: string }
+  | { type: "preset" };
 
 export default function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -95,40 +57,58 @@ export default function App() {
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [docs, setDocs] = useState<Record<string, Doc>>({});
   const [active, setActive] = useState<string | null>(null);
-  const [output, setOutput] = useState<OutputBlock[]>([]);
+  /** تبويبات الملفات المفتوحة بترتيبها، وتبويب المعاينة منها (نقرة واحدة في الشجرة). */
+  const [tabs, setTabs] = useState<TabsState>(NO_TABS);
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  const explorerRef = useRef<ExplorerHandle>(null);
   const [status, setStatus] = useState<RunStatus>(IDLE);
-  const [stdinOpen, setStdinOpen] = useState(false);
   const [modal, setModal] = useState<ModalState | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [fixing, setFixing] = useState(false);
+  /** آخر ملف تنفيذي بُني بنجاح (يُعرض شريطه وفيه «تشغيل الناتج»). */
+  const [built, setBuilt] = useState<{ source: string; info: BuildInfo } | null>(null);
+  /** رسالة إعلامية (تقرير الإصلاح...) تُعرض في شريط محايد، لا شريط الخطأ. */
+  const [info, setInfo] = useState<string | null>(null);
+  const terminalRef = useRef<TerminalPanelHandle>(null);
+  /** لوحة الطرفية: ارتفاعها (يُسحب فاصلها)، مكبَّرة على كل المساحة، أو مخفية. الارتفاع والإخفاء يُحفظان. */
+  const [termHeight, setTermHeight] = useState(TERMINAL_HEIGHT);
+  const [termMaximized, setTermMaximized] = useState(false);
+  const [termHidden, setTermHidden] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const mainRef = useRef<HTMLDivElement>(null);
+  const termHiddenRef = useRef(termHidden);
+  termHiddenRef.current = termHidden;
   /** جداول اللغة من المجمّع (فارغة إلى أن يصل الوصف). */
   const [tables, setTables] = useState<LanguageTables>(EMPTY_TABLES);
   /** نتيجة آخر فحص، مع الملف الذي تخصه. */
   const [problems, setProblems] = useState<{ name: string; items: Problem[] } | null>(null);
   const [problemsOpen, setProblemsOpen] = useState(false);
+  /** قائمة المشاكل: ارتفاع صغير يُسحب، وتُطوى إلى شريطها. */
+  const [problemsHeight, setProblemsHeight] = useState(PROBLEMS_HEIGHT);
+  const [problemsCollapsed, setProblemsCollapsed] = useState(false);
   /** الملف الرئيسي: آخر ملف شُغّل. إن كان يستورد الملف المعروض فُحص معه، فتظهر أخطاء أحدهما في الآخر. */
   const [mainFile, setMainFile] = useState<string | null>(null);
+  const mainFileRef = useRef(mainFile);
+  mainFileRef.current = mainFile;
 
   // نسخ حديثة للقراءة داخل المعالجات غير المتزامنة
   const docsRef = useRef(docs);
   docsRef.current = docs;
   const activeRef = useRef(active);
   activeRef.current = active;
+  const filesRef = useRef(files);
+  filesRef.current = files;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
-  /** خيارات التشغيل التي يعلن عنها المجمّع الحالي (تُحدَّث مع معلومات البيئة). */
-  const runFlagsRef = useRef<string[]>([]);
+  const envRef = useRef(env);
+  envRef.current = env;
 
   const editorRef = useRef<CodeEditorHandle>(null);
   /** لقطة حالة المحرر (مع سجل التراجع) لكل ملف غير معروض حالياً. */
   const editorStates = useRef(new Map<string, unknown>());
-  const run = useRef({
-    lastDone: 0, sawWarning: false, pending: [] as Segment[], pendingChars: 0, timer: 0,
-    /** الملف الذي شُغّل آخر مرة ونص مخرجاته (لروابط «سطر N:M» وللتحليل النصي الاحتياطي). */
-    file: null as string | null, text: "",
-    /** خيارات المجمّع التي مُرّرت في هذا التشغيل. */
-    args: [] as string[],
-  });
+  /** التشغيل الجاري من زر التشغيل: الطرفية التي كُتب فيها الأمر، ومؤقّت متابعة انتهائه. */
+  const run = useRef({ terminal: null as number | null, timer: 0 });
   const checkSeq = useRef(0);
   /** ملف ← الملف الرئيسي الذي ظهر في فحصه تشخيص يخص ذلك الملف (ليُفحص معه حين يُفتح). */
   const contextOf = useRef(new Map<string, string>());
@@ -140,6 +120,14 @@ export default function App() {
 
   const isRunning = status.kind === "running";
   const activeDoc = active ? docs[active] : undefined;
+  /** حالة المشروع المحفوظة، وملفه الرئيسي المعيَّن (زر التشغيل يشغّله ولو كان المعروض ملفاً آخر). */
+  const projectState = (settings?.project_dir ? settings.projects?.[settings.project_dir] : undefined) ?? NO_PROJECT_STATE;
+  const pinnedMain = projectState.main_file ?? null;
+  const pinnedMainRef = useRef(pinnedMain);
+  pinnedMainRef.current = pinnedMain;
+  /** ما يُشغَّل بعد الحفظ (الملف الرئيسي، أو ملف اختير من الشجرة)، ومؤقّت تحديث قائمة المصادر بعد تغيّر القرص. */
+  const pendingRun = useRef<string | null>(null);
+  const filesTimer = useRef(0);
   const anyDirty = useMemo(() => Object.values(docs).some(isDirty), [docs]);
 
   const fail = (err: unknown) => setNotice(typeof err === "string" ? err : String((err as Error)?.message ?? err));
@@ -148,43 +136,26 @@ export default function App() {
     setDocs((prev) => (prev[name] ? { ...prev, [name]: { ...prev[name], ...patch } } : prev));
   }, []);
 
-  // ------------------------------------------------------------- المخرجات
-
-  const flushOutput = useCallback(() => {
-    const r = run.current;
-    window.clearTimeout(r.timer);
-    r.timer = 0;
-    if (r.pending.length === 0) return;
-    const added = r.pending;
-    r.pending = [];
-    r.pendingChars = 0;
-    setOutput((prev) => appendOutput(prev, added));
-  }, []);
-
-  const pushOutput = useCallback((kind: SegmentKind, text: string) => {
-    const r = run.current;
-    r.pending.push({ kind, text });
-    r.pendingChars += text.length;
-    // برنامج يطبع أسرع مما يُعرض: لا فائدة من رسم ما سيُحذف فوراً، نُبقي آخر ما وصل فقط
-    while (r.pendingChars > MAX_OUTPUT_CHARS && r.pending.length > 1) {
-      r.pendingChars -= r.pending.shift()!.text.length;
-    }
-    if (!r.timer) r.timer = window.setTimeout(flushOutput, FLUSH_INTERVAL_MS);
-  }, [flushOutput]);
-
   // ------------------------------------------------------- المشروع والبيئة
 
-  // وصف اللغة يُطلب من المجمّع مع معلومات البيئة: عند الإقلاع وعند تغيير المشروع أو المفسّر
-  const refreshEnv = useCallback(async () => {
-    setEnv(null);
-    try {
-      setEnv(await invoke<EnvInfo>("env_info"));
-    } catch (err) {
-      fail(err);
+  // وصف اللغة يُطلب من المجمّع حين ينجح فحصه. الفحص الذاتي يجري في الخلفية عند البدء وعند تغيير المجمّع
+  // المخصص؛ حالته تصل بحدث «compiler-status»، والواجهة لا تنتظره.
+  const envPoll = useRef(0);
+  const applyEnv = useCallback(async (found: EnvInfo) => {
+    setEnv(found);
+    window.clearTimeout(envPoll.current);
+    if (found.checking) {
+      // النتيجة تصل بحدث «compiler-status»؛ وإن فات الحدث (انتهى الفحص قبل اكتمال تسجيل المستمع) تُسأل الخلفية
+      // من جديد، فلا تبقى الواجهة على «يُفحص»
+      envPoll.current = window.setTimeout(() => {
+        invoke<EnvInfo>("env_info").then((next) => void applyEnvRef.current(next)).catch(() => undefined);
+      }, 700);
+      return;
     }
-    invoke<RunOptions>("compiler_options")
-      .then((r) => { runFlagsRef.current = r.options.map((o) => o.flag); })
-      .catch(() => { runFlagsRef.current = []; });
+    if (!found.ok) {
+      setTables(EMPTY_TABLES);          // بلا مجمّع سليم: تحرير نصي فقط، والرسالة في الشريط تشرح
+      return;
+    }
     try {
       setTables(buildTables(await invoke<LanguageInfo>("language_info")));
     } catch (err) {
@@ -192,6 +163,17 @@ export default function App() {
       fail(`تعذّر جلب وصف اللغة من المجمّع، فالتلوين والإكمال محدودان: ${err}`);
     }
   }, []);
+
+  const applyEnvRef = useRef(applyEnv);
+  applyEnvRef.current = applyEnv;
+
+  const refreshEnv = useCallback(async () => {
+    try {
+      await applyEnv(await invoke<EnvInfo>("env_info"));
+    } catch (err) {
+      fail(err);
+    }
+  }, [applyEnv]);
 
   const refreshFiles = useCallback(async () => {
     try {
@@ -204,19 +186,22 @@ export default function App() {
 
   const loadProject = useCallback(async (next: Settings) => {
     setSettings(next);
+    setTermHeight(next.terminal_height || TERMINAL_HEIGHT);
+    setTermHidden(Boolean(next.terminal_hidden));
     setDocs({});
     setActive(null);
+    tabsRef.current = NO_TABS;
+    setTabs(NO_TABS);
     editorStates.current.clear();
     if (next.project_dir) {
       await refreshFiles();
       await refreshEnv();
     } else {
       setFiles([]);
-      setEnv(null);
-      setTables(EMPTY_TABLES);
+      await refreshEnv();
     }
     setProblems(null);
-    setMainFile(null);
+    setMainFile((next.project_dir && next.projects?.[next.project_dir]?.main_file) || null);
     contextOf.current.clear();
   }, [refreshFiles, refreshEnv]);
 
@@ -250,39 +235,151 @@ export default function App() {
     if (name && snap) editorStates.current.set(name, snap);
   };
 
-  const selectFile = async (name: string) => {
-    if (name === activeRef.current) return;
+  const dirtyName = (name: string) => {
+    const doc = docsRef.current[name];
+    return doc ? isDirty(doc) : false;
+  };
+  const isSource = (name: string | null | undefined): name is string => Boolean(name) && name!.endsWith(extensionRef.current);
+
+  const applyTabs = (next: TabsState) => {
+    tabsRef.current = next;
+    setTabs(next);
+  };
+
+  /** يغلق ملفات مفتوحة (تبويباتها ومحتواها في الذاكرة). المعروض بعدها هو التبويب المجاور. */
+  const closeDocs = (names: string[]) => {
+    let state = tabsRef.current;
+    let shown = activeRef.current;
+    for (const name of names) {
+      const next = closeTab(state, name, shown);
+      state = { tabs: next.tabs, preview: next.preview };
+      shown = next.active;
+    }
+    applyTabs(state);
+    for (const name of names) editorStates.current.delete(name);
+    setDocs((prev) => Object.fromEntries(Object.entries(prev).filter(([name]) => !names.includes(name))));
+    if (shown !== activeRef.current) {
+      if (activeRef.current && !names.includes(activeRef.current)) snapshotActive();
+      activeRef.current = shown;
+      setActive(shown);
+    }
+  };
+
+  /**
+   * يفتح ملفاً من المشروع. pinned = false معاينة (نقرة واحدة في الشجرة): تبويب مائل يحلّ محله ما يُعاين بعده.
+   * pinned = true (نقر مزدوج، Enter، روابط الأخطاء) تبويب دائم.
+   */
+  const selectFile = async (name: string, pinned = true) => {
     try {
       if (!docsRef.current[name]) {
         const f = await invoke<LoadedFile>("read_file", { name });
         const input = f.input ?? "";
-        setDocs((prev) => ({
-          ...prev,
-          [name]: {
-            name, content: f.content, saved: f.content, stamp: f.stamp, replaceExisting: false,
-            input, savedInput: input, revision: 0,
-          },
-        }));
+        const doc: Doc = {
+          name, content: f.content, saved: f.content, stamp: f.stamp, replaceExisting: false,
+          input, savedInput: input, revision: 0,
+        };
+        docsRef.current = { ...docsRef.current, [name]: docsRef.current[name] ?? doc };
+        setDocs((prev) => (prev[name] ? prev : { ...prev, [name]: doc }));
       }
-      snapshotActive();
-      setActive(name);
+      const next = openTab(tabsRef.current, name, pinned, dirtyName);
+      applyTabs({ tabs: next.tabs, preview: next.preview });
+      if (name !== activeRef.current) {
+        if (activeRef.current !== next.replaced) snapshotActive();
+        activeRef.current = name;
+        setActive(name);
+      }
+      if (next.replaced && next.replaced !== name) {
+        const gone = next.replaced;
+        editorStates.current.delete(gone);
+        setDocs((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => key !== gone)));
+      }
     } catch (err) {
       fail(err);
     }
   };
 
-  const createFile = (name: string, replaceExisting: boolean) => {
+  const requestCloseTab = (name: string) => {
+    if (dirtyName(name)) setModal({ type: "close-tab", name });
+    else closeDocs([name]);
+  };
+
+  /** ما يُحفظ للمشروع الحالي (ملفه الرئيسي وحالة شجرته). */
+  const saveProjectState = useCallback((patch: Partial<ProjectState>) => {
+    const current = settingsRef.current;
+    if (!current?.project_dir) return;
+    const next: ProjectState = { ...NO_PROJECT_STATE, ...current.projects?.[current.project_dir], ...patch };
+    settingsRef.current = { ...current, projects: { ...current.projects, [current.project_dir]: next } };
+    setSettings(settingsRef.current);
+    invoke<Settings>("set_project_state", { project: next }).catch(fail);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const setProjectMain = (path: string | null) => {
+    saveProjectState({ main_file: path });
+    if (path) setMainFile(path);
+  };
+
+  /** بعد إعادة تسمية أو نقل على القرص: التبويبات المفتوحة تتبع مسارها الجديد بمحتواها وتعديلاتها غير المحفوظة وسجل تراجعها. */
+  const handleRenamed = (from: string, to: string) => {
+    const map = (name: string) => remapPath(name, from, to);
     snapshotActive();
-    editorStates.current.delete(name);
-    setDocs((prev) => ({
-      ...prev,
-      [name]: {
-        name, content: "", saved: "", stamp: null, replaceExisting, input: "", savedInput: "",
-        revision: (prev[name]?.revision ?? -1) + 1,
-      },
+    for (const [key, snap] of [...editorStates.current]) {
+      if (map(key) !== key) {
+        editorStates.current.delete(key);
+        editorStates.current.set(map(key), snap);
+      }
+    }
+    const moved = (prev: Record<string, Doc>) => Object.fromEntries(Object.values(prev).map((doc) => {
+      const name = map(doc.name);
+      // ملف الإدخال (.in) لا يتبع الملف عند إعادة تسميته: يُحفظ من جديد بجوار الاسم الجديد عند التشغيل
+      return [name, name === doc.name ? doc : { ...doc, name, savedInput: "", missing: false }];
     }));
-    setActive(name);
-    setModal(null);
+    docsRef.current = moved(docsRef.current);
+    setDocs(moved);
+    applyTabs({ tabs: tabsRef.current.tabs.map(map), preview: tabsRef.current.preview === null ? null : map(tabsRef.current.preview) });
+    if (activeRef.current && map(activeRef.current) !== activeRef.current) {
+      activeRef.current = map(activeRef.current);
+      setActive(activeRef.current);
+    }
+    setMainFile((main) => (main ? map(main) : main));
+    const pinned = pinnedMainRef.current;
+    if (pinned && map(pinned) !== pinned) saveProjectState({ main_file: map(pinned) });
+    contextOf.current = new Map([...contextOf.current].map(([file, main]) => [map(file), map(main)]));
+    void refreshFiles();
+  };
+
+  /** بعد حذف من الشجرة: تبويبات المحذوف تُغلق (المستخدم أُنذر بما فيها من تعديلات غير محفوظة قبل التأكيد). */
+  const handleRemoved = (paths: string[]) => {
+    const gone = (name: string) => paths.some((p) => isWithin(name, p));
+    closeDocs(Object.keys(docsRef.current).filter(gone));
+    setMainFile((main) => (main && gone(main) ? null : main));
+    if (pinnedMainRef.current && gone(pinnedMainRef.current)) saveProjectState({ main_file: null });
+    void refreshFiles();
+  };
+
+  /**
+   * القرص تغيّر في هذه المجلدات (من الطرفية أو برنامج آخر): قائمة المصادر تُحدَّث، والملف المفتوح بلا تعديلات
+   * يأخذ محتواه الجديد؛ ما فيه تعديلات غير محفوظة لا يُمسّ (الحفظ يسأل عند التعارض)، وما حُذف يبقى تبويبه معلَّماً.
+   */
+  const handleDiskChange = (dirs: string[]) => {
+    window.clearTimeout(filesTimer.current);
+    filesTimer.current = window.setTimeout(() => void refreshFiles(), 500);
+    for (const doc of Object.values(docsRef.current)) {
+      if (!dirs.includes(parentOf(doc.name))) continue;
+      const name = doc.name;
+      invoke<LoadedFile>("read_file", { name }).then((f) => {
+        const current = docsRef.current[name];
+        if (!current) return;
+        if (f.stamp === current.stamp || isDirty(current)) {
+          if (current.missing) updateDoc(name, { missing: false });
+          return;
+        }
+        editorStates.current.delete(name);
+        updateDoc(name, { content: f.content, saved: f.content, stamp: f.stamp, revision: current.revision + 1, missing: false });
+      }).catch(() => {
+        if (docsRef.current[name] && !docsRef.current[name].missing) updateDoc(name, { missing: true });
+      });
+    }
   };
 
   const reloadDoc = async (name: string) => {
@@ -304,43 +401,114 @@ export default function App() {
       name, content, expectedStamp: doc.stamp, force: force || doc.replaceExisting,
     });
     if (res.status === "saved") {
-      updateDoc(name, { saved: content, stamp: res.stamp, replaceExisting: false });
-      if (doc.stamp === null) await refreshFiles();
+      updateDoc(name, { saved: content, stamp: res.stamp, replaceExisting: false, missing: false });
     }
     return res.status;
   };
 
+  /**
+   * التشغيل: الملف محفوظ الآن، فيُكتب أمره في الطرفية النشطة (أو في تبويب «تشغيل» إن كانت مشغولة):
+   *   meem 'الملف' [الخيارات المفعّلة] [الوسائط الإضافية] [< 'الملف.in']
+   * كل وسيط مقتبس للصدفة، فتعمل المسارات التي فيها فراغات ورموز عربية.
+   */
   const startRun = async (name: string) => {
     const doc = docsRef.current[name];
-    const preset = doc?.input ?? "";
-    run.current.sawWarning = false;
-    run.current.pending = [];
-    run.current.pendingChars = 0;
-    run.current.file = name;
-    setMainFile(name);
-    run.current.text = "";
-    run.current.args = [];
-    setOutput(appendOutput([], [{ kind: "system", text: `▶ تشغيل ${name}\n` }]));
-    // التشغيل يقرأ الملفات المستوردة من القرص: ما لم يُحفظ منها لا يراه البرنامج
-    const unsaved = unsavedExcept(name).map((d) => d.name);
-    if (unsaved.length) pushOutput("system", `⚠ ملفات مفتوحة فيها تعديلات غير محفوظة لا يراها التشغيل: ${unsaved.join("، ")}\n`);
-    setStatus(RUNNING);
-    setStdinOpen(true);
     try {
-      const started = await invoke<RunStarted>("run_start", { name, presetInput: preset });
-      run.current.args = started.args;
-      // الخيارات لاتينية داخل سطر عربي: عزل اتجاهي (LRI…PDI) وعلامة LRM قبل كل خيار، وإلا انقلبت «--» إلى آخره
-      if (started.args.length) {
-        pushOutput("system", `⚙ خيارات التشغيل: \u2066${started.args.map((a) => `\u200E${a}`).join(" ")}\u2069\n`);
+      // الفحص الذاتي للمجمّع ما زال يجري (بدء المحرر): الأمر ينتظره في الخلفية، والواجهة تبقى تتفاعل
+      if (envRef.current?.checking) setStatus({ kind: "idle", label: "⏳ ينتظر فحص المجمّع…" });
+      const { command, program, dir, args } = await invoke<{ command: string; program: string; dir: string; args: string[] }>("run_command", { name });
+      const words = [name, ...args].map(shellQuote);
+      // الإدخال الجاهز (ملف اسم.in بجوار الملف): يُوجَّه إلى البرنامج كما في الطرفية
+      if (doc ? doc.input.trim() !== "" : filesRef.current.some((f) => f.name === name && f.has_input)) {
+        if (doc && doc.input !== doc.savedInput) {
+          await invoke("save_input", { name, content: doc.input });
+          updateDoc(name, { savedInput: doc.input });
+        }
+        words.push("<", shellQuote(name.slice(0, -SOURCE_EXT.length) + ".in"));
       }
-      if (preset) {
-        const lines = preset.split("\n").length - (preset.endsWith("\n") ? 1 : 0);
-        pushOutput("system", `⌨ أُرسل الإدخال الجاهز (${lines} سطر)\n`);
+      // التشغيل يقرأ الملفات المستوردة من القرص: ما لم يُحفظ منها لا يراه البرنامج
+      const unsaved = unsavedExcept(name).map((d) => d.name);
+      if (unsaved.length) setInfo(`⚠ ملفات مفتوحة فيها تعديلات غير محفوظة لا يراها التشغيل: ${unsaved.join("، ")}`);
+      setMainFile(name);
+      if (termHiddenRef.current) toggleTerminal();           // الطرفية هي وسيلة التشغيل الوحيدة: تُظهَر
+      // «meem» القصير حيث مجلد المجمّع الحالي في مسار الطرفية (كل طرفية يفتحها المحرر)، ومساره الكامل في
+      // طرفية فُتحت قبل تغيير المجمّع المخصص
+      const terminal = await terminalRef.current!.runCommand(async (id) => {
+        const current = await invoke<boolean>("term_has_compiler", { id, dir }).catch(() => false);
+        return [current ? command : shellQuote(program), ...words].join(" ");
+      }, "تشغيل");
+      watchRun(terminal, name);
+    } catch (err) {
+      fail(err);
+      setStatus({ kind: "failed", label: "❌ تعذّر بدء التشغيل" });
+    }
+  };
+
+  /** يتابع برنامجاً كُتب أمره في طرفية: «يعمل» حتى تعود الطرفية إلى سطر الصدفة (لا برنامج في واجهتها). */
+  const watchRun = (terminal: number, label: string) => {
+    const started = Date.now();
+    run.current.terminal = terminal;
+    setStatus({ kind: "running", label: `⏳ يعمل: ${label}` });
+    window.clearInterval(run.current.timer);
+    let quiet = 0;
+    run.current.timer = window.setInterval(async () => {
+      const busy = await invoke<boolean>("term_busy", { id: terminal }).catch(() => false);
+      quiet = busy ? 0 : quiet + 1;
+      if (quiet >= 2 && run.current.terminal === terminal) {
+        window.clearInterval(run.current.timer);
+        run.current.terminal = null;
+        setStatus({ kind: "finished", label: `■ انتهى التشغيل: ${label} · ${((Date.now() - started) / 1000).toFixed(1)} ث` });
+      }
+    }, 150);
+  };
+
+  /**
+   * «بناء»: ملف تنفيذي مستقل من target (meem build --json). يُبنى ما على القرص، فالمعروض والهدف يُحفظان أولاً.
+   * التشخيصات (أخطاء الترجمة والربط والتحذيرات) تدخل قائمة المشاكل نفسها؛ والنجاح شريط فيه «تشغيل الناتج».
+   */
+  const startBuild = async (target: string, output: string, flags: string[]) => {
+    setModal(null);
+    try {
+      for (const name of [activeRef.current, target]) {
+        if (!name || !dirtyName(name)) continue;
+        const saved = await saveDoc(name, false);
+        if (saved !== "saved") return setModal({ type: saved, name, then: "nothing" });
+      }
+      const unsaved = unsavedExcept(target).map((d) => d.name);
+      if (unsaved.length) setInfo(`⚠ ملفات مفتوحة فيها تعديلات غير محفوظة لا يراها البناء: ${unsaved.join("، ")}`);
+      setBuilt(null);
+      setStatus({ kind: "idle", label: `🔨 يبني: ${target}…` });
+      const result = await invoke<BuildResult>("build_program", { name: target, output: output.trim() || null, flags });
+      const projectDir = settingsRef.current?.project_dir ?? "";
+      const items = buildProblems(target, result.diagnostics ?? [], projectDir);
+      // تشخيصات البناء في قائمة المشاكل نفسها (تبقى حتى الفحص التالي للملف المعروض)
+      setProblems({ name: activeRef.current ?? target, items });
+      if (items.length) {
+        setProblemsOpen(true);
+        setProblemsCollapsed(false);
+      }
+      if (result.build) {
+        setBuilt({ source: target, info: result.build });
+        setStatus({ kind: "finished", label: `✔ بُني: ${relativeOutput(result.build.output, projectDir)}` });
+      } else {
+        setStatus({ kind: "failed", label: `❌ فشل البناء: ${result.summary?.errors ?? items.length} خطأ` });
       }
     } catch (err) {
-      pushOutput("system", `تعذّر التشغيل: ${err}\n`);
-      setStatus({ kind: "internal", label: "❌ تعذّر بدء التشغيل", code: null });
-      setStdinOpen(false);
+      fail(err);
+      setStatus({ kind: "failed", label: "❌ تعذّر البناء" });
+    }
+  };
+
+  /** يشغّل الملف المبني في الطرفية (./الناتج)، كما يكتبه المستخدم. */
+  const runBuilt = async () => {
+    if (!built || isRunning) return;
+    try {
+      const projectDir = settingsRef.current?.project_dir ?? "";
+      if (termHiddenRef.current) toggleTerminal();
+      const terminal = await terminalRef.current!.runCommand(runLine(built.info.output, projectDir), "تشغيل");
+      watchRun(terminal, relativeOutput(built.info.output, projectDir));
+    } catch (err) {
+      fail(err);
     }
   };
 
@@ -349,7 +517,14 @@ export default function App() {
       const result = await saveDoc(name, force);
       if (result === "saved") {
         setModal(null);
-        if (then === "run") await startRun(name);
+        if (then !== "run") return;
+        // المشغَّل قد يكون غير المحفوظ الآن (الملف الرئيسي للمشروع): إن كان مفتوحاً بتعديلات حُفظ هو أيضاً
+        const target = pendingRun.current ?? name;
+        if (target !== name && dirtyName(target)) {
+          const other = await saveDoc(target, false);
+          if (other !== "saved") return setModal({ type: other, name: target, then });
+        }
+        await startRun(target);
       } else {
         setModal({ type: result, name, then });
       }
@@ -363,9 +538,21 @@ export default function App() {
     if (activeRef.current) void saveThen(activeRef.current, "nothing");
   };
 
-  // «تشغيل» = حفظ ثم تشغيل؛ الحفظ يتحقق أولاً أن الملف لم يتغير على القرص
+  /** ما يشغّله زر التشغيل: الملف الرئيسي المعيَّن للمشروع، وإلا الملف المعروض إن كان مصدرياً. */
+  const runTargetOf = (shown: string | null) => pinnedMainRef.current ?? (isSource(shown) ? shown : null);
+
+  /** يحفظ المعروض (والمشغَّل إن كان مفتوحاً بتعديلات) ثم يشغّل target؛ الحفظ يتحقق أن الملف لم يتغير على القرص. */
+  const runFile = (target: string) => {
+    if (isRunning) return;
+    pendingRun.current = target;
+    const first = activeRef.current && docsRef.current[activeRef.current] ? activeRef.current : docsRef.current[target] ? target : null;
+    if (first) void saveThen(first, "run");
+    else void startRun(target);
+  };
+
   const handleRun = () => {
-    if (activeRef.current && !isRunning) void saveThen(activeRef.current, "run");
+    const target = runTargetOf(activeRef.current);
+    if (target) runFile(target);
   };
 
   // «إصلاح الصيغة القديمة»: المجمّع يصحّح نسخة مؤقتة من نص المحرر، والناتج يُطبَّق على المحرر
@@ -390,9 +577,7 @@ export default function App() {
         outcome = "الناتج يطابق ما في المحرر.";
       }
       // التقرير (ما أُصلح وما تُرك، أو الأخطاء التي منعت الإصلاح) يُعرض في لوحة المخرجات
-      pushOutput("system", `\n🛠 إصلاح الصيغة القديمة — ${name}\n`);
-      if (report) pushOutput("stderr", report + "\n");
-      pushOutput("system", `ℹ ${outcome}\n`);
+      setInfo(`🛠 إصلاح الصيغة القديمة — ${name}\n${report ? report + "\n" : ""}${outcome}`);
     } catch (err) {
       fail(err);
     } finally {
@@ -401,26 +586,8 @@ export default function App() {
   };
 
   const handleStop = () => {
-    invoke("run_stop").catch(fail);
-  };
-
-  const sendLine = async (line: string) => {
-    try {
-      await invoke("run_input", { text: line + "\n" });
-      pushOutput("stdin", line + "\n");
-    } catch (err) {
-      pushOutput("system", `${err}\n`);
-    }
-  };
-
-  const closeStdin = async () => {
-    try {
-      await invoke("run_close_stdin");
-      setStdinOpen(false);
-      pushOutput("system", "⏎ نهاية الإدخال\n");
-    } catch (err) {
-      pushOutput("system", `${err}\n`);
-    }
+    // الإيقاف = Ctrl+C في الطرفية التي يعمل فيها البرنامج
+    if (run.current.terminal !== null) terminalRef.current?.write(run.current.terminal, "\x03");
   };
 
   const savePreset = async () => {
@@ -463,11 +630,14 @@ export default function App() {
   }, [anyDirty]);
 
   // الفحص أثناء الكتابة: بعد توقف ثانية يُفحص محتوى المحرر (دون حفظ ولا تنفيذ) وتُحدَّث العلامات
-  const checkName = activeDoc?.name ?? null;
+  const extension = tables.info.file_extension ?? SOURCE_EXT;
+  const extensionRef = useRef(extension);
+  extensionRef.current = extension;
+  // الفحص واللغة للملفات المصدرية فقط؛ غيرها (نص، إدخال...) يُحرَّر نصاً عادياً
+  const checkName = activeDoc && activeDoc.name.endsWith(extension) ? activeDoc.name : null;
   const checkContent = activeDoc?.content ?? "";
   // الفحص يتبع خيار --strict: تغييره في الإعدادات يعيد الفحص
   const strictCheck = Boolean(settings?.run_flags?.["--strict"]);
-  const extension = tables.info.file_extension ?? SOURCE_EXT;
 
   // ما يسأل عنه الإكمالُ المجمّعَ عن الوحدات، للملف المعروض وبمحتوى المحرر الحالي. الجواب يُحفظ
   // لحظات (الإكمال يسأل مع كل حرف) ثم يُسأل من جديد، فتعديل الوحدة يظهر بعد قليل.
@@ -490,7 +660,7 @@ export default function App() {
       availableModules: () => {
         const name = activeRef.current;
         if (!name) return Promise.resolve([]);
-        return cached(`list\u0000${name}`, () => invoke<ModuleCandidate[]>("available_modules", { name }));
+        return cached(`list\u0000${name}`, () => invoke<{ modules: ModuleCandidate[] }>("available_modules", { name }).then((r) => r.modules ?? []));
       },
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -500,13 +670,6 @@ export default function App() {
   const unsavedExcept = (except: string) =>
     Object.values(docsRef.current).filter((d) => d.name !== except && isDirty(d)).map((d) => ({ name: d.name, content: d.content }));
 
-  /** هل يستورد نص الملف main الملفَ target مباشرة؟ (من أسطر الاستيراد، بلا تتبّع ما تستورده الوحدات.) */
-  const importsDirectly = (main: string, source: string, target: string) =>
-    buildOutline(source, tables).imports.some((imp) => {
-      const path = imp.spec.endsWith(extension) ? imp.spec : imp.spec + extension;
-      return resolvePath(dirOf(main), path) === target || path.slice(path.lastIndexOf("/") + 1) === target.slice(target.lastIndexOf("/") + 1);
-    });
-
   useEffect(() => {
     if (!checkName || !supportsCheck) return;
     const seq = ++checkSeq.current;
@@ -515,18 +678,21 @@ export default function App() {
         const result = await invoke<CheckResult>("check_code", {
           name: checkName, content: checkContent, others: unsavedExcept(checkName),
         });
-        let items = buildProblems(checkName, result.diagnostics, extension);
+        const projectDir = settingsRef.current?.project_dir ?? "";
+        let items = buildProblems(checkName, result.diagnostics, projectDir);
         // هذا الملف جزء من برنامج ملفه الرئيسي غيره (آخر ما شُغّل، أو ملف ظهر في فحصه تشخيص يخص هذا
         // الملف): يُفحص البرنامج كله بالمحتوى الحالي، فتُرى فيه أخطاؤه هناك وأثر تعديله على البرنامج.
         const context = [contextOf.current.get(checkName), mainFile].filter((m): m is string => Boolean(m) && m !== checkName);
         for (const main of new Set(context)) try {
           const open = docsRef.current[main];
-          const source = open ? open.content : (await invoke<LoadedFile>("read_file", { name: main })).content;
-          const whole = buildProblems(main, (await invoke<CheckResult>("check_code", {
+          const program = await invoke<CheckResult>("check_code", {
             name: main, content: open ? open.content : null, others: unsavedExcept(main),
-          })).diagnostics, extension);
+          });
+          const whole = buildProblems(main, program.diagnostics, projectDir);
+          // هل هذا الملف من ملفات ذلك البرنامج؟ قائمة files من المجمّع (مباشرة وغير مباشرة)، أو ذُكر في تشخيص
+          const part = (program.files ?? []).some((f) => projectName(projectDir, f.path) === checkName);
           const mentions = whole.some((p) => p.file === checkName || p.related.some((r) => r.file === checkName));
-          if (mentions || importsDirectly(main, source, checkName)) items = mergeProblems(items, whole);
+          if (part || mentions) items = mergeProblems(items, whole);
           else if (contextOf.current.get(checkName) === main) contextOf.current.delete(checkName);
         } catch (err) {
           console.warn(`تعذّر فحص الملف الرئيسي ${main}:`, err);      // حُذف أو تعذّرت قراءته: يكفي فحص الملف نفسه
@@ -559,15 +725,19 @@ export default function App() {
   };
 
   /**
-   * النقر على موضع في المخرجات: «سطر N:M» يخص ملف التشغيل، و«ملف.م:N:M» أو «ملف.م، سطر N» يخص ذلك
-   * الملف (اسمه عند المجمّع نسبي لمجلد الملف المشغَّل).
+   * موضع في ناتج الطرفية: «ملف.م:N:M» نسبي لمجلد المشروع (حيث تعمل الصدفة) أو لمجلد الملف الرئيسي؛
+   * و«سطر N:M» بلا اسم ملف يخص الملف الرئيسي (آخر ما شُغّل)، وإلا الملف المعروض.
    */
-  const jumpToLocation = (file: string | null, line: number, column: number) => {
-    const main = run.current.file;
-    if (!main) return;
-    if (file === null || file === main.slice(main.lastIndexOf("/") + 1)) return openAt(main, line, column);
-    const name = resolvePath(dirOf(main), file);
-    if (name === null) return setNotice(`الملف ${file} خارج مجلد المشروع فلا يُفتح في المحرر.`);
+  const jumpFromTerminal = (file: string | null, line: number, column: number) => {
+    const main = mainFileRef.current ?? activeRef.current;
+    if (file === null) {
+      if (main) openAt(main, line, column);
+      return;
+    }
+    const known = new Set(filesRef.current.map((f) => f.name));
+    const candidates = [main ? resolvePath(dirOf(main), file) : null, resolvePath("", file)];
+    const name = candidates.find((c) => c !== null && known.has(c)) ?? candidates.find((c) => c !== null);
+    if (!name) return setNotice(`الملف ${file} خارج مجلد المشروع فلا يُفتح في المحرر.`);
     openAt(name, line, column);
   };
 
@@ -577,6 +747,8 @@ export default function App() {
       pendingJump.current = null;
       window.setTimeout(() => editorRef.current?.jumpTo(jump.line, jump.column), 80);
     }
+    // الملف المعروض يُكشف في الشجرة (تُفتح مجلداته ويُحدَّد)
+    if (active) void explorerRef.current?.reveal(active);
   }, [active]);
 
   useEffect(() => {
@@ -585,47 +757,84 @@ export default function App() {
     const track = (p: Promise<() => void>) =>
       p.then((un) => (disposed ? un() : unlisteners.push(un)));
 
-    track(listen<OutputEvent>("run-output", ({ payload }) => {
-      if (payload.run_id <= run.current.lastDone) return;
-      if (payload.stream === "stderr" && payload.text.includes("[تحذير")) run.current.sawWarning = true;
-      if (run.current.text.length < 200_000) run.current.text += payload.text;
-      pushOutput(payload.stream, payload.text);
-    }));
-    track(listen<ExitEvent>("run-exit", ({ payload }) => {
-      if (payload.run_id <= run.current.lastDone) return;
-      run.current.lastDone = payload.run_id;
-      const result = classifyExit(payload, run.current.sawWarning);
-      const seconds = (payload.duration_ms / 1000).toFixed(2);
-      const code = result.code !== null ? `، رمز الخروج ${result.code}` : "";
-      pushOutput("system", `\n── ${result.label}${code} · ${seconds} ث ──\n`);
-      const notes = explainExit(result, {
-        output: run.current.text,
-        timeoutSecs: settingsRef.current?.timeout_secs ?? 0,
-        debugAvailable: runFlagsRef.current.includes("--debug"),
-        debugUsed: run.current.args.includes("--debug"),
-      });
-      if (notes.length) pushOutput("system", notes.map((n) => `ℹ ${n}\n`).join(""));
-      flushOutput();      // آخر المخرجات تظهر مع الحالة النهائية لا بعدها
-      setStatus(result);
-      setStdinOpen(false);
-      // احتياط: مجمّع لا يدعم --check ← علامات الأخطاء تُستخرج من نص مخرجات التشغيل
-      if (!supportsCheckRef.current && run.current.file) {
-        setProblems({ name: run.current.file, items: buildProblems(run.current.file, parseTextDiagnostics(run.current.text), SOURCE_EXT) });
-      }
-    }));
     track(listen("close-requested", () => setModal({ type: "close" })));
+    track(listen<EnvInfo>("compiler-status", (event) => void applyEnv(event.payload)));
 
     return () => {
       disposed = true;
       unlisteners.forEach((un) => un());
     };
-  }, [pushOutput, flushOutput]);
+  }, []);
+
+  /** يحفظ حجم اللوحة وحالتها في الإعدادات (بين الجلسات). */
+  const saveTerminalLayout = useCallback((patch: Partial<Settings>) => {
+    const current = settingsRef.current;
+    if (!current) return;
+    invoke<Settings>("set_settings", { settings: { ...current, ...patch } }).then(setSettings).catch(() => undefined);
+  }, []);
+
+  const toggleTerminal = useCallback(() => {
+    setTermHidden((hidden) => {
+      saveTerminalLayout({ terminal_hidden: !hidden });
+      if (hidden) window.setTimeout(() => terminalRef.current?.focus(), 60);
+      return !hidden;
+    });
+  }, [saveTerminalLayout]);
+
+  /** سحب الفاصل: ارتفاع اللوحة = المسافة من المؤشر إلى أسفل المساحة، بين حدّ أدنى وما يُبقي للمحرر حدّه الأدنى. */
+  const startDrag = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const box = mainRef.current!.getBoundingClientRect();
+    let latest = termHeight;
+    setDragging(true);
+    setTermMaximized(false);
+    const move = (ev: MouseEvent) => {
+      latest = clampTerminalHeight(box.bottom - ev.clientY, box.height);
+      setTermHeight(latest);
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      setDragging(false);
+      saveTerminalLayout({ terminal_height: Math.round(latest) });
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+
+  /** سحب الحافة العليا لقائمة المشاكل: بين حدّ أدنى ونصف المساحة، والمحرر يحتفظ بحدّه الأدنى (CSS). */
+  const startProblemsDrag = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const box = mainRef.current!.getBoundingClientRect();
+    const startY = e.clientY;
+    const startHeight = problemsHeight;
+    const move = (ev: MouseEvent) => setProblemsHeight(Math.round(Math.max(PROBLEMS_MIN, Math.min(box.height / 2, startHeight + (startY - ev.clientY)))));
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Ctrl+` (المفتاح نفسه أياً كان التخطيط): إظهار الطرفية أو إخفاؤها
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "Backquote") {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleTerminal();
+        return;
+      }
+      // داخل الطرفية Ctrl+S للبرنامج الجاري فيها لا للمحرر
+      if ((e.target as HTMLElement | null)?.closest?.(".tbox")) return;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "s") {
         e.preventDefault();
         handleSave();
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyW" && activeRef.current) {
+        e.preventDefault();
+        requestCloseTab(activeRef.current);
       }
     };
     window.addEventListener("keydown", onKey, true);
@@ -638,6 +847,12 @@ export default function App() {
     if (import.meta.env.DEV && import.meta.env.VITE_E2E === "1") {
       (window as unknown as Record<string, unknown>).__mce = {
         openProject: openProjectDir,
+        openFile: (name: string, pinned = true) => selectFile(name, pinned),
+        explorer: () => explorerRef.current,
+        tabs: () => tabsRef.current,
+        docs: () => docsRef.current,
+        active: () => activeRef.current,
+        settings: () => settingsRef.current,
         view: () => editorRef.current?.view() ?? null,
         tables: () => tables,
         problems: () => problems,
@@ -647,15 +862,19 @@ export default function App() {
 
   // ---------------------------------------------------------------- العرض
 
-  const sidebarItems: SidebarItem[] = useMemo(() => {
-    const byName = new Map<string, SidebarItem>();
-    for (const f of files) byName.set(f.name, { name: f.name, hasInput: f.has_input, dirty: false });
-    for (const doc of Object.values(docs)) {
-      const item = byName.get(doc.name) ?? { name: doc.name, hasInput: false, dirty: false };
-      byName.set(doc.name, { ...item, dirty: isDirty(doc) });
-    }
-    return [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  }, [files, docs]);
+  const dirtyNames = useMemo(() => new Set(Object.values(docs).filter(isDirty).map((d) => d.name)), [docs]);
+  const tabItems = useMemo(
+    () => tabs.tabs.filter((name) => docs[name]).map((name) => ({
+      name, dirty: isDirty(docs[name]), preview: tabs.preview === name, missing: Boolean(docs[name].missing),
+    })),
+    [tabs, docs],
+  );
+  const explorerInitial = useMemo(
+    () => ({ expanded: projectState.expanded ?? [], showHidden: Boolean(projectState.show_hidden) }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [settings?.project_dir],
+  );
+  const activeIsSource = isSource(activeDoc?.name);
 
   /** مشاكل آخر فحص للملف المعروض (ومعه الملف الرئيسي إن كان يستورده)، وعلامات هذا الملف منها. */
   const shownProblems = useMemo(
@@ -673,15 +892,25 @@ export default function App() {
   return (
     <div className="app-root">
       <div className="app-container">
-        <Sidebar
-          items={sidebarItems}
-          activeName={active}
-          hasProject={hasProject}
-          onSelect={(name) => void selectFile(name)}
-          onNewFile={() => setModal({ type: "new-file" })}
+        <Explorer
+          ref={explorerRef}
+          projectDir={settings?.project_dir ?? null}
+          sourceExt={extension}
+          initial={explorerInitial}
+          active={active}
+          dirty={dirtyNames}
+          mainFile={pinnedMain}
+          onOpen={(path, pinned) => void selectFile(path, pinned)}
+          onRenamed={handleRenamed}
+          onRemoved={handleRemoved}
+          onRun={runFile}
+          onSetMain={setProjectMain}
+          onPersist={saveProjectState}
+          onDiskChange={handleDiskChange}
+          onError={fail}
         />
 
-        <div className="main-content">
+        <div className="main-content" ref={mainRef}>
           <Header
             fileName={activeDoc?.name ?? ""}
             dirty={activeDoc ? isDirty(activeDoc) : false}
@@ -692,37 +921,75 @@ export default function App() {
             warnings={shownProblems.filter((p) => p.file === activeDoc?.name && p.diag.severity === "warning").length}
             onFix={() => void handleFix()}
             onOpenFolder={() => (anyDirty ? setModal({ type: "switch-project" }) : void pickFolder())}
-            onNewFile={() => setModal({ type: "new-file" })}
+            onNewFile={() => explorerRef.current?.create("file")}
             onSave={handleSave}
             onRun={handleRun}
             onStop={handleStop}
             onSettings={() => setModal({ type: "settings" })}
+            onAbout={() => setModal({ type: "about" })}
+            terminalHidden={termHidden}
+            onToggleTerminal={toggleTerminal}
+            onPreset={() => setModal({ type: "preset" })}
+            hasPreset={Boolean(activeDoc?.input.trim())}
+            isSource={activeIsSource}
+            runTarget={runTargetOf(active)}
+            canBuild={supportsBuild(tables.info.features)}
+            onBuild={() => { const target = runTargetOf(activeRef.current); if (target) setModal({ type: "build", target }); }}
           />
 
-          {notice && (
-            <div className="notice" data-testid="notice">
-              <span>{notice}</span>
-              <button className="terminal-close" onClick={() => setNotice(null)}>✕</button>
-            </div>
+          {notice && <Notice key={notice} text={notice} testId="notice" onClose={() => setNotice(null)} />}
+
+          {env?.error && (
+            <Notice key={env.error} text={env.error} kind="notice-setup" testId="meem-problem" startOpen>
+              <button className="btn btn-quiet" onClick={() => setModal({ type: "settings" })}>⚙ الإعدادات</button>
+              <button className="btn btn-quiet" onClick={() => void invoke("recheck_compiler")} title="أعد فحص المجمّع">↻ أعد المحاولة</button>
+            </Notice>
           )}
 
-          <div className="editor-area">
+          {info && <Notice key={info} text={info} kind="notice-info" testId="info" onClose={() => setInfo(null)} />}
+
+          {built && (
+            <Notice
+              key={built.info.output} kind="notice-built" testId="built" onClose={() => setBuilt(null)}
+              text={`✔ بُني الملف التنفيذي: ${relativeOutput(built.info.output, settings?.project_dir ?? "")} — ${describeBuild(built.info)}`}
+            >
+              {!built.info.object && (
+                <button className="btn btn-run" onClick={() => void runBuilt()} disabled={isRunning} data-testid="run-built" title="يكتب مسار الناتج في الطرفية ويشغّله">
+                  ▶ تشغيل الناتج
+                </button>
+              )}
+            </Notice>
+          )}
+
+          {!(termMaximized && !termHidden && hasProject) && (
+            <Tabs
+              tabs={tabItems} active={active}
+              onSelect={(name) => void selectFile(name, tabsRef.current.preview !== name)}
+              onPin={(name) => void selectFile(name, true)}
+              onClose={requestCloseTab}
+            />
+          )}
+          <div className="editor-area" hidden={termMaximized && !termHidden && hasProject}>
             {activeDoc ? (
               <CodeEditor
                 ref={editorRef}
                 docKey={`${activeDoc.name}#${activeDoc.revision}`}
                 value={activeDoc.content}
                 savedState={editorStates.current.get(activeDoc.name) ?? null}
-                tables={tables}
+                tables={activeIsSource ? tables : EMPTY_TABLES}
                 services={moduleServices}
                 diagnostics={activeMarkers}
-                onChange={(text) => updateDoc(activeDoc.name, { content: text })}
+                onChange={(text) => {
+                  // التعديل يثبّت تبويب المعاينة
+                  if (tabsRef.current.preview === activeDoc.name) applyTabs({ ...tabsRef.current, preview: null });
+                  updateDoc(activeDoc.name, { content: text });
+                }}
               />
             ) : (
               <div className="no-file-selected">
                 <p>
                   {hasProject
-                    ? "اختر ملفاً من القائمة الجانبية أو أنشئ ملفاً جديداً"
+                    ? "اختر ملفاً من شجرة الملفات أو أنشئ ملفاً جديداً"
                     : "افتح مجلد المشروع أولاً (📂 فتح مجلد)"}
                 </p>
               </div>
@@ -735,24 +1002,34 @@ export default function App() {
               activeName={active}
               onOpen={openAt}
               onClose={() => setProblemsOpen(false)}
+              height={problemsHeight}
+              collapsed={problemsCollapsed}
+              onResizeStart={startProblemsDrag}
+              onToggleCollapse={() => setProblemsCollapsed((v) => !v)}
             />
           )}
 
-          <Terminal
+          {hasProject && !termHidden && !termMaximized && (
+            <div
+              className={`term-splitter ${dragging ? "dragging" : ""}`} role="separator" aria-orientation="horizontal"
+              title="اسحب لتغيير ارتفاع الطرفية" data-testid="term-splitter" onMouseDown={startDrag}
+            />
+          )}
+          <TerminalPanel
+            ref={terminalRef}
+            projectDir={settings?.project_dir ?? null}
+            fontFamily={settings?.terminal_font ?? null}
+            fontSize={settings?.terminal_font_size ?? 0}
             extension={extension}
-            blocks={output}
-            isRunning={isRunning}
-            stdinOpen={stdinOpen}
-            presetInput={activeDoc?.input ?? ""}
-            presetDirty={activeDoc ? activeDoc.input !== activeDoc.savedInput : false}
-            hasFile={Boolean(activeDoc)}
-            onPresetChange={(text) => activeDoc && updateDoc(activeDoc.name, { input: text })}
-            onPresetSave={() => void savePreset()}
-            onSendLine={(line) => void sendLine(line)}
-            onCloseStdin={() => void closeStdin()}
-            onClear={() => setOutput([])}
-            onJump={jumpToLocation}
+            onLink={jumpFromTerminal}
+            visible={hasProject && !termHidden}
+            height={termHeight}
+            maximized={termMaximized}
+            onToggleMaximize={() => setTermMaximized((m) => !m)}
+            onHide={toggleTerminal}
+            side={settings?.terminal_side === "ltr" ? "ltr" : "rtl"}
           />
+
         </div>
       </div>
 
@@ -765,16 +1042,27 @@ export default function App() {
         onToggleProblems={() => setProblemsOpen((v) => !v)}
       />
 
-      {modal?.type === "new-file" && (
-        <NewFileModal
-          existing={sidebarItems.map((i) => i.name)}
-          onCreate={createFile}
-          onOpenExisting={(name) => {
-            setModal(null);
-            void selectFile(name);
-          }}
+      {modal?.type === "close-tab" && (
+        <Modal
+          title="تعديلات غير محفوظة"
+          testId="close-tab-modal"
           onCancel={cancelModal}
-        />
+          actions={[
+            {
+              label: "حفظ ثم إغلاق", kind: "primary", testId: "close-tab-save",
+              onClick: () => {
+                saveDoc(modal.name, false).then((result) => {
+                  if (result === "saved") { setModal(null); closeDocs([modal.name]); }
+                  else setModal({ type: result, name: modal.name, then: "nothing" });
+                }).catch((err) => { setModal(null); fail(err); });
+              },
+            },
+            { label: "إغلاق دون حفظ", kind: "danger", testId: "close-tab-discard", onClick: () => { setModal(null); closeDocs([modal.name]); } },
+            { label: "إلغاء", testId: "close-tab-cancel", onClick: cancelModal },
+          ]}
+        >
+          <p>في «<bdi>{modal.name}</bdi>» تعديلات لم تُحفظ.</p>
+        </Modal>
       )}
 
       {modal?.type === "conflict" && (
@@ -858,6 +1146,33 @@ export default function App() {
         </Modal>
       )}
 
+      {modal?.type === "preset" && activeDoc && (
+        <Modal
+          title={`الإدخال الجاهز — ${activeDoc.name}`}
+          testId="preset-modal"
+          onCancel={cancelModal}
+          actions={[
+            {
+              label: "حفظ كملف .in", kind: "primary", testId: "preset-save",
+              disabled: activeDoc.input === activeDoc.savedInput, onClick: () => void savePreset().then(cancelModal),
+            },
+            { label: "إغلاق", onClick: cancelModal },
+          ]}
+        >
+          <p>إن لم يكن فارغاً يُوجَّه إلى البرنامج عند التشغيل (‎&lt; الملف.in‎)، سطر لكل استدعاء اقرأ().</p>
+          <textarea
+            className="preset-text" dir="auto" value={activeDoc.input} data-testid="preset-text"
+            onChange={(e) => updateDoc(activeDoc.name, { input: e.target.value })}
+          />
+        </Modal>
+      )}
+
+      {modal?.type === "about" && <AboutModal onClose={cancelModal} />}
+
+      {modal?.type === "build" && (
+        <BuildModal target={modal.target} extension={extension} onBuild={(output, flags) => void startBuild(modal.target, output, flags)} onCancel={cancelModal} />
+      )}
+
       {modal?.type === "settings" && settings && (
         <SettingsModal
           settings={settings}
@@ -881,60 +1196,6 @@ export default function App() {
 
 // ---------------------------------------------------------------- نوافذ فرعية
 
-interface NewFileModalProps {
-  existing: string[];
-  onCreate: (name: string, replaceExisting: boolean) => void;
-  onOpenExisting: (name: string) => void;
-  onCancel: () => void;
-}
-
-function NewFileModal({ existing, onCreate, onOpenExisting, onCancel }: NewFileModalProps) {
-  const [name, setName] = useState("جديد.م");
-  const trimmed = name.trim();
-  const error = validateFileName(trimmed);
-  const exists = !error && existing.includes(trimmed);
-
-  return (
-    <Modal
-      title="ملف جديد"
-      testId="new-file-modal"
-      onCancel={onCancel}
-      actions={
-        exists
-          ? [
-              { label: "فتح الملف الموجود", kind: "primary", testId: "new-open-existing", onClick: () => onOpenExisting(trimmed) },
-              { label: "استبداله بملف فارغ", kind: "danger", testId: "new-replace", onClick: () => onCreate(trimmed, true) },
-              { label: "إلغاء", onClick: onCancel },
-            ]
-          : [
-              { label: "إنشاء", kind: "primary", testId: "new-create", disabled: Boolean(error), onClick: () => onCreate(trimmed, false) },
-              { label: "إلغاء", onClick: onCancel },
-            ]
-      }
-    >
-      <label className="field-label" htmlFor="new-file-name">اسم الملف (بالامتداد .م):</label>
-      <input
-        id="new-file-name"
-        className="field-input"
-        dir="auto"
-        autoFocus
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !error && !exists) onCreate(trimmed, false);
-        }}
-        data-testid="new-file-name"
-      />
-      {error && <p className="field-error" data-testid="new-file-error">{error}</p>}
-      {exists && (
-        <p className="field-error" data-testid="new-file-exists">
-          يوجد ملف بهذا الاسم. الاستبدال لا يُكتب على القرص إلا عند الحفظ.
-        </p>
-      )}
-    </Modal>
-  );
-}
-
 interface SettingsModalProps {
   settings: Settings;
   env: EnvInfo | null;
@@ -944,16 +1205,16 @@ interface SettingsModalProps {
 }
 
 function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: SettingsModalProps) {
-  const [timeoutText, setTimeoutText] = useState(String(settings.timeout_secs));
-  const [interpreter, setInterpreter] = useState(settings.interpreter ?? "");
+  const [meemPath, setMeemPath] = useState(settings.meem_path ?? "");
   const [profile, setProfile] = useState(settings.run_profile === "final" ? "final" : "dev");
   const [flags, setFlags] = useState<Record<string, boolean>>(settings.run_flags ?? {});
   const [extraArgs, setExtraArgs] = useState(settings.extra_args ?? "");
+  const [shell, setShell] = useState(settings.shell ?? "");
+  const [terminalFont, setTerminalFont] = useState(settings.terminal_font ?? "");
+  const [terminalSize, setTerminalSize] = useState(String(settings.terminal_font_size || ""));
   /** خيارات المجمّع الحالي: تُسأل عنها كل مرة تُفتح الإعدادات (null = لم تصل بعد). */
   const [options, setOptions] = useState<CompilerOption[] | null>(null);
   const [optionsError, setOptionsError] = useState<string | null>(null);
-  const timeout = Number(timeoutText);
-  const timeoutValid = Number.isInteger(timeout) && timeout >= 0;
 
   useEffect(() => {
     let alive = true;
@@ -972,10 +1233,12 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
       onCancel={onCancel}
       actions={[
         {
-          label: "حفظ", kind: "primary", testId: "settings-save", disabled: !timeoutValid,
+          label: "حفظ", kind: "primary", testId: "settings-save", 
           onClick: () => onSave({
-            ...settings, timeout_secs: timeout, interpreter: interpreter.trim() || null,
+            ...settings, meem_path: meemPath.trim() || null,
             run_profile: profile, run_flags: flags, extra_args: extraArgs.trim(),
+            shell: shell.trim() || null, terminal_font: terminalFont.trim() || null,
+            terminal_font_size: Math.min(40, Math.max(0, Math.round(Number(terminalSize)) || 0)),
           }),
         },
         { label: "إلغاء", onClick: onCancel },
@@ -986,13 +1249,6 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
         <span className="field-static" dir="ltr">{settings.project_dir ?? "—"}</span>
         <button className="btn btn-quiet" onClick={onPickFolder}>📂 تغيير</button>
       </div>
-
-      <label className="field-label" htmlFor="set-timeout">مهلة التشغيل بالثواني (0 = بلا مهلة):</label>
-      <input
-        id="set-timeout" className="field-input" dir="ltr" inputMode="numeric"
-        value={timeoutText} onChange={(e) => setTimeoutText(e.target.value)} data-testid="settings-timeout"
-      />
-      {!timeoutValid && <p className="field-error">اكتب عدداً صحيحاً غير سالب.</p>}
 
       <label className="field-label" htmlFor="set-profile">وضع التشغيل:</label>
       <select
@@ -1032,15 +1288,249 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
         onChange={(e) => setExtraArgs(e.target.value)} placeholder="--اسم-الخيار ..." data-testid="settings-extra"
       />
 
-      <label className="field-label" htmlFor="set-python">مفسّر بايثون (اتركه فارغاً للاكتشاف التلقائي):</label>
+      <label className="field-label" htmlFor="set-shell">صدفة الطرفية (فارغ = ‎$SHELL‎؛ تُطبَّق على الطرفيات الجديدة):</label>
       <input
-        id="set-python" className="field-input" dir="ltr" value={interpreter}
-        onChange={(e) => setInterpreter(e.target.value)}
-        placeholder={env?.interpreter || "‎.env ثم python3 ثم python"}
+        id="set-shell" className="field-input" dir="ltr" value={shell} placeholder="/bin/bash"
+        onChange={(e) => setShell(e.target.value)} data-testid="settings-shell"
+      />
+      <label className="field-label" htmlFor="set-term-font">خط الطرفية (سلسلة خطوط؛ فارغ = الافتراضية) وحجمه:</label>
+      <div className="field-row">
+        <input
+          id="set-term-font" className="field-input" dir="ltr" value={terminalFont} placeholder={DEFAULT_TERMINAL_FONT}
+          onChange={(e) => setTerminalFont(e.target.value)} data-testid="settings-term-font"
+        />
+        <input
+          className="field-input field-narrow" dir="ltr" inputMode="numeric" value={terminalSize}
+          placeholder={String(DEFAULT_TERMINAL_FONT_SIZE)} onChange={(e) => setTerminalSize(e.target.value)} data-testid="settings-term-size"
+        />
+      </div>
+      <p className="field-hint">الطرفية تحتاج خطاً ثابت العرض فيه حروف عربية بعرض الخلية نفسه، مثل DejaVu Sans Mono.</p>
+
+      <label className="field-label" htmlFor="set-meem">مجمّع مخصص، للتطوير (مسار منفِّذ meem؛ فارغ = المجمّع المضمَّن في المحرر):</label>
+      <input
+        id="set-meem" className="field-input" dir="ltr" value={meemPath} data-testid="settings-meem"
+        onChange={(e) => setMeemPath(e.target.value)} placeholder="فارغ: المجمّع المضمَّن"
       />
       <p className="field-hint">
-        التلقائي: بايثون البيئة ‎.env‎ داخل المشروع إن وُجدت، وإلا python3 أو python من PATH.
+        {env?.checking
+          ? "يُفحص المجمّع الآن…"
+          : env?.ok
+            ? `المستعمل الآن: ${env.source === "custom" ? "المجمّع المخصص" : "المجمّع المضمَّن"}، meem ${env.version} (عقد الأدوات ${env.contract}) — ${env.meem}`
+            : "المجمّع الحالي لا يعمل؛ الرسالة في أعلى النافذة تشرح السبب."}
       </p>
+    </Modal>
+  );
+}
+
+const ORIGIN_LABEL: Record<string, string> = { env: " (نسخة تطوير: من MEEM_BUNDLE)", pinned: " (نسخة تطوير: من ‎../.bundles‎)", resources: "" };
+
+interface Component { name: string; version: string; license: string; kind: "npm" | "rust"; url: string; texts: string[] }
+interface ThirdParty { generated: string; components: Component[]; texts: Record<string, string> }
+/** المكوّنات التي تُبرز أولاً في القائمة. */
+const MAIN_COMPONENTS = ["tauri", "wry", "tao", "react", "react-dom", "@codemirror/view", "@codemirror/state", "@codemirror/language", "@tauri-apps/api", "alacritty_terminal", "portable-pty", "notify", "trash"];
+
+/** رخص مكوّنات المحرر نفسه (Tauri، React، CodeMirror، وحزم Rust و npm التي تدخل التطبيق): تُحمَّل عند الطلب. */
+function EditorLicenses() {
+  const [data, setData] = useState<ThirdParty | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
+  const [picked, setPicked] = useState<Component | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    fetch("/third-party-licenses.json")
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((d: ThirdParty) => alive && setData(d))
+      .catch((err) => alive && setError(`تعذّر تحميل رخص مكوّنات المحرر (تُولَّد بـ npm run licenses): ${err}`));
+    return () => { alive = false; };
+  }, []);
+
+  const shown = useMemo(() => {
+    if (!data) return [];
+    const needle = filter.trim().toLowerCase();
+    const rank = (c: Component) => { const i = MAIN_COMPONENTS.indexOf(c.name); return i < 0 ? MAIN_COMPONENTS.length : i; };
+    return data.components
+      .filter((c) => !needle || c.name.toLowerCase().includes(needle) || c.license.toLowerCase().includes(needle))
+      .sort((a, b) => rank(a) - rank(b));
+  }, [data, filter]);
+
+  return (
+    <>
+      <h4 className="about-heading">رخص مكوّنات المحرر</h4>
+      {error && <p className="field-error">{error}</p>}
+      {data && (
+        <>
+          <p className="field-hint" data-testid="about-components-count">
+            {data.components.filter((c) => c.kind === "rust").length} حزمة Rust و {data.components.filter((c) => c.kind === "npm").length} حزمة npm تدخل التطبيق
+            (Tauri، React، CodeMirror وغيرها). انقر مكوّناً لنص رخصته كما في حزمته.
+          </p>
+          <input
+            className="field-input" dir="ltr" value={filter} placeholder="ابحث باسم مكوّن أو رخصة…" spellCheck={false}
+            onChange={(e) => setFilter(e.target.value)} data-testid="about-components-filter"
+          />
+          <div className="about-components" data-testid="about-components">
+            {shown.map((c) => (
+              <button
+                key={`${c.kind}:${c.name}@${c.version}`} dir="ltr" data-testid={`component-${c.name}`}
+                className={`about-component ${picked === c ? "active" : ""}`} onClick={() => setPicked(picked === c ? null : c)}
+              >
+                <span className="about-component-name">{c.name}</span> <span className="about-component-version">{c.version}</span>
+                <span className="about-component-license">{c.license}</span>
+              </button>
+            ))}
+          </div>
+          {picked && (
+            <pre className="about-notice about-license" dir="ltr" data-testid="about-component-license">
+              {`${picked.name} ${picked.version} — ${picked.license}${picked.url ? `\n${picked.url}` : ""}\n\n`}
+              {picked.texts.length
+                ? picked.texts.map((key) => data.texts[key]).join("\n\n────────────────────\n\n")
+                : "(حزمة هذا المكوّن لا تحوي ملف رخصة؛ رخصته المعلنة أعلاه.)"}
+            </pre>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+/** «حول»: إصدار المحرر، المجمّع المستعمل الآن وإصداره، ورخص المكوّنات المضمَّنة معه (من NOTICE الذي تسلّمه حزمته). */
+function AboutModal({ onClose }: { onClose: () => void }) {
+  const [about, setAbout] = useState<About | null>(null);
+  const [license, setLicense] = useState<{ name: string; text: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    invoke<About>("about_info").then((a) => alive && setAbout(a)).catch((err) => alive && setError(String(err)));
+    return () => { alive = false; };
+  }, []);
+
+  const compiler = about?.compiler;
+  const bundle = about?.bundle ?? null;
+  const field = (key: string) => (bundle && bundle[key] !== undefined ? String(bundle[key]) : "");
+  return (
+    <Modal title="حول محرر ميم" testId="about-modal" onCancel={onClose} actions={[{ label: "إغلاق", testId: "about-close", onClick: onClose }]}>
+      {error && <p className="field-error">{error}</p>}
+      {about && compiler && (
+        <div className="about">
+          <table className="about-table">
+            <tbody>
+              <tr><th>المحرر</th><td dir="ltr" data-testid="about-editor">{about.editor_version}</td></tr>
+              <tr>
+                <th>المجمّع المستعمل الآن</th>
+                <td data-testid="about-compiler">
+                  {compiler.checking ? "يُفحص الآن…" : (
+                    <>
+                      <span dir="ltr">meem {compiler.build || compiler.version || "؟"}</span> — {compiler.source === "custom" ? "مجمّع مخصص من الإعدادات" : `المضمَّن في المحرر${ORIGIN_LABEL[compiler.origin] ?? ""}`}
+                      {compiler.ok ? " · سليم" : " · لا يعمل"}
+                    </>
+                  )}
+                </td>
+              </tr>
+              <tr><th>مساره</th><td dir="ltr" className="about-path">{compiler.meem || "—"}</td></tr>
+              <tr><th>الحزمة التي بُني عليها المحرر</th><td dir="ltr">meem {compiler.pinned_version} · contract {compiler.supported_contract}</td></tr>
+              {compiler.self_test && <tr><th>الفحص الذاتي</th><td>{compiler.self_test}</td></tr>}
+              {bundle && (
+                <tr>
+                  <th>معلومات الحزمة</th>
+                  <td dir="ltr" data-testid="about-bundle">
+                    {field("platform")} · Python {field("python")} · llvmlite {field("llvmlite")} · commit {field("commit").slice(0, 8)}
+                    {field("dirty") === "true" ? " (dirty)" : ""} · {field("built")}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+          <h4 className="about-heading">رخص المكوّنات المضمَّنة مع المجمّع</h4>
+          {about.notice
+            ? <pre className="about-notice" dir="auto" data-testid="about-notice">{about.notice}</pre>
+            : <p className="field-hint">هذا المجمّع لا يسلّم ملف NOTICE (مجمّع مخصص ليس حزمة مضمَّنة).</p>}
+          {about.licenses.length > 0 && (
+            <div className="about-licenses" data-testid="about-licenses">
+              {about.licenses.map((name) => (
+                <button
+                  key={name} className={`btn btn-quiet ${license?.name === name ? "active" : ""}`} dir="ltr"
+                  onClick={() => invoke<string>("about_license", { name }).then((text) => setLicense({ name, text })).catch((err) => setError(String(err)))}
+                >{name}</button>
+              ))}
+            </div>
+          )}
+          {license && <pre className="about-notice about-license" dir="ltr" data-testid="about-license">{license.text}</pre>}
+          <EditorLicenses />
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+/** نافذة «بناء»: اسم الملف الناتج (الافتراضي بجوار المصدر باسمه بلا امتداد) وخيارات البناء التي يعلنها المجمّع. */
+function BuildModal({ target, extension, onBuild, onCancel }: {
+  target: string; extension: string; onBuild: (output: string, flags: string[]) => void; onCancel: () => void;
+}) {
+  const fallback = defaultOutput(target, extension);
+  const [output, setOutput] = useState(fallback);
+  const [options, setOptions] = useState<CompilerOption[]>([]);
+  const [flags, setFlags] = useState<Record<string, boolean>>({});
+  // «محسّن» (‎-O‎): وصفه من المجمّع إن أعلن الميزة build-opt، وإلا null فلا يُعرض
+  const [optimizeHint, setOptimizeHint] = useState<string | null>(null);
+  const [optimize, setOptimize] = useState(false);
+  const problem = outputProblem(output, target, extension);
+
+  useEffect(() => {
+    let alive = true;
+    invoke<RunOptions>("compiler_options").then((r) => {
+      if (!alive) return;
+      setOptions(r.build_options ?? []);
+      setOptimizeHint(r.optimize ?? null);
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
+
+  const build = () => {
+    if (problem) return;
+    const chosen = options.filter((o) => flags[o.flag]).map((o) => o.flag);
+    onBuild(output.trim() === fallback ? "" : output, optimizeHint !== null && optimize ? [OPTIMIZE_FLAG, ...chosen] : chosen);
+  };
+  return (
+    <Modal
+      title={`بناء ملف تنفيذي — ${target}`} testId="build-modal" onCancel={onCancel}
+      actions={[
+        { label: "🔨 بناء", kind: "primary", testId: "build-confirm", disabled: Boolean(problem), onClick: build },
+        { label: "إلغاء", onClick: onCancel },
+      ]}
+    >
+      <p className="field-hint">ملف مستقل يعمل بلا ميم ولا بايثون. يُحفظ الملف أولاً، وتظهر أخطاء البناء في قائمة المشاكل.</p>
+      <label className="field-label" htmlFor="build-output">اسم الملف الناتج (مسار نسبي في المشروع):</label>
+      <input
+        id="build-output" className="field-input" dir="auto" autoFocus value={output} spellCheck={false} data-testid="build-output"
+        onChange={(e) => setOutput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") build(); }}
+      />
+      {problem && <p className="field-error" data-testid="build-output-error">{problem}</p>}
+      {optimizeHint !== null && (
+        <label className="option-item" title={optimizeHint} data-testid="build-optimize-row">
+          <input type="checkbox" checked={optimize} data-testid="build-optimize" onChange={(e) => setOptimize(e.target.checked)} />
+          <strong>محسّن</strong>
+          <code dir="ltr">{OPTIMIZE_FLAG}</code>
+          <span className="option-text">{optimizeHint}</span>
+        </label>
+      )}
+      {options.length > 0 && (
+        <>
+          <label className="field-label">خيارات البناء:</label>
+          <div className="option-list" data-testid="build-options">
+            {options.map((o) => (
+              <label key={o.flag} className="option-item" title={o.description}>
+                <input
+                  type="checkbox" checked={Boolean(flags[o.flag])} data-testid={`build-flag-${o.flag}`}
+                  onChange={(e) => setFlags((prev) => ({ ...prev, [o.flag]: e.target.checked }))}
+                />
+                <code dir="ltr">{o.flag}</code>
+                <span className="option-text">{o.description}</span>
+              </label>
+            ))}
+          </div>
+        </>
+      )}
     </Modal>
   );
 }

@@ -1,27 +1,33 @@
 // Prevents additional console window on Windows in release
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod compiler;
+mod debug_input;
 mod files;
 mod language;
 mod options;
-mod overlay;
-mod runner;
 mod settings;
+mod terminal;
+mod tree;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use tauri::{Emitter, Manager, RunEvent, State, WindowEvent};
 
-use runner::RunSlot;
 use settings::Settings;
 
 /// الحالة المشتركة بين أوامر الواجهة.
 pub struct AppState {
     pub settings: Mutex<Settings>,
-    pub run: RunSlot,
-    /// نسخة الظل المؤقتة لملفات المشروع (للفحص مع المحتوى غير المحفوظ).
-    pub overlay: Mutex<overlay::Overlay>,
+    /// تجربة الطرفية (spike): الطرفيات المفتوحة.
+    pub terminals: terminal::Terminals,
+    /// المجمّع المستعمل ونتيجة فحصه (يجري في الخلفية عند البدء).
+    pub compiler: compiler::Compiler,
+    /// سجل تصحيح إدخال الطرفية (MEEM_DEBUG_INPUT)؛ معطّل بلا المتغير.
+    pub input_debug: debug_input::InputDebug,
+    /// مراقبة ملفات المشروع (شجرة المستكشف).
+    pub tree: tree::TreeWatch,
     /// هل في الواجهة تعديلات غير محفوظة؟ (تحدّثها الواجهة؛ تُفحص عند طلب إغلاق النافذة)
     pub dirty: AtomicBool,
     pub allow_close: AtomicBool,
@@ -50,18 +56,90 @@ fn e2e_report(line: String) {
     }
 }
 
+/// متغيرات البيئة التي ضبطها المحرر لنفسه لعرض WebKit (لا تُورَّث لصدفة الطرفية).
+static OWN_ENV: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+/// ما ضبطه المحرر لنفسه من متغيرات العرض.
+pub fn own_render_env() -> Vec<&'static str> {
+    OWN_ENV.lock().unwrap().clone()
+}
+
+/// هل يضبط المحرر WEBKIT_DISABLE_COMPOSITING_MODE=1؟ نعم في لينكس ما لم يحدده المستخدم بنفسه (أي قيمة) أو
+/// يطلب إبقاء التركيب المسرَّع بـ MEEM_WEBKIT_COMPOSITING=1.
+pub fn should_disable_compositing(linux: bool, existing: Option<&str>, keep: Option<&str>) -> bool {
+    linux && existing.is_none() && !matches!(keep.map(str::trim), Some("1" | "true" | "yes" | "on"))
+}
+
+/// هل يضبط المحرر LIBGL_ALWAYS_SOFTWARE=1؟ في لينكس حين لا جهاز رسوميات يُفتح (لا ‎/dev/dri/renderD*‎: حاوية، آلة
+/// افتراضية بلا تسريع، جلسة بعيدة)، وما لم يحدده المستخدم. بلا ذلك تفشل عملية WebKit في إنشاء سياق EGL وتبقى
+/// النافذة فارغة (شوهد مع AppImage في حاوية بلا ‎/dev/dri‎).
+pub fn should_use_software_gl(linux: bool, has_render_node: bool, existing: Option<&str>) -> bool {
+    linux && !has_render_node && existing.is_none()
+}
+
+fn has_render_node() -> bool {
+    std::fs::read_dir("/dev/dri")
+        .map(|entries| entries.flatten().any(|e| e.file_name().to_string_lossy().starts_with("renderD")))
+        .unwrap_or(false)
+}
+
+/// متغيرات عرض WebKitGTK يجب أن تُضبط قبل إنشاء أي نافذة، فتُضبط هنا أول main، ولا يحتاجها المستخدم في أمر التشغيل.
+fn prepare_webkit() {
+    let linux = cfg!(target_os = "linux");
+    let mut own = OWN_ENV.lock().unwrap();
+    let existing = std::env::var("WEBKIT_DISABLE_COMPOSITING_MODE").ok();
+    let keep = std::env::var("MEEM_WEBKIT_COMPOSITING").ok();
+    if should_disable_compositing(linux, existing.as_deref(), keep.as_deref()) {
+        std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+        own.push("WEBKIT_DISABLE_COMPOSITING_MODE");
+    }
+    if should_use_software_gl(linux, linux && has_render_node(), std::env::var("LIBGL_ALWAYS_SOFTWARE").ok().as_deref()) {
+        std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+        own.push("LIBGL_ALWAYS_SOFTWARE");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{should_disable_compositing, should_use_software_gl};
+
+    #[test]
+    fn software_gl_only_without_a_render_device() {
+        assert!(should_use_software_gl(true, false, None), "لينكس بلا جهاز رسوميات");
+        assert!(!should_use_software_gl(true, true, None), "جهاز رسوميات موجود");
+        assert!(!should_use_software_gl(true, false, Some("0")), "المستخدم حدّد القيمة");
+        assert!(!should_use_software_gl(false, false, None), "غير لينكس");
+    }
+
+    #[test]
+    fn compositing_is_disabled_on_linux_unless_the_user_decided() {
+        assert!(should_disable_compositing(true, None, None));
+        assert!(should_disable_compositing(true, None, Some("0")));
+        assert!(!should_disable_compositing(false, None, None), "غير لينكس");
+        assert!(!should_disable_compositing(true, Some("0"), None), "المستخدم حدّد القيمة");
+        assert!(!should_disable_compositing(true, Some("1"), None), "مضبوط أصلاً");
+        assert!(!should_disable_compositing(true, None, Some("1")), "طلب إبقاء التركيب المسرَّع");
+    }
+}
+
 fn main() {
+    prepare_webkit();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let loaded = settings::load(app.handle());
             app.manage(AppState {
                 settings: Mutex::new(loaded),
-                run: RunSlot::default(),
-                overlay: Mutex::new(overlay::Overlay::default()),
+                terminals: terminal::Terminals::default(),
+                tree: tree::TreeWatch::default(),
+                compiler: compiler::Compiler::default(),
+                input_debug: debug_input::InputDebug::from_env(),
                 dirty: AtomicBool::new(false),
                 allow_close: AtomicBool::new(false),
             });
+            // الفحص الذاتي للمجمّع لا يؤخر ظهور الواجهة: يبدأ الآن في خيط خلفي
+            compiler::Compiler::start_check(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -79,21 +157,43 @@ fn main() {
             settings::set_settings,
             settings::pick_project_dir,
             settings::open_project,
-            settings::env_info,
+            settings::set_project_state,
+            compiler::env_info,
+            compiler::recheck_compiler,
+            compiler::about_info,
+            compiler::about_license,
+            debug_input::debug_input_file,
+            debug_input::debug_input_events,
             language::language_info,
             language::check_code,
             language::compiler_options,
+            language::run_command,
+            language::build_program,
             language::fix_code,
             language::module_info,
             language::available_modules,
+            terminal::term_open,
+            terminal::term_write,
+            terminal::term_has_compiler,
+            terminal::term_resize,
+            terminal::term_scroll,
+            terminal::term_search,
+            terminal::term_redraw,
+            terminal::term_busy,
+            terminal::term_close,
             files::list_files,
             files::read_file,
             files::save_file,
             files::save_input,
-            runner::run_start,
-            runner::run_stop,
-            runner::run_input,
-            runner::run_close_stdin,
+            tree::tree_list,
+            tree::tree_create,
+            tree::tree_rename,
+            tree::tree_copy,
+            tree::tree_trash,
+            tree::tree_delete,
+            tree::tree_find,
+            tree::tree_reveal,
+            tree::tree_watch,
             set_dirty,
             confirm_close,
             e2e_report,
@@ -103,9 +203,8 @@ fn main() {
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
-            // لا نترك برنامج المستخدم يتيماً بعد إغلاق المحرر
-            app_handle.state::<AppState>().run.kill_running("closed");
-            app_handle.state::<AppState>().overlay.lock().unwrap().clear();
+            // لا نترك صدفة ولا برنامجاً يتيماً بعد إغلاق المحرر
+            app_handle.state::<AppState>().terminals.kill_all();
         }
     });
 }

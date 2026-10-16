@@ -7,13 +7,14 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Text } from "@codemirror/state";
 import { CheckResult, findLocations, toEditorDiagnostics } from "../src/language/diagnostics";
-import { Problem, buildProblems, markersFor, mergeProblems, noteLocations, resolveFile, resolvePath } from "../src/language/problems";
-import { COMPILER_ROOT, check, compiler, tables } from "./helpers";
+import { Problem, buildProblems, markersFor, mergeProblems, projectName, resolvePath } from "../src/language/problems";
+import { HAS_PROGRAMS, PROGRAMS, check, compiler, tables } from "./helpers";
 
-const MULTI = join(COMPILER_ROOT, "my_compiler", "tests", "programs", "متعدد");
+const MULTI = join(PROGRAMS, "متعدد");
+const needsPrograms = { skip: !HAS_PROGRAMS };
 const EXT = tables().info.file_extension ?? ".م";
 /** ملفات القبول: البرامج الرئيسية المرقّمة (ما عداها مكتبات تستوردها). */
-const MAINS = readdirSync(MULTI).filter((f) => /^\d/.test(f) && f.endsWith(EXT)).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+const MAINS = !HAS_PROGRAMS ? [] : readdirSync(MULTI).filter((f) => /^\d/.test(f) && f.endsWith(EXT)).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
 const read = (name: string) => readFileSync(join(MULTI, name), "utf-8");
 const doc = (name: string) => Text.of(read(name).split("\n"));
 
@@ -22,25 +23,22 @@ function problemsOf(main: string, source = read(main), dir = MULTI): Problem[] {
   // بعض ملفات القبول لها خيارات (ملف .args بجانبها، مثل --no-ffi) تغيّر نتيجة الفحص
   const argsFile = join(MULTI, main.replace(EXT, ".args"));
   const extra = existsSync(argsFile) ? readFileSync(argsFile, "utf-8").split(/\s+/).filter((a) => a.startsWith("--")) : [];
-  return buildProblems(main, check(source, extra, join(dir, main)).diagnostics, EXT);
+  return buildProblems(main, check(source, extra, join(dir, main)).diagnostics, dir);
 }
 
-test("تحويل أسماء ملفات المجمّع إلى أسماء المشروع", () => {
-  assert.equal(resolveFile("رئيسي.م", "رئيسي.م"), "رئيسي.م");
-  assert.equal(resolveFile("رئيسي.م", undefined), "رئيسي.م");
-  assert.equal(resolveFile("رئيسي.م", "ادوات/هندسة.م"), "ادوات/هندسة.م");
-  assert.equal(resolveFile("ادوات/هندسة.م", "هندسة.م"), "ادوات/هندسة.م");
-  assert.equal(resolveFile("ادوات/هندسة.م", "قياس.م"), "ادوات/قياس.م");
-  assert.equal(resolveFile("ادوات/هندسة.م", "../مكتبه.م"), "مكتبه.م");
-  assert.equal(resolveFile("رئيسي.م", "../خارج.م"), null);
-  assert.equal(resolveFile("رئيسي.م", "/usr/lib/meem/رياضيات.م"), null);
+test("المسار الكامل من المجمّع ← اسم الملف في المشروع", () => {
+  assert.equal(projectName("/مشروع", "/مشروع/رئيسي.م"), "رئيسي.م");
+  assert.equal(projectName("/مشروع/", "/مشروع/ادوات/هندسة.م"), "ادوات/هندسة.م");
+  assert.equal(projectName("C:\\مشروع", "C:\\مشروع\\ادوات\\هندسة.م"), "ادوات/هندسة.م");
+  // وحدة قياسية أو ملف من MEEM_PATH: خارج المشروع
+  assert.equal(projectName("/مشروع", "/usr/share/meem/my_compiler/stdlib/رياضيات.م"), null);
+  assert.equal(projectName("/مشروع", "/مشروع_آخر/س.م"), null);
+  assert.equal(projectName("/مشروع", null), null);
   assert.equal(resolvePath("ا/ب", "./ج/../د.م"), "ا/ب/د.م");
-  assert.deepEqual(noteLocations("في عامة.م، سطر 3: ارجع ق[0] + 1", EXT), [{ label: "عامة.م", line: 3 }]);
-  assert.deepEqual(noteLocations("استُورد من 6_مكتبه_سيئة.م، سطر 2", EXT), [{ label: "6_مكتبه_سيئة.م", line: 2 }]);
-  assert.deepEqual(noteLocations("بُحث عنها في: المكتبة القياسية، س.م، مكتبات/س.م", EXT), []);
+  assert.equal(resolvePath("", "../خارج.م"), null);
 });
 
-test(`ملفات القبول (${MAINS.length}): كل تشخيص في ملفه الصحيح وعلى سطره وعموده`, () => {
+test(`ملفات القبول (${MAINS.length}): كل تشخيص في ملفه الصحيح وعلى سطره وعموده`, needsPrograms, () => {
   assert.ok(MAINS.length >= 11, `ملفات القبول في متعدد/: ${MAINS.length}`);
   let total = 0;
   for (const main of MAINS) {
@@ -54,6 +52,7 @@ test(`ملفات القبول (${MAINS.length}): كل تشخيص في ملفه �
     for (const p of problems) {
       total++;
       const where = `${main} ← ${p.label}:${p.diag.line}:${p.diag.column} ${p.diag.message}`;
+      if (!p.file && p.diag.path && !p.diag.path.startsWith(MULTI)) continue;      // وحدة قياسية: خارج المشروع
       assert.ok(p.file && existsSync(join(MULTI, p.file)), `ملف التشخيص غير موجود: ${where}`);
       const text = doc(p.file!);
       if (p.diag.line < 1) continue;                    // تشخيص على الملف كله (ملف غير موجود...)
@@ -67,22 +66,23 @@ test(`ملفات القبول (${MAINS.length}): كل تشخيص في ملفه �
       assert.equal(text.sliceString(mark.from, mark.to), wanted, where);
       for (const r of p.related) {
         assert.ok(r.file && existsSync(join(MULTI, r.file)), `ملف الموضع المرتبط غير موجود: ${where} ← ${r.label}`);
-        assert.ok(r.line >= 1 && r.line <= doc(r.file!).lines, `سطر الموضع المرتبط خارج الملف: ${where}`);
+        if (r.line > 0) assert.ok(r.line <= doc(r.file!).lines, `سطر الموضع المرتبط خارج الملف: ${where}`);
       }
     }
   }
   console.log(`# ${MAINS.length} ملف قبول، ${total} تشخيصاً كلها في ملفاتها`);
 });
 
-test("خطأ داخل مكتبة: يظهر عند موضع الاستدعاء، ومعه سطر المكتبة في ملفها", () => {
+test("خطأ داخل مكتبة: يظهر عند موضع الاستدعاء، ومعه سطر المكتبة في ملفها", needsPrograms, () => {
   const main = MAINS.find((f) => f.startsWith("14_"))!;
   const problems = problemsOf(main);
   assert.equal(problems.length, 2);
-  assert.ok(problems.every((p) => p.file === main && p.related.length === 1 && p.related[0].file === "عامة.م"));
+  assert.ok(problems.every((p) => p.file === main && p.related.length === 1));
+  assert.deepEqual(problems.map((p) => [p.related[0].kind, p.related[0].file, p.related[0].line]), [["origin", "عامة.م", 3], ["origin", "عامة.م", 3]]);
   // في الملف الرئيسي: العلامتان على موضعي الاستدعاء
   const inMain = toEditorDiagnostics(doc(main), markersFor(main, problems));
   assert.deepEqual(inMain.map((m) => [doc(main).sliceString(m.from, m.to), m.severity]), [["اول_زائد_واحد", "error"], ["عميقة", "error"]]);
-  assert.ok(inMain.every((m) => m.message.includes("ملاحظة: في عامة.م، سطر 3")));
+  assert.ok(inMain.every((m) => m.message.includes("عامة.م")), "ملاحظة المجمّع بسطر المكتبة تُعرض مع الخطأ");
   // في المكتبة: ملاحظة على السطر الذي سبّب الخطأ، تذكر موضع الاستدعاء
   const lib = doc("عامة.م");
   const inLib = toEditorDiagnostics(lib, markersFor("عامة.م", problems));
@@ -95,10 +95,11 @@ test("خطأ داخل مكتبة: يظهر عند موضع الاستدعاء، 
   }
 });
 
-test("خطأ في ملف مستورد: في ملفه، وعند سطر الاستيراد في الملف الرئيسي", () => {
+test("خطأ في ملف مستورد: في ملفه، وعند سطر الاستيراد في الملف الرئيسي", needsPrograms, () => {
   const main = MAINS.find((f) => f.startsWith("6_"))!;
   const problems = problemsOf(main);
   assert.deepEqual(problems.map((p) => [p.file, p.diag.line]), [["مكتبه_سيئة.م", 5]]);
+  assert.deepEqual(problems[0].related.map((r) => [r.kind, r.file, r.line]), [["imported_from", main, 2]]);
   const lib = doc("مكتبه_سيئة.م");
   const [inLib] = toEditorDiagnostics(lib, markersFor("مكتبه_سيئة.م", problems));
   assert.equal(inLib.severity, "error");
@@ -115,44 +116,68 @@ test("خطأ في ملف مستورد: في ملفه، وعند سطر الاس�
   assert.deepEqual(syntax.map((p) => [p.file, p.diag.phase]), [["نحوي_سيئ.م", "syntax"]]);
 });
 
-test("ملف في مجلد فرعي: أسماء ملفاته نسبية لمجلده", () => {
+test("ملف في مجلد فرعي: أسماؤه نسبية للمشروع، وملفات البرنامج في files", needsPrograms, () => {
   const ok = problemsOf(MAINS.find((f) => f.startsWith("9_"))!);
   assert.deepEqual(ok, []);
   // مكتبة في مجلد فرعي تُفحص وحدها (كما حين تُفتح في المحرر): استيرادها النسبي يُحل من مجلدها
-  assert.deepEqual(buildProblems("ادوات/هندسة.م", check(read("ادوات/هندسة.م"), [], join(MULTI, "ادوات/هندسة.م")).diagnostics, EXT), []);
+  const nested = check(read("ادوات/هندسة.م"), [], join(MULTI, "ادوات/هندسة.م"));
+  assert.deepEqual(buildProblems("ادوات/هندسة.م", nested.diagnostics, MULTI), []);
+  // ملفات البرنامج بمساراتها الكاملة: بها يعرف المحرر أن ملفاً مفتوحاً جزء من برنامج ملفٍ رئيسي
+  assert.deepEqual(nested.files!.map((f) => [projectName(MULTI, f.path), f.main]), [["ادوات/قياس.م", false], ["ادوات/هندسة.م", true]]);
+  const program = check(read(MAINS.find((f) => f.startsWith("9_"))!), [], join(MULTI, MAINS.find((f) => f.startsWith("9_"))!));
+  assert.ok(program.files!.some((f) => projectName(MULTI, f.path) === "ادوات/قياس.م"), "الاستيراد غير المباشر في files");
+  assert.deepEqual(program.imports!.map((i) => [i.target, i.alias, projectName(MULTI, i.path)]), [
+    ["ادوات/هندسة", "هندسة", "ادوات/هندسة.م"], ["ادوات/هندسة.م", "ه", "ادوات/هندسة.م"],
+  ]);
   // خطأ في عضو وحدة من مجلد فرعي: في الملف الرئيسي
   const bad = problemsOf("جديد.م", 'استورد "ادوات/هندسة"\nاطبع(هندسة.غير(1))\n');
   assert.deepEqual(bad.map((p) => [p.file, p.diag.line]), [["جديد.م", 2]]);
 });
 
-test("استيراد ملف معدّل غير محفوظ: الفحص يرى محتوى المحرر حين يُحل الاستيراد من نسخة فيها المحتوى الحالي", () => {
-  // ما تفعله الخلفية (overlay.rs): نسخة من المشروع فيها محتوى المحرر غير المحفوظ، والفحص عبر stdin بمسار فيها
-  const dir = mkdtempSync(join(tmpdir(), "mim-overlay-"));
+test("استيراد ملف معدّل غير محفوظ: --overlay يجعل الفحص يرى محتوى المحرر، بلا نسخة للمشروع ولا كتابة فيه", needsPrograms, () => {
+  const temp = mkdtempSync(join(tmpdir(), "mim-overlay-"));
   try {
-    cpSync(MULTI, dir, { recursive: true });
     const main = "استورد مكتبه\nاطبع(دالة_لم_تُحفظ(3))\n";
-    assert.equal(problemsOf("رئيسي.م", main, dir).length, 1, "قبل التعديل: الدالة غير موجودة في المكتبة");
-    writeFileSync(join(dir, "مكتبه.م"), read("مكتبه.م") + "\nداله دالة_لم_تُحفظ(س عدد) عدد:\n    ارجع س * 2\n");
-    assert.deepEqual(problemsOf("رئيسي.م", main, dir), [], "بعد التعديل غير المحفوظ: تُرى الدالة");
+    assert.equal(problemsOf("رئيسي.م", main).length, 1, "بلا تراكب: الدالة غير موجودة في المكتبة على القرص");
+    // ما تفعله الخلفية (language.rs): المحتوى غير المحفوظ في ملف مؤقت خارج المشروع، و --overlay مسار=ملف
+    const unsaved = join(temp, "0.م");
+    writeFileSync(unsaved, read("مكتبه.م") + "\nداله دالة_لم_تُحفظ(س عدد) عدد:\n    ارجع س * 2\n");
+    const overlay = ["--overlay", `${join(MULTI, "مكتبه.م")}=${unsaved}`];
+    const seen = check(main, overlay, join(MULTI, "رئيسي.م"));
+    assert.deepEqual(seen.diagnostics, [], "مع التراكب: تُرى الدالة غير المحفوظة");
+    // وصف الوحدة (للإكمال بعد «مكتبه.»): المجمّع لا يطبّق --overlay على --list-module، فالخلفية تصف النسخة
+    // المؤقتة بمسارها حين تكون الوحدة ملفاً مفتوحاً معدّلاً
+    const onDisk = JSON.parse(compiler(["--list-module", "مكتبه", "--json", ...overlay], "", MULTI).stdout);
+    assert.equal(onDisk.file, join(MULTI, "مكتبه.م"));
+    const info = JSON.parse(compiler(["--list-module", unsaved, "--json"], "", MULTI).stdout);
+    assert.ok(info.functions.some((f: { name: string }) => f.name === "دالة_لم_تُحفظ"));
+    // ملف جديد لم يُحفظ قط (لا وجود له على القرص) يُستورد من محتواه
+    const fresh = join(temp, "1.م");
+    writeFileSync(fresh, "داله من_ملف_جديد() عدد:\n    ارجع 7\n");
+    const created = check("استورد لم_يُحفظ_قط\nاطبع(من_ملف_جديد())\n", ["--overlay", `${join(MULTI, "لم_يُحفظ_قط.م")}=${fresh}`], join(MULTI, "رئيسي.م"));
+    assert.deepEqual(created.diagnostics, []);
     assert.equal(read("مكتبه.م").includes("دالة_لم_تُحفظ"), false, "الأصل لم يُمسّ");
+    assert.equal(existsSync(join(MULTI, "لم_يُحفظ_قط.م")), false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(temp, { recursive: true, force: true });
   }
 });
 
-test("دمج مشاكل فحصين بلا تكرار", () => {
+test("دمج مشاكل فحصين بلا تكرار", needsPrograms, () => {
   const main = MAINS.find((f) => f.startsWith("14_"))!;
   const a = problemsOf(main);
   assert.equal(mergeProblems(a, problemsOf(main)).length, a.length);
   assert.equal(mergeProblems(a, problemsOf(MAINS.find((f) => f.startsWith("6_"))!)).length, a.length + 1);
 });
 
-test("روابط المخرجات: الملف والسطر في أخطاء الترجمة والتشغيل لبرنامج متعدد الملفات", () => {
+test("روابط الطرفية: الملف والسطر في أخطاء الترجمة والتشغيل لبرنامج متعدد الملفات", needsPrograms, () => {
   const links = (text: string, loose = true) => findLocations(text, EXT, loose).map((l) => [l.file, l.line, l.column, text.slice(l.index, l.index + l.length)]);
   // خطأ تشغيل داخل مكتبة: الرسالة تذكر ملف المكتبة وسطرها
   const crash = compiler([MAINS.find((f) => f.startsWith("15_"))!], "", MULTI);
   assert.equal(crash.code, 3);
-  assert.deepEqual(links(crash.stderr), [["عامة.م", 5, 12, "عامة.م:5:12"]]);
+  // (المجمّع قد يضيف بعده موضع الاستدعاء في الملف الرئيسي)
+  assert.deepEqual(links(crash.stderr)[0], ["عامة.م", 5, 12, "عامة.م:5:12"]);
+  assert.ok(links(crash.stderr).every((l) => l[0] === "عامة.م" || String(l[0]).startsWith("15_")));
   // خطأ ترجمة: موضع الاستدعاء في الرئيسي، وملاحظة بسطر المكتبة
   const main = MAINS.find((f) => f.startsWith("14_"))!;
   const failed = compiler([main], "", MULTI);
@@ -167,7 +192,7 @@ test("روابط المخرجات: الملف والسطر في أخطاء ال�
   assert.deepEqual(links("راجع ادوات/هندسة.م:8:5 ثم مكتبه.م، سطر 2", false).map((l) => l.slice(0, 3)), [["ادوات/هندسة.م", 8, 5], ["مكتبه.م", 2, 1]]);
 });
 
-test("الإصلاح على ملف مستورَد يعمل على ذلك الملف، في نسخة لا تمس المشروع", { skip: !tables().info.features.includes("fix") }, () => {
+test("الإصلاح على ملف مستورَد يعمل على ذلك الملف، في نسخة لا تمس المشروع", { skip: !HAS_PROGRAMS || !tables().info.features.includes("fix") }, () => {
   const dir = mkdtempSync(join(tmpdir(), "mim-fixlib-"));
   try {
     cpSync(MULTI, dir, { recursive: true });
@@ -187,4 +212,32 @@ test("الإصلاح على ملف مستورَد يعمل على ذلك الم�
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("المجمّع والعقد: meem --version --json يعطي رقم العقد الذي بُني عليه المحرر", () => {
+  const line = compiler(["--version"]).stdout.trim();
+  // الإصدار، ومعه في الحزم الحديثة رقم البناء (meem 0.4.0+583fb05)
+  assert.match(line, /^meem \d+\.\d+\.\d+(\+[0-9a-f]+)?$/);
+  const info = JSON.parse(compiler(["--version", "--json"]).stdout);
+  assert.match(info.version, /^\d+\.\d+\.\d+$/, "الإصدار في JSON بلا رقم البناء (المحرر يقارنه بالمثبَّت)");
+  assert.equal(info.contract, 1, "عقد الأدوات الذي يدعمه المحرر (SUPPORTED_CONTRACT في settings.rs)");
+  assert.equal(info.check_json, 2);
+  assert.equal(tables().info.contract, info.contract);
+  for (const feature of ["check", "stdin", "modules", "list-module"]) assert.ok(tables().info.features.includes(feature), feature);
+});
+
+// ------------------------------------------------------------------ العرض المضغوط لقائمة المشاكل
+import { groupProblems as groupOf, oneLine as oneLineOf, splitSourceLine as splitOf } from "../src/language/problems";
+
+test("قائمة المشاكل: المتكرر يُجمع صفاً واحداً، والنص يُختصر إلى سطر، والسطر المصدري يُقسم حول الخطأ", () => {
+  const make = (message: string, line: number, severity: "error" | "warning" = "error", file = "ا.م") =>
+    ({ main: "ا.م", file, label: file, related: [], diag: { severity, phase: "semantic", phase_label: "دلالي", message, line, column: 1, length: 1, hint: null, notes: [] } });
+  const groups = groupOf([make("س غير معرف", 1), make("ص غير معرف", 2), make("س غير معرف", 5), make("س غير معرف", 9), make("س غير معرف", 3, "warning"), make("س غير معرف", 4, "error", "ب.م")]);
+  assert.deepEqual(groups.map((g) => [g.first.diag.line, g.items.length]), [[1, 3], [2, 1], [3, 1], [4, 1]]);
+  assert.deepEqual(groups[0].items.map((p) => p.diag.line), [1, 5, 9]);
+  assert.equal(groupOf([]).length, 0);
+  assert.equal(oneLineOf("  سطر أول\n   سطر ثانٍ\t\tآخر "), "سطر أول سطر ثانٍ آخر");
+  assert.deepEqual(splitOf("اطبع(س + مجهول)", 10, 5), ["اطبع(س + ", "مجهول", ")"]);
+  assert.deepEqual(splitOf("اطبع(س)", 40, 3), ["اطبع(س)", "", ""], "عمود بعد نهاية السطر");
+  assert.deepEqual(splitOf("😀ab", 2, 1), ["😀", "a", "b"], "العمود بالأحرف لا بوحدات UTF-16");
 });

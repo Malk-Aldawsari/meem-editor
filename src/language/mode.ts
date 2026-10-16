@@ -48,8 +48,9 @@ type BracketKind = "call" | "params" | "type" | "other";
 
 interface ModeState {
   inString: boolean;
-  /** الاسم التالي هو اسم دالة أو هيكل يُعرَّف الآن. */
+  /** الاسم التالي هو اسم دالة أو هيكل يُعرَّف الآن؛ definesStruct: هيكل (يتبعه جسم من الحقول). */
   expectDefinition: boolean;
+  definesStruct: boolean;
   /** الاسم التالي نوع (بعد اسم متغير أو معامل أو حقل، أو نوع إرجاع الدالة). */
   expectType: boolean;
   /** القوس المربع التالي يفتح وسائط نوع لا فهرسة. */
@@ -165,13 +166,11 @@ export function buildMode(tables: LanguageTables) {
       state.modulePending = true;
       return "langModule";
     }
-    // كلمة تعريف تسبق كلمة تعريف أخرى (خارجي ["مكتبة"] داله ...): الثانية كلمة مفتاحية والاسم بعدها
-    if (state.expectDefinition && tables.definitionWords.has(text)) return "langKeyword";
     if (state.expectDefinition) {
       state.expectDefinition = false;
-      // «داله اسم(» تعريف دالة؛ وغيره (هيكل اسم:) يفتح جسماً من الحقول
-      if (followedByCall(stream)) state.paramsNext = true;
-      else state.structIndent = stream.indentation();
+      // «هيكل اسم:» يفتح جسماً من الحقول؛ «داله اسم(» تليها المعاملات (ومثلها تصريح «خارجي»)
+      if (state.definesStruct) state.structIndent = stream.indentation();
+      else if (followedByCall(stream)) state.paramsNext = true;
       return "langDefinition";
     }
     if (state.expectType || top === "type") {
@@ -197,7 +196,10 @@ export function buildMode(tables: LanguageTables) {
     // «باسم» يليها نص: اسم الدالة في مكتبة C بعد تصريحها (… كسر باسم "sqrt")؛ اسم يليه نص لا معنى آخر له
     if (tables.aliasWords.has(text) && stream.match(/^[ \t]*"/, false)) return "langKeyword";
     if (kw && (!kw.contextual || contextualHere(text, atStart, stream))) {
-      if (tables.definitionWords.has(text)) state.expectDefinition = true;
+      if (tables.definitionWords.has(text)) {
+        state.expectDefinition = true;
+        state.definesStruct = tables.structWords.has(text);
+      }
       if (atStart && kw.kind === "declaration") state.atStart = true;       // ثابت اسم نوع = ...
       if (atStart && tables.importWords.has(text)) state.importStage = 1;
       return kw.kind === "logic" ? "langLogicOperator" : "langKeyword";
@@ -249,7 +251,7 @@ export function buildMode(tables: LanguageTables) {
   }
 
   const fresh = (): ModeState => ({
-    inString: false, expectDefinition: false, expectType: false, typeArgsNext: false, paramsNext: false,
+    inString: false, expectDefinition: false, definesStruct: false, expectType: false, typeArgsNext: false, paramsNext: false,
     expectParam: false, atStart: true, afterDot: false, prev: "", brackets: [], structIndent: -1, inStructBody: false,
     importStage: 0, modules: [], modulePending: false, afterModuleDot: false,
   });

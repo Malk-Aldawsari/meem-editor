@@ -76,6 +76,17 @@ pub fn source_path(state: &State<AppState>, name: &str) -> Result<PathBuf, Strin
     Ok(state.settings.lock().unwrap().project_path()?.join(name))
 }
 
+/// أي ملف نصي داخل المشروع (يُفتح من شجرة الملفات): مساره يُحلّ داخل الجذر، بلا خروج منه ولو برابط رمزي.
+fn project_file(state: &State<AppState>, name: &str) -> Result<PathBuf, String> {
+    if name.is_empty() {
+        return Err("لا اسم ملف".into());
+    }
+    crate::tree::resolve(&state.settings.lock().unwrap().project_path()?, name, true)
+}
+
+/// أكبر ملف يُفتح في المحرر.
+const MAX_OPEN_BYTES: u64 = 8 * 1024 * 1024;
+
 fn input_path(source: &PathBuf, name: &str) -> PathBuf {
     let base = name.rsplit('/').next().unwrap_or(name);
     let stem = base.strip_suffix(SOURCE_EXT).unwrap_or(base);
@@ -128,7 +139,10 @@ pub struct LoadedFile {
 
 #[tauri::command(async)]
 pub fn read_file(state: State<AppState>, name: String) -> Result<LoadedFile, String> {
-    let path = source_path(&state, &name)?;
+    let path = project_file(&state, &name)?;
+    if fs::metadata(&path).map(|m| m.len() > MAX_OPEN_BYTES).unwrap_or(false) {
+        return Err(format!("الملف '{name}' أكبر من أن يُفتح في المحرر"));
+    }
     let bytes = fs::read(&path).map_err(|e| format!("تعذّرت قراءة '{name}': {e}"))?;
     let content = String::from_utf8(bytes.clone())
         .map_err(|_| format!("الملف '{name}' ليس نصاً بترميز UTF-8"))?;
@@ -154,7 +168,11 @@ pub fn save_file(
     expected_stamp: Option<String>,
     force: bool,
 ) -> Result<SaveResult, String> {
-    let path = source_path(&state, &name)?;
+    let path = project_file(&state, &name)?;
+    if !path.exists() {
+        // ملف يُنشأ بهذا الحفظ: اسمه يخضع لقواعد أسماء العناصر الجديدة
+        crate::tree::check_entry_name(name.rsplit('/').next().unwrap_or(&name))?;
+    }
     let new_stamp = fingerprint(content.as_bytes());
 
     if let Ok(on_disk) = fs::read(&path) {

@@ -16,6 +16,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+serde_json = "1"
 
 [dependencies]
 tauri = { version = "2", features = [] }
@@ -23,15 +24,23 @@ tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+portable-pty = "0.9"
+base64 = "0.22"
+alacritty_terminal = "0.26"
+tauri-plugin-clipboard-manager = "2"
+notify = "8"
+trash = "5"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+# بلا LTO: قيس في 2026-10-11 أن LTO الكامل يصغّر الحزمة النهائية 0.5% فقط (المجمّع المضمَّن يحكم حجمها) ولا يغيّر
+# زمن البدء، ويأخذ 31 دقيقة على جهاز 8 غيغا. التفاصيل في docs/release-build.md.
 [profile.release]
-codegen-units = 1
-lto = true
+codegen-units = 8
+lto = false
 opt-level = 3
 panic = "abort"
 strip = true

@@ -9,6 +9,8 @@ export interface KeywordInfo {
   opens_block: boolean;
   /** تبقى اسماً عادياً خارج صيغتها (مثل: عام = 2024). */
   contextual: boolean;
+  /** دور الكلمة باسم ثابت من عقد الأدوات (import، alias، private_modifier، function_definition ...). */
+  role?: string;
 }
 
 export interface CompoundKeywordInfo {
@@ -46,6 +48,10 @@ export interface LanguageInfo {
   types: { word: string; description: string }[];
   /** صيغ الأنواع المركبة كما يصفها المجمّع، مثل: قائمة[نوع_العناصر] (قد تغيب في مجمّع قديم). */
   type_forms?: { form: string; example: string }[];
+  /** أنواع تواقيع الدوال الخارجية (خارجي) وما يقابلها في C؛ بعضها لا يُكتب إلا هناك. */
+  extern_types?: { word: string; c_type: string }[];
+  /** رقم عقد الأدوات عند المجمّع. */
+  contract?: number;
   constants: { word: string; type: string; description: string }[];
   builtins: BuiltinInfo[];
   operators: { symbol: string; kind: string; description: string }[];
@@ -78,6 +84,11 @@ export interface LanguageTables {
   importWords: Set<string>;
   aliasWords: Set<string>;
   modifierWords: Set<string>;
+  /** كلمة تعريف الهيكل (يتبع اسمَه جسم من الحقول)، وكلمة تصريح الدالة الخارجية (تسبق تعريف دالة بلا جسم). */
+  structWords: Set<string>;
+  externWords: Set<string>;
+  /** أنواع تواقيع «خارجي» ← نوع C المقابل. */
+  externTypes: Map<string, string>;
   /** كلمات الحلقات التي تفتح كتلة، والكلمة الفاصلة بين متغير الحلقة والمجموعة. */
   loopWords: Set<string>;
   loopSeparators: Set<string>;
@@ -89,38 +100,9 @@ function wordsOf(info: LanguageInfo, pick: (k: KeywordInfo) => boolean): Set<str
   return new Set(info.keywords.filter(pick).flatMap((k) => [k.word, ...k.aliases]));
 }
 
-/**
- * أدوار كلمات التصريح. وصف المجمّع لا يسمّي الدور، لكنه يعطي لكل كلمة مثالاً على صيغتها في وصفها
- * (description)، فنقرأ الدور من شكل المثال بدل كتابة الكلمات هنا:
- *   استورد "مسار"            ← استيراد (كلمة غير سياقية يليها نص في مثالها)
- *   خاص داله ...              ← سياقية تسبق كلمة تعريف أو تصريح
- *   استورد مكتبه باسم م       ← سياقية داخل مثال يبدأ بكلمة الاستيراد
- *   عام الاسم, الاسم          ← ما عدا ذلك: سياقية تليها قائمة أسماء
- */
-function declarationRoles(info: LanguageInfo) {
-  const declarations = info.keywords.filter((k) => k.kind === "declaration");
-  /** أمثلة الكلمة: مقاطع وصفها (يفصلها فراغان فأكثر) التي تظهر فيها الكلمة، مقطّعة عند الفراغ. */
-  const examples = (k: KeywordInfo) =>
-    k.description.split(/\s{2,}/).map((chunk) => chunk.trim().split(/\s+/)).filter((tokens) => tokens.includes(k.word));
-  const names = (list: KeywordInfo[]) => new Set(list.flatMap((k) => [k.word, ...k.aliases]));
-
-  const plain = declarations.filter((k) => !k.contextual);
-  const imports = plain.filter((k) => examples(k).some((t) => t[0] === k.word && t[1]?.startsWith(info.string.quote)));
-  const importWords = names(imports);
-  const constWords = names(plain.filter((k) => !imports.includes(k)));
-  const definitionWords = wordsOf(info, (k) => k.kind === "definition");
-
-  const contextual = declarations.filter((k) => k.contextual);
-  const modifiers = contextual.filter((k) =>
-    examples(k).some((t) => t[0] === k.word && (definitionWords.has(t[1]) || constWords.has(t[1]))));
-  const aliases = contextual.filter((k) =>
-    !modifiers.includes(k) && examples(k).some((t) => importWords.has(t[0]) && t.indexOf(k.word) > 0));
-  return {
-    importWords, constWords,
-    modifierWords: names(modifiers),
-    aliasWords: names(aliases),
-    globalWords: names(contextual.filter((k) => !modifiers.includes(k) && !aliases.includes(k))),
-  };
+/** كلمات دور معيّن (حقل role في وصف المجمّع، من عقد الأدوات) مع مرادفاتها. */
+function withRole(info: LanguageInfo, ...roles: string[]): Set<string> {
+  return wordsOf(info, (k) => k.role !== undefined && roles.includes(k.role));
 }
 
 export function buildTables(info: LanguageInfo): LanguageTables {
@@ -145,10 +127,17 @@ export function buildTables(info: LanguageInfo): LanguageTables {
     compounds: [...info.compound_keywords].sort((a, b) => b.words.length - a.words.length),
     identChars: `[^\\s${escapeForClass(info.identifier_stop_chars)}]`,
     indentUnit: info.indent.unit,
-    definitionWords: wordsOf(info, (k) => k.kind === "definition"),
-    ...declarationRoles(info),
-    loopWords: wordsOf(info, (k) => k.kind === "loop" && k.opens_block),
-    loopSeparators: wordsOf(info, (k) => k.kind === "loop" && !k.opens_block),
+    definitionWords: withRole(info, "function_definition", "struct_definition"),
+    constWords: withRole(info, "constant_declaration"),
+    globalWords: withRole(info, "global_declaration"),
+    importWords: withRole(info, "import"),
+    aliasWords: withRole(info, "alias"),
+    modifierWords: withRole(info, "private_modifier"),
+    structWords: withRole(info, "struct_definition"),
+    externWords: withRole(info, "extern_declaration"),
+    externTypes: new Map((info.extern_types ?? []).map((t) => [t.word, t.c_type])),
+    loopWords: withRole(info, "for"),
+    loopSeparators: withRole(info, "for_in"),
     typeForms: new Map((info.type_forms ?? []).map((f) => [f.form.split("[")[0].trim(), f.form])),
   };
 }

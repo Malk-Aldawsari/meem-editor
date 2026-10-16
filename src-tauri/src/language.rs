@@ -1,33 +1,38 @@
-//! وصف اللغة والفحص بلا تنفيذ: كلاهما يُطلب من المجمّع نفسه (مصدر واحد للحقيقة).
+//! كل ما يسأل عنه المحررُ المجمّعَ: وصف اللغة، الفحص بلا تنفيذ، وصف الوحدات، خيارات التشغيل، والإصلاح.
+//! المجمّع أداة مستقلة (الأمر meem) والمحرر عميل لها بعقد الأدوات (docs/tools-contract.md في المجمّع).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::State;
 
 use crate::files::{validate_name, SOURCE_EXT};
-use crate::overlay::Buffer;
 use crate::options::{self, CompilerOption};
-use crate::settings::{resolve_interpreter, Settings};
+use crate::compiler::Meem;
+use crate::settings::Settings;
 use crate::AppState;
 
-/// أقصى مدة لفحص واحد؛ بعدها تُقتل العملية (الفحص لا ينفّذ كود المستخدم، فهذه حماية من تعليق المفسّر).
+/// أقصى مدة لأمر قصير للمجمّع؛ بعدها تُقتل العملية (لا ينفّذ كود المستخدم، فهذه حماية من تعليقه).
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 
-fn compiler_command(settings: &Settings, args: &[&str]) -> Result<Command, String> {
-    let interpreter = resolve_interpreter(settings)?;
-    let mut cmd = Command::new(&interpreter.program);
-    cmd.arg("-m").arg("my_compiler.main").args(args).env("PYTHONUTF8", "1");
-    if let Some(root) = settings.compiler_root_path() {
-        cmd.env("PYTHONPATH", &root).current_dir(&root);
-    }
+/// محتوى ملف مفتوح في المحرر لم يُحفظ بعد (يخالف ما على القرص).
+#[derive(Clone, Debug, Deserialize)]
+pub struct Buffer {
+    pub name: String,
+    pub content: String,
+}
+
+/// أمر للمجمّع الذي نجح فحصه (state.compiler.wait() ينتظر الفحص الجاري عند البدء).
+fn compiler_command(meem: &Meem, args: &[&str]) -> Result<Command, String> {
+    let mut cmd = Command::new(&meem.program);
+    cmd.args(args).env("PYTHONUTF8", "1");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -36,105 +41,34 @@ fn compiler_command(settings: &Settings, args: &[&str]) -> Result<Command, Strin
     Ok(cmd)
 }
 
-/// يقتل عملية المجمّع إن لم تنتهِ خلال CHECK_TIMEOUT (finished تُضبط عند انتهائها).
-fn kill_after_timeout(pid: u32, finished: Arc<AtomicBool>) {
-    thread::spawn(move || {
-        let step = Duration::from_millis(100);
-        let mut waited = Duration::ZERO;
-        while waited < CHECK_TIMEOUT {
-            if finished.load(Ordering::SeqCst) {
-                return;
-            }
-            thread::sleep(step);
-            waited += step;
-        }
-        if !finished.load(Ordering::SeqCst) {
-            crate::runner::kill_pid(pid);
-        }
-    });
+#[cfg(unix)]
+fn kill_pid(pid: u32) {
+    unsafe {
+        libc::kill(pid as libc::pid_t, libc::SIGKILL);
+    }
 }
 
-/// بصمة نسخة المجمّع: المفسّر ومجلد الحزمة وأحدث تعديل في ملفاتها. تغيّرها يعني أن الخيارات
-/// قد تغيّرت (المجمّع يتطور والمحرر مفتوح)؛ None إن تعذّر تحديد مكان الحزمة فلا يُخزَّن شيء.
-fn compiler_stamp(settings: &Settings) -> Option<String> {
-    let interpreter = resolve_interpreter(settings).ok()?;
-    let package = settings.compiler_root_path()?.join("my_compiler");
-    let mut newest = std::time::UNIX_EPOCH;
-    let mut count = 0usize;
-    for entry in std::fs::read_dir(&package).ok()?.flatten() {
-        let path = entry.path();
-        if path.extension().is_some_and(|e| e == "py") {
-            newest = newest.max(entry.metadata().and_then(|m| m.modified()).ok()?);
-            count += 1;
-        }
-    }
-    let nanos = newest.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
-    Some(format!("{}|{}|{count}|{nanos}", interpreter.program, package.display()))
-}
-
-/// خيارات التشغيل التي يعلن عنها المجمّع الحالي في نص مساعدته (يطبعه حين يُشغَّل بلا ملف).
-/// لا قائمة ثابتة في المحرر: خيار جديد في المجمّع يظهر دون تعديل المحرر. النتيجة تُحفظ ما دامت
-/// ملفات المجمّع لم تتغير، كي لا يُشغَّل المفسّر مرة إضافية قبل كل تشغيل وفحص.
-pub fn discover_options(settings: &Settings) -> Result<Vec<CompilerOption>, String> {
-    static CACHE: Mutex<Option<(String, Vec<CompilerOption>)>> = Mutex::new(None);
-    let stamp = compiler_stamp(settings);
-    if let (Some(stamp), Some((cached, options))) = (&stamp, CACHE.lock().unwrap().as_ref()) {
-        if cached == stamp {
-            return Ok(options.clone());
-        }
-    }
-    let output = compiler_command(settings, &[])?
+#[cfg(windows)]
+fn kill_pid(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    let _ = Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .creation_flags(0x0800_0000)
         .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("تعذّر تشغيل المجمّع: {e}"))?;
-    let mut usage = String::from_utf8_lossy(&output.stdout).to_string();
-    usage.push('\n');
-    usage.push_str(&String::from_utf8_lossy(&output.stderr));
-    let options = options::parse_options(&usage);
-    if let Some(stamp) = stamp {
-        *CACHE.lock().unwrap() = Some((stamp, options.clone()));
-    }
-    Ok(options)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
-#[derive(Serialize)]
-pub struct RunOptions {
-    /// خيارات المجمّع المتاحة للتبديل (عدا ما يديره المحرر).
-    pub options: Vec<CompilerOption>,
-    /// ما سيُمرَّر عند التشغيل بالإعدادات الحالية.
-    pub effective: Vec<String>,
+/// يشغّل أمراً قصيراً للمجمّع مع مهلة، ويرجع مخرجاته.
+fn run_compiler(cmd: Command, input: Option<String>) -> Result<std::process::Output, String> {
+    run_compiler_within(cmd, input, CHECK_TIMEOUT)
 }
 
-#[tauri::command]
-pub async fn compiler_options(state: State<'_, AppState>) -> Result<RunOptions, String> {
-    let settings = state.settings.lock().unwrap().clone();
-    let options = discover_options(&settings)?;
-    let effective = options::effective_flags(&settings, &options);
-    Ok(RunOptions { options, effective })
-}
+/// مهلة بناء ملف تنفيذي (ترجمة وربط): أطول من مهلة الفحص.
+const BUILD_TIMEOUT: Duration = Duration::from_secs(180);
 
-/// كلمات اللغة وأنواعها ومدمجاتها ومعاملاتها كما يصفها المجمّع (--list-keywords --json).
-/// يُستدعى عند الإقلاع وعند تغيير المشروع أو المفسّر.
-#[tauri::command]
-pub async fn language_info(state: State<'_, AppState>) -> Result<Value, String> {
-    let settings = state.settings.lock().unwrap().clone();
-    let output = compiler_command(&settings, &["--list-keywords", "--json"])?
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("تعذّر تشغيل المجمّع: {e}"))?;
-    if !output.status.success() {
-        return Err("المجمّع في هذا المشروع لا يدعم --list-keywords (نسخة قديمة؟)".into());
-    }
-    let info: Value = serde_json::from_slice(&output.stdout)
-        .map_err(|e| format!("وصف اللغة من المجمّع ليس JSON صالحاً: {e}"))?;
-    if info.get("keywords").is_none() || info.get("builtins").is_none() {
-        return Err("وصف اللغة من المجمّع ناقص".into());
-    }
-    Ok(info)
-}
-
-/// يشغّل أمراً قصيراً للمجمّع (فحص، وصف وحدة، إصلاح) مع مهلة، ويرجع مخرجاته.
-fn run_compiler(mut cmd: Command, input: Option<String>) -> Result<std::process::Output, String> {
+fn run_compiler_within(mut cmd: Command, input: Option<String>, limit: Duration) -> Result<std::process::Output, String> {
     cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -146,7 +80,20 @@ fn run_compiler(mut cmd: Command, input: Option<String>) -> Result<std::process:
         })
     });
     let finished = Arc::new(AtomicBool::new(false));
-    kill_after_timeout(child.id(), Arc::clone(&finished));
+    {
+        let (finished, pid) = (Arc::clone(&finished), child.id());
+        thread::spawn(move || {
+            let step = Duration::from_millis(100);
+            let mut waited = Duration::ZERO;
+            while waited < limit && !finished.load(Ordering::SeqCst) {
+                thread::sleep(step);
+                waited += step;
+            }
+            if !finished.load(Ordering::SeqCst) {
+                kill_pid(pid);
+            }
+        });
+    }
     let output = child.wait_with_output();
     finished.store(true, Ordering::SeqCst);
     if let Some(w) = writer {
@@ -155,11 +102,282 @@ fn run_compiler(mut cmd: Command, input: Option<String>) -> Result<std::process:
     output.map_err(|e| format!("تعذّر تشغيل المجمّع: {e}"))
 }
 
-/// يفحص ملفاً دون تنفيذه ويرجع كائن التشخيصات كما يطبعه المجمّع (--check --json).
+/// مجلد مؤقت يُحذف بكل ما فيه عند الخروج من النطاق (ولو بخطأ).
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Result<TempDir, String> {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "mce-{tag}-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(&dir).map_err(|e| format!("تعذّر إنشاء مجلد مؤقت: {e}"))?;
+        Ok(TempDir(dir))
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// المحتوى غير المحفوظ للملفات المستوردة: يُكتب كلٌّ في ملف مؤقت، ويُمرَّر للمجمّع بـ
+/// `--overlay مسار_الملف_في_المشروع=الملف_المؤقت` (فيقرأ المجمّع المؤقت حيث يحتاج قراءة ذاك).
+/// لا نسخة ظل للمشروع ولا كتابة فيه.
+struct Overlays {
+    _dir: Option<TempDir>,
+    args: Vec<String>,
+}
+
+fn overlays(project: &Path, buffers: &[Buffer]) -> Result<Overlays, String> {
+    if buffers.is_empty() {
+        return Ok(Overlays { _dir: None, args: Vec::new() });
+    }
+    let dir = TempDir::new("overlay")?;
+    let mut args = Vec::new();
+    for (i, buffer) in buffers.iter().enumerate() {
+        validate_name(&buffer.name)?;
+        let file = dir.0.join(format!("{i}{SOURCE_EXT}"));
+        std::fs::write(&file, buffer.content.as_bytes()).map_err(|e| format!("تعذّرت كتابة المحتوى المؤقت: {e}"))?;
+        args.push("--overlay".to_string());
+        args.push(format!("{}={}", project.join(&buffer.name).display(), file.display()));
+    }
+    Ok(Overlays { _dir: Some(dir), args })
+}
+
+/// سطر الخطأ من خرج نصي للمجمّع (خطأ استعمال أو خطأ ملف، على stderr منذ 0.5.2 وعلى stdout قبله): أول سطر يبدأ
+/// بـ «خطأ» أو «[خطأ»، لا سطر «للمساعدة» أو «تلميح» الذي يليه؛ وإلا آخر سطر.
+fn failure_line(text: &str) -> &str {
+    let lines = || text.lines().map(str::trim).filter(|l| !l.is_empty());
+    lines()
+        .find(|l| l.starts_with("خطأ") || l.starts_with("[خطأ"))
+        .or_else(|| lines().last())
+        .unwrap_or("المجمّع لم يُرجع نتيجة")
+}
+
+/// JSON الأدوات يُقرأ من stdout وحده؛ إن لم يكن JSON فالرسالة من النص على stdout و stderr معاً.
+fn parse_json(output: &std::process::Output, what: &str) -> Result<Value, String> {
+    serde_json::from_slice::<Value>(&output.stdout).map_err(|_| {
+        let text = format!("{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        format!("{what}: {}", failure_line(&text))
+    })
+}
+
+/// كلمات اللغة وأدوارها وأنواعها ومدمجاتها ومعاملاتها كما يصفها المجمّع (--list-keywords --json).
+/// يُستدعى عند الإقلاع وعند تغيير المشروع أو مسار المجمّع.
+#[tauri::command]
+pub async fn language_info(state: State<'_, AppState>) -> Result<Value, String> {
+    let output = run_compiler(compiler_command(&state.compiler.wait()?, &["--list-keywords", "--json"])?, None)?;
+    let info = parse_json(&output, "وصف اللغة من المجمّع ليس JSON صالحاً")?;
+    if info.get("keywords").is_none() || info.get("builtins").is_none() {
+        return Err("وصف اللغة من المجمّع ناقص".into());
+    }
+    Ok(info)
+}
+
+/// بصمة نسخة المجمّع: مسار الأمر ووقت تعديله. تغيّرها يعني أن الخيارات قد تغيّرت (تحديث المجمّع والمحرر مفتوح).
+fn compiler_stamp(meem: &Meem) -> Option<String> {
+    let modified = std::fs::metadata(&meem.program).and_then(|m| m.modified()).ok()?;
+    let nanos = modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    Some(format!("{}|{nanos}", meem.program))
+}
+
+/// ما يعلنه المجمّع الحالي: ميزاته (features في وصف اللغة) وخياراته، ومن أين أُخذت الخيارات.
+#[derive(Clone, Debug)]
+pub struct Discovered {
+    pub options: Vec<CompilerOption>,
+    pub features: Vec<String>,
+    /// "list-options" (meem --list-options --json) أو "help" (محلل نص meem --help، لمجمّع لا يعلن الميزة).
+    pub source: &'static str,
+}
+
+impl Discovered {
+    pub fn has(&self, feature: &str) -> bool {
+        self.features.iter().any(|f| f == feature)
+    }
+}
+
+fn features_of(meem: &Meem) -> Vec<String> {
+    let Ok(cmd) = compiler_command(meem, &["--list-keywords", "--json"]) else { return Vec::new() };
+    let Ok(output) = run_compiler(cmd, None) else { return Vec::new() };
+    let Ok(info) = serde_json::from_slice::<Value>(&output.stdout) else { return Vec::new() };
+    info.get("features")
+        .and_then(Value::as_array)
+        .map(|list| list.iter().filter_map(|f| f.as_str().map(str::to_string)).collect())
+        .unwrap_or_default()
+}
+
+/// خيارات المجمّع الحالي وميزاته، بلا ذاكرة مؤقتة. لا قائمة ثابتة في المحرر: خيار جديد في المجمّع يظهر دون تعديل
+/// المحرر. المصدر `--list-options --json` (من عقد الأدوات) حين يعلن المجمّع الميزة list-options؛ وإلا، أو إن لم يكن
+/// خرجه بالشكل المعلن، محلل نص `--help` (وهو ليس من العقد؛ انظر README).
+pub fn discover_fresh(meem: &Meem) -> Result<Discovered, String> {
+    let features = features_of(meem);
+    if features.iter().any(|f| f == "list-options") {
+        let output = run_compiler(compiler_command(meem, &["--list-options", "--json"])?, None)?;
+        let listed = serde_json::from_slice::<Value>(&output.stdout).ok().and_then(|v| options::options_from_json(&v));
+        if let Some(options) = listed {
+            return Ok(Discovered { options, features, source: "list-options" });
+        }
+    }
+    let output = run_compiler(compiler_command(meem, &["--help"])?, None)?;
+    let mut usage = String::from_utf8_lossy(&output.stdout).to_string();
+    usage.push('\n');
+    usage.push_str(&String::from_utf8_lossy(&output.stderr));
+    Ok(Discovered { options: options::parse_options(&usage), features, source: "help" })
+}
+
+/// كـ discover_fresh، محفوظاً ما دام منفِّذ المجمّع لم يتغيّر.
+pub fn discover(meem: &Meem) -> Result<Discovered, String> {
+    static CACHE: Mutex<Option<(String, Discovered)>> = Mutex::new(None);
+    let stamp = compiler_stamp(meem);
+    if let (Some(stamp), Some((cached, found))) = (&stamp, CACHE.lock().unwrap().as_ref()) {
+        if cached == stamp {
+            return Ok(found.clone());
+        }
+    }
+    let found = discover_fresh(meem)?;
+    if let Some(stamp) = stamp {
+        *CACHE.lock().unwrap() = Some((stamp, found.clone()));
+    }
+    Ok(found)
+}
+
+#[derive(Serialize)]
+pub struct RunCommand {
+    /// الأمر القصير (meem: مجلد المجمّع في PATH الطرفيات التي يفتحها المحرر)، ومساره الكامل ومجلده
+    /// لطرفية فُتحت قبل تغيير المجمّع المخصص (فمسارها يشير إلى غيره).
+    pub command: String,
+    pub program: String,
+    pub dir: String,
+    /// الخيارات المفعّلة مما يعلن عنه المجمّع الآن، ثم الوسائط الإضافية الحرة.
+    pub args: Vec<String>,
+}
+
+/// ما يكتبه زر التشغيل في الطرفية لتشغيل ملف: الأمر وخياراته (اسم الملف واقتباسه على الواجهة).
+#[tauri::command]
+pub async fn run_command(state: State<'_, AppState>, name: String) -> Result<RunCommand, String> {
+    validate_name(&name)?;
+    let settings = state.settings.lock().unwrap().clone();
+    let meem = state.compiler.wait()?;
+    let mut args = options::effective_flags(&settings, &discover(&meem)?.options);
+    args.extend(options::extra_args(&settings)?);
+    Ok(RunCommand { command: "meem".into(), program: meem.program, dir: meem.dir.to_string_lossy().to_string(), args })
+}
+
+#[derive(Serialize)]
+pub struct RunOptions {
+    /// خيارات التشغيل المتاحة للتبديل (عدا ما يديره المحرر).
+    pub options: Vec<CompilerOption>,
+    /// خيارات «meem build» التي لا تأخذ قيمة (--static، --dynamic ...): تُعرض في نافذة البناء.
+    pub build_options: Vec<CompilerOption>,
+    /// ما سيُمرَّر عند التشغيل بالإعدادات الحالية.
+    pub effective: Vec<String>,
+    /// وصف خيار «محسّن» (‎-O‎) إن أعلن المجمّع الميزة build-opt، وإلا null فلا يُعرض.
+    pub optimize: Option<String>,
+    /// مصدر الخيارات: "list-options" أو "help".
+    pub source: &'static str,
+}
+
+#[tauri::command]
+pub async fn compiler_options(state: State<'_, AppState>) -> Result<RunOptions, String> {
+    let settings = state.settings.lock().unwrap().clone();
+    let found = discover(&state.compiler.wait()?)?;
+    let effective = options::effective_flags(&settings, &found.options);
+    let optimize = found.has(options::OPTIMIZE_FEATURE).then(|| {
+        let listed = found.options.iter().find(|o| o.scope == "build" && o.flag == options::OPTIMIZE);
+        listed.map(|o| o.description.clone()).unwrap_or_default()
+    });
+    let source = found.source;
+    let (build, options): (Vec<_>, Vec<_>) = found.options.into_iter().partition(|o| o.scope == "build");
+    let build_options = build.into_iter().filter(|o| !o.takes_value && o.flag != options::OPTIMIZE).collect();
+    Ok(RunOptions { options, build_options, effective, optimize, source })
+}
+
+/// وسائط «meem build» لملف من المشروع. output: مسار الناتج الكامل (None = بجوار المصدر باسمه بلا امتداد).
+/// flags: خيارات بناء اختارها المستخدم، ولا يُقبل منها إلا ما يعلنه المجمّع بلا قيمة؛ و«محسّن» (‎-O‎) يُقبل حين
+/// يعلن المجمّع الميزة build-opt وحدها.
+pub fn build_args(
+    name: &str,
+    output: Option<&Path>,
+    flags: &[String],
+    settings: &Settings,
+    found: &Discovered,
+) -> Result<Vec<String>, String> {
+    let supported = &found.options;
+    let mut args = vec!["build".to_string(), name.to_string()];
+    if let Some(output) = output {
+        args.push("-o".into());
+        args.push(output.to_string_lossy().to_string());
+    }
+    for flag in flags {
+        let declared = if flag == options::OPTIMIZE {
+            found.has(options::OPTIMIZE_FEATURE)
+        } else {
+            supported.iter().any(|o| o.scope == "build" && !o.takes_value && o.flag == *flag)
+        };
+        if !declared {
+            return Err(format!("خيار البناء '{flag}' لا يعلنه المجمّع الحالي"));
+        }
+        args.push(flag.clone());
+    }
+    args.extend(options::build_run_flags(settings, supported));
+    args.push("--json".into());
+    Ok(args)
+}
+
+/// مسار ناتج البناء داخل المشروع: نسبي، لا يخرج من الجذر، وليس مجلداً ولا ملفاً مصدرياً ولا المصدر نفسه.
+pub fn build_output(project: &Path, source: &str, output: &str) -> Result<PathBuf, String> {
+    let output = output.trim();
+    if output.is_empty() {
+        return Err("اكتب اسم الملف الناتج".into());
+    }
+    crate::tree::check_entry_name(output.rsplit('/').next().unwrap_or(output))?;
+    if output == source || output.ends_with(SOURCE_EXT) {
+        return Err("اسم الناتج لا يكون ملفاً مصدرياً (.م): سيُكتب فوقه".into());
+    }
+    let path = crate::tree::resolve(project, output, false)?;
+    if path.is_dir() {
+        return Err(format!("'{output}' مجلد موجود؛ اختر اسماً آخر للناتج"));
+    }
+    if !path.parent().map(Path::is_dir).unwrap_or(false) {
+        return Err("مجلد الناتج غير موجود في المشروع".into());
+    }
+    Ok(path)
+}
+
+/// يبني ملفاً تنفيذياً مستقلاً من ملف محفوظ (meem build --json) ويرجع خرجه كما هو: تشخيصات بصيغة الفحص، ومعها
+/// `build` (وصف الناتج، أو null إن فشل). لا يُبنى إلا ما على القرص: الواجهة تحفظ أولاً.
+#[tauri::command]
+pub async fn build_program(
+    state: State<'_, AppState>,
+    name: String,
+    output: Option<String>,
+    flags: Option<Vec<String>>,
+) -> Result<Value, String> {
+    validate_name(&name)?;
+    let settings = state.settings.lock().unwrap().clone();
+    let project = settings.project_path()?;
+    let meem = state.compiler.wait()?;
+    let target = match output.as_deref().map(str::trim).filter(|o| !o.is_empty()) {
+        Some(o) => Some(build_output(&project, &name, o)?),
+        None => None,
+    };
+    let args = build_args(&name, target.as_deref(), &flags.unwrap_or_default(), &settings, &discover(&meem)?)?;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut cmd = compiler_command(&meem, &args)?;
+    cmd.current_dir(&project);
+    let out = run_compiler_within(cmd, None, BUILD_TIMEOUT)?;
+    // النتيجة والتشخيصات JSON على stdout (رمز الخروج 0 أو 2)؛ خطأ الاستعمال (رمز 1) نص على stderr
+    parse_json(&out, "تعذّر بناء الملف التنفيذي")
+}
+
+/// يفحص ملفاً دون تنفيذه ويرجع خرج `meem --check --json` كما هو (التشخيصات، ومعها imports و files).
 ///
 /// * `content`: محتوى المحرر للملف (ولو لم يُحفظ) يُمرَّر عبر stdin؛ None = يُفحص ما على القرص.
-/// * `others`: الملفات الأخرى المفتوحة المعدّلة غير المحفوظة. الفحص يجري في نسخة ظلّ للمشروع
-///   فيها هذا المحتوى، فيرى `استورد` ما في المحرر لا آخر نسخة محفوظة. لا يُكتب شيء في المشروع.
+/// * `others`: الملفات الأخرى المفتوحة المعدّلة غير المحفوظة، تُمرَّر بـ --overlay ليرى `استورد` ما في المحرر.
 #[tauri::command]
 pub async fn check_code(
     state: State<'_, AppState>,
@@ -170,31 +388,28 @@ pub async fn check_code(
     validate_name(&name)?;
     let settings = state.settings.lock().unwrap().clone();
     let project = settings.project_path()?;
-    let mut overlay = state.overlay.lock().unwrap();
-    let root = overlay.prepare(&project, &others.unwrap_or_default())?;
-    let path = root.join(&name).to_string_lossy().to_string();
+    let overlay = overlays(&project, &others.unwrap_or_default())?;
+    let path = project.join(&name).to_string_lossy().to_string();
 
-    // الفحص يطابق التشغيل: مع --strict تظهر التحذيرات أخطاءً في المحرر كما ستمنع التنفيذ
     let mut args = vec!["--check", "--json"];
     if content.is_some() {
         args.push("--stdin");
     }
     args.push(path.as_str());
+    args.extend(overlay.args.iter().map(String::as_str));
+    // الفحص يطابق التشغيل: مع --strict تظهر التحذيرات أخطاءً في المحرر كما ستمنع التنفيذ
     let strict = settings.run_flags.get("--strict").copied().unwrap_or(false)
-        && discover_options(&settings).map(|o| o.iter().any(|x| x.flag == "--strict")).unwrap_or(false);
+        && discover(&state.compiler.wait()?).map(|found| found.options.iter().any(|x| x.flag == "--strict")).unwrap_or(false);
     if strict {
         args.push("--strict");
     }
-    let output = run_compiler(compiler_command(&settings, &args)?, content)?;
-    serde_json::from_slice::<Value>(&output.stdout).map_err(|_| {
-        let text = String::from_utf8_lossy(&output.stderr);
-        format!("تعذّر الفحص: {}", text.lines().last().unwrap_or("المجمّع لم يُرجع نتيجة").trim())
-    })
+    let output = run_compiler(compiler_command(&state.compiler.wait()?, &args)?, content)?;
+    parse_json(&output, "تعذّر الفحص")
 }
 
 /// وصف وحدة مستوردة (--list-module --json): دوالها وهياكلها وثوابتها العلنية، للإكمال بعد «وحدة.».
-/// `spec` كما كُتب بعد كلمة الاستيراد (اسم، أو مسار مقتبس بلا علامتي التنصيص)، ويُحل نسبةً إلى مجلد
-/// الملف `name` في نسخة الظل (فيرى الوحدات المعدّلة غير المحفوظة). null إن لم يجدها المجمّع.
+/// `spec` كما كُتب بعد كلمة الاستيراد (اسم، أو مسار مقتبس بلا علامتي التنصيص)، ويُحل من مجلد الملف `name`.
+/// null إن لم يجدها المجمّع أو كان فيها خطأ (العقد: الخرج عندئذ بصيغة الفحص وفيه diagnostics).
 #[tauri::command]
 pub async fn module_info(
     state: State<'_, AppState>,
@@ -208,107 +423,45 @@ pub async fn module_info(
     }
     let settings = state.settings.lock().unwrap().clone();
     let project = settings.project_path()?;
-    let mut overlay = state.overlay.lock().unwrap();
-    let root = overlay.prepare(&project, &others.unwrap_or_default())?;
-    let dir = root.join(&name).parent().map(Path::to_path_buf).unwrap_or_else(|| root.clone());
-
-    let mut cmd = compiler_command(&settings, &["--list-module", spec.as_str(), "--json"])?;
+    let overlay = overlays(&project, &others.unwrap_or_default())?;
+    let dir = project.join(&name).parent().map(Path::to_path_buf).unwrap_or_else(|| project.clone());
+    let mut args = vec!["--list-module", spec.as_str(), "--json"];
+    args.extend(overlay.args.iter().map(String::as_str));
+    let mut cmd = compiler_command(&state.compiler.wait()?, &args)?;
     cmd.current_dir(&dir);
     let output = run_compiler(cmd, None)?;
     let Ok(mut info) = serde_json::from_slice::<Value>(&output.stdout) else { return Ok(Value::Null) };
-    // مسار الملف يُعاد نسبياً للمشروع (لا مسار نسخة الظل)، أو يبقى مطلقاً لوحدة من خارجه
-    let file = info.get("file").and_then(Value::as_str).map(PathBuf::from);
-    if let (Some(file), Some(object)) = (file, info.as_object_mut()) {
-        match file.strip_prefix(&root) {
-            Ok(relative) => {
-                object.insert("file".into(), Value::String(relative.to_string_lossy().replace('\\', "/")));
-                object.insert("in_project".into(), Value::Bool(true));
-            }
-            Err(_) => {
-                object.insert("in_project".into(), Value::Bool(false));
+    if info.get("diagnostics").is_some() {
+        return Ok(Value::Null);
+    }
+    // المجمّع لا يطبّق --overlay على --list-module (يصف ما على القرص): إن كانت الوحدة ملفاً مفتوحاً معدّلاً
+    // تُوصف نسخته المؤقتة بمسارها، وتبقى باسمها
+    let resolved = info.get("file").and_then(Value::as_str).map(PathBuf::from);
+    let unsaved = overlay.args.iter().filter_map(|a| a.split_once('=')).find(|(target, _)| resolved.as_deref() == Some(Path::new(target)));
+    if let Some((_, temp)) = unsaved {
+        let fresh = run_compiler(compiler_command(&state.compiler.wait()?, &["--list-module", temp, "--json"])?, None)?;
+        if let Ok(mut described) = serde_json::from_slice::<Value>(&fresh.stdout) {
+            if described.get("diagnostics").is_none() {
+                for key in ["module", "file"] {
+                    if let (Some(object), Some(value)) = (described.as_object_mut(), info.get(key)) {
+                        object.insert(key.into(), value.clone());
+                    }
+                }
+                info = described;
             }
         }
     }
     Ok(info)
 }
 
-#[derive(Serialize, Debug, PartialEq)]
-pub struct ModuleCandidate {
-    /// ما يُكتب بعد كلمة الاستيراد: اسم، أو مسار نسبي بين علامتي تنصيص.
-    pub spec: String,
-    /// الاسم الذي تُعرف به الوحدة بعد الاستيراد.
-    pub module: String,
-    /// الملف في المشروع.
-    pub file: String,
-}
-
-/// المجلدات التي يبحث فيها المجمّع عن وحدة باسم غير مقتبس، كما يذكرها هو حين لا يجد وحدة:
-/// نسأله عن اسم لا وجود له ونقرأ من رسالته المسارات التي جرّبها («س.م»، «مكتبات/س.م» ...).
-/// يرجع بادئات المسارات ("" = مجلد الملف نفسه).
-pub fn search_prefixes(message: &str, probe: &str) -> Vec<String> {
-    let needle = format!("{probe}{SOURCE_EXT}");
-    let mut prefixes = Vec::new();
-    for (at, _) in message.match_indices(&needle) {
-        let before = &message[..at];
-        let start = before
-            .rfind(|c: char| c.is_whitespace() || matches!(c, '،' | ',' | ':' | '\'' | '"' | '(' | '«'))
-            .map(|i| i + before[i..].chars().next().map_or(1, char::len_utf8))
-            .unwrap_or(0);
-        let prefix = before[start..].to_string();
-        if !prefix.starts_with('/') && !prefix.contains("..") && !prefixes.contains(&prefix) {
-            prefixes.push(prefix);
-        }
-    }
-    prefixes
-}
-
-/// الوحدات التي يمكن استيرادها من الملف `name`: ملفات المشروع في المجلدات التي يبحث فيها المجمّع
-/// (بالاسم)، وبقية ملفات مجلده وما تحته (بمسار مقتبس). وحدات المكتبة القياسية لا يعدّدها المجمّع بعد.
+/// الوحدات التي يجدها «استورد اسم» من الملف `name` (--list-modules --json): القياسية، وما بجواره، ومكتبات/، و MEEM_PATH.
 #[tauri::command]
-pub async fn available_modules(state: State<'_, AppState>, name: String) -> Result<Vec<ModuleCandidate>, String> {
+pub async fn available_modules(state: State<'_, AppState>, name: String) -> Result<Value, String> {
     validate_name(&name)?;
     let settings = state.settings.lock().unwrap().clone();
-    let project = settings.project_path()?;
-    let probe = "وحدة_لا_وجود_لها_يسأل_عنها_المحرر";
-    let output = run_compiler(compiler_command(&settings, &["--list-module", probe, "--json"])?, None)?;
-    let mut message = String::from_utf8_lossy(&output.stdout).to_string();
-    message.push_str(&String::from_utf8_lossy(&output.stderr));
-    Ok(module_candidates(&crate::files::project_sources(&project), &name, &search_prefixes(&message, probe)))
-}
-
-/// (منطق available_modules بلا تشغيل: ملفات المشروع + الملف الحالي + بادئات البحث ← المرشحات.)
-pub fn module_candidates(sources: &[String], current: &str, prefixes: &[String]) -> Vec<ModuleCandidate> {
-    let dir = current.rsplit_once('/').map(|(d, _)| format!("{d}/")).unwrap_or_default();
-    let stem = |file: &str| file.rsplit('/').next().unwrap_or(file).trim_end_matches(SOURCE_EXT).to_string();
-    let mut out: Vec<ModuleCandidate> = Vec::new();
-    // بالاسم: مجلد الملف نفسه (البادئة الفارغة)، ثم المجلدات المسمّاة (مكتبات/) في مجلد الملف — وهو جذر
-    // برنامجه إن شُغّل هو — ثم في جذر المشروع (إن كان الملف مكتبة في مجلد فرعي لبرنامج في الجذر)
-    let mut bases: Vec<String> = Vec::new();
-    for prefix in prefixes {
-        for base in [format!("{dir}{prefix}"), prefix.clone()] {
-            if !(prefix.is_empty() && base.is_empty() && !dir.is_empty()) && !bases.contains(&base) {
-                bases.push(base);
-            }
-        }
-    }
-    for base in &bases {
-        for file in sources {
-            let Some(rest) = file.strip_prefix(base.as_str()) else { continue };
-            if rest.contains('/') || file == current || out.iter().any(|c| c.module == stem(file)) {
-                continue;
-            }
-            out.push(ModuleCandidate { spec: stem(file), module: stem(file), file: file.clone() });
-        }
-    }
-    // بمسار مقتبس: ما تحت مجلد الملف في مجلدات فرعية
-    for file in sources {
-        let Some(rest) = file.strip_prefix(dir.as_str()) else { continue };
-        if rest.contains('/') && !out.iter().any(|c| &c.file == file) {
-            let path = rest.trim_end_matches(SOURCE_EXT);
-            out.push(ModuleCandidate { spec: format!("\"{path}\""), module: stem(file), file: file.clone() });
-        }
-    }
-    out
+    let path = settings.project_path()?.join(&name).to_string_lossy().to_string();
+    let output = run_compiler(compiler_command(&state.compiler.wait()?, &["--list-modules", path.as_str(), "--json"])?, None)?;
+    parse_json(&output, "تعذّر سرد الوحدات")
 }
 
 #[derive(Serialize)]
@@ -320,9 +473,21 @@ pub struct FixResult {
     pub code: Option<i32>,
 }
 
-/// «إصلاح الصيغة القديمة»: يشغّل `--fix` على الملف في نسخة الظل (فيها محتوى المحرر، وبجواره ما
-/// يستورده)، ثم يقرأ الملف الذي كتبه المجمّع بجانبه ويحذفه. لا يُكتب شيء في مجلد المشروع ولا يُمسّ
-/// الملف الأصلي؛ الواجهة تطبّق النص الناتج على المحرر كتعديل واحد قابل للتراجع.
+/// يضع نسخة من ملف من ملفات البرنامج في المجلد المؤقت بمساره النسبي نفسه.
+fn mirror(project: &Path, temp: &Path, path: &Path) {
+    if let Ok(relative) = path.strip_prefix(project) {
+        let target = temp.join(relative);
+        if let Some(dir) = target.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::copy(path, target);
+    }
+}
+
+/// «إصلاح الصيغة القديمة»: `--fix` يكتب ناتجه ملفاً بجوار المصدر، فلا يُشغَّل على ملف المشروع. تُنسخ ملفات
+/// البرنامج وحدها (القائمة files من فحص الملف) إلى مجلد مؤقت بمساراتها النسبية، ويُكتب فوقها محتوى المحرر،
+/// ويجري الإصلاح هناك ثم يُحذف المجلد. لا يُكتب شيء في مجلد المشروع ولا يُمسّ الأصل؛ الواجهة تطبّق النص الناتج
+/// على المحرر كتعديل واحد قابل للتراجع.
 #[tauri::command]
 pub async fn fix_code(
     state: State<'_, AppState>,
@@ -335,18 +500,43 @@ pub async fn fix_code(
     let project = settings.project_path()?;
     let mut buffers = others.unwrap_or_default();
     buffers.retain(|b| b.name != name);
+
+    // ملفات البرنامج: ما يستورده هذا الملف مباشرة وغير مباشرة (بمحتوى المحرر الحالي)
+    let overlay = overlays(&project, &buffers)?;
+    let path = project.join(&name).to_string_lossy().to_string();
+    let mut args = vec!["--check", "--json", "--stdin", path.as_str()];
+    args.extend(overlay.args.iter().map(String::as_str));
+    let checked = run_compiler(compiler_command(&state.compiler.wait()?, &args)?, Some(content.clone()))?;
+    let files: Vec<PathBuf> = serde_json::from_slice::<Value>(&checked.stdout)
+        .ok()
+        .and_then(|v| v.get("files").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|f| f.get("path").and_then(Value::as_str).map(PathBuf::from))
+        .collect();
+
+    let temp = TempDir::new("fix")?;
+    for file in &files {
+        mirror(&project, &temp.0, file);
+    }
     buffers.push(Buffer { name: name.clone(), content });
-    let mut overlay = state.overlay.lock().unwrap();
-    let root = overlay.prepare(&project, &buffers)?;
-    let source = root.join(&name);
-    let dir = source.parent().map(Path::to_path_buf).unwrap_or_else(|| root.clone());
+    for buffer in &buffers {
+        validate_name(&buffer.name)?;
+        let target = temp.0.join(&buffer.name);
+        if let Some(dir) = target.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("تعذّر تجهيز نسخة الإصلاح: {e}"))?;
+        }
+        std::fs::write(&target, buffer.content.as_bytes()).map_err(|e| format!("تعذّر تجهيز نسخة الإصلاح: {e}"))?;
+    }
+    let source = temp.0.join(&name);
+    let dir = source.parent().map(Path::to_path_buf).unwrap_or_else(|| temp.0.clone());
     let listing = |dir: &Path| -> Vec<PathBuf> {
         std::fs::read_dir(dir).map(|d| d.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect()).unwrap_or_default()
     };
     let before = listing(&dir);
 
     let file_name = source.file_name().and_then(|n| n.to_str()).unwrap_or(&name).to_string();
-    let mut cmd = compiler_command(&settings, &["--fix", file_name.as_str()])?;
+    let mut cmd = compiler_command(&state.compiler.wait()?, &["--fix", file_name.as_str()])?;
     cmd.current_dir(&dir);
     let output = run_compiler(cmd, None)?;
 
@@ -356,14 +546,11 @@ pub async fn fix_code(
         report.push('\n');
         report.push_str(stderr.trim());
     }
-    // المجمّع يكتب الناتج في ملف مجاور للمصدر: أي ملف جديد بجانبه هو الناتج، ويُحذف بعد قراءته
+    // المجمّع يكتب الناتج في ملف مجاور للمصدر: أي ملف جديد بجانبه هو الناتج
     let mut fixed = None;
     for path in listing(&dir) {
-        if !before.contains(&path) {
-            if path.extension() == source.extension() {
-                fixed = Some(std::fs::read_to_string(&path).map_err(|e| format!("ناتج الإصلاح ليس نصاً صالحاً: {e}"))?);
-            }
-            let _ = std::fs::remove_file(&path);
+        if !before.contains(&path) && path.extension() == source.extension() {
+            fixed = Some(std::fs::read_to_string(&path).map_err(|e| format!("ناتج الإصلاح ليس نصاً صالحاً: {e}"))?);
         }
     }
     Ok(FixResult { fixed, report, code: output.status.code() })
@@ -374,33 +561,146 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_search_dirs_from_the_compiler_not_found_message() {
-        let message = "[خطأ دلالي] ‏وصف‏.م - الوحدة 'س_س' غير موجودة\n  ملاحظة: بُحث عنها في: المكتبة القياسية، س_س.م، مكتبات/س_س.م\n";
-        assert_eq!(search_prefixes(message, "س_س"), ["", "مكتبات/"]);
-        assert_eq!(search_prefixes("بُحث في: /usr/lib/س_س.م، ../س_س.م، 'س_س.م'", "س_س"), [""]);
-        assert!(search_prefixes("لا شيء", "س_س").is_empty());
+    fn a_failed_command_reports_the_error_line_from_either_stream() {
+        use std::process::{ExitStatus, Output};
+        let output = |stdout: &str, stderr: &str| Output {
+            status: ExitStatus::default(),
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: stderr.as_bytes().to_vec(),
+        };
+        // خطأ استعمال على stderr (0.5.2) أو على stdout (قبله): الرسالة سطر الخطأ، لا سطر «للمساعدة»
+        let usage = "خطأ: خيار غير معروف: --bogus\nللمساعدة:  meem --help\n";
+        for out in [output("", usage), output(usage, "")] {
+            assert_eq!(parse_json(&out, "تعذّر الفحص").unwrap_err(), "تعذّر الفحص: خطأ: خيار غير معروف: --bogus");
+        }
+        // ملف ليس UTF-8: سطر الخطأ لا سطر التلميح
+        let file = "\n[خطأ في الملف] سطر 1 - الملف س.م ليس بترميز UTF-8 (بايت غير صالح 0xff عند الموضع 10)\n  تلميح: احفظ الملف بترميز UTF-8\n";
+        assert!(parse_json(&output("", file), "تعذّر البناء").unwrap_err().starts_with("تعذّر البناء: [خطأ في الملف] سطر 1"));
+        // نص بلا سطر خطأ: آخر سطر؛ ولا شيء: رسالة ثابتة
+        assert_eq!(parse_json(&output("أول\n", "أخير\n"), "س").unwrap_err(), "س: أخير");
+        assert_eq!(parse_json(&output("", ""), "س").unwrap_err(), "س: المجمّع لم يُرجع نتيجة");
+        // JSON على stdout يُقبل ولو طُبع تحذير على stderr
+        assert_eq!(parse_json(&output("{\"ok\": true}", "تحذير\n"), "س").unwrap()["ok"], true);
     }
 
     #[test]
-    fn lists_importable_modules_for_a_file() {
-        let sources: Vec<String> = ["رئيسي.م", "مكتبه.م", "ادوات/قياس.م", "ادوات/هندسة.م", "ادوات/عميق/س.م", "مكتبات/مشتركة.م", "مكتبات/مكتبه.م"]
-            .iter().map(|s| s.to_string()).collect();
-        let prefixes = vec![String::new(), "مكتبات/".to_string()];
-        let got = module_candidates(&sources, "رئيسي.م", &prefixes);
-        let specs: Vec<&str> = got.iter().map(|c| c.spec.as_str()).collect();
-        // بجوار الملف أولاً (يغلب مكتبات/ عند تطابق الاسم)، ثم مكتبات/، ثم ما تحت مجلده بمسار مقتبس
-        // (ومنه الملف المحجوب في مكتبات/: لا يوصل إليه إلا بمساره)
-        assert_eq!(specs, ["مكتبه", "مشتركة", "\"ادوات/قياس\"", "\"ادوات/هندسة\"", "\"ادوات/عميق/س\"", "\"مكتبات/مكتبه\""]);
-        assert_eq!(got[0].file, "مكتبه.م");
-        // من ملف في مجلد فرعي: جيرانه بالاسم، ومكتبات/ من جذر المشروع
-        let nested = module_candidates(&sources, "ادوات/هندسة.م", &prefixes);
-        let specs: Vec<&str> = nested.iter().map(|c| c.spec.as_str()).collect();
-        assert_eq!(specs, ["قياس", "مشتركة", "مكتبه", "\"عميق/س\""]);
-        assert!(nested.iter().all(|c| c.file != "ادوات/هندسة.م"));
-        // مكتبات/ بجوار الملف (جذر برنامجه حين يُشغَّل هو) قبل مكتبات/ في جذر المشروع
-        let mut more = sources.clone();
-        more.push("ادوات/مكتبات/قريبة.م".to_string());
-        let specs: Vec<String> = module_candidates(&more, "ادوات/هندسة.م", &prefixes).into_iter().map(|c| c.spec).collect();
-        assert_eq!(&specs[..4], ["قياس", "قريبة", "مشتركة", "مكتبه"]);
+    fn unsaved_buffers_become_overlay_arguments_outside_the_project() {
+        let project = std::env::temp_dir().join(format!("mce-project-{}", std::process::id()));
+        let buffers = vec![
+            Buffer { name: "مكتبه.م".into(), content: "محتوى غير محفوظ".into() },
+            Buffer { name: "ادوات/قياس.م".into(), content: "آخر".into() },
+        ];
+        let overlay = overlays(&project, &buffers).unwrap();
+        assert_eq!(overlay.args.len(), 4);
+        assert_eq!(overlay.args[0], "--overlay");
+        let (target, file) = overlay.args[1].split_once('=').unwrap();
+        assert_eq!(Path::new(target), project.join("مكتبه.م"));
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "محتوى غير محفوظ");
+        assert!(!Path::new(file).starts_with(&project), "الملف المؤقت خارج المشروع");
+        assert!(overlay.args[3].starts_with(&format!("{}=", project.join("ادوات/قياس.م").display())));
+        // لا شيء كُتب في المشروع، والمؤقت يُحذف مع زوال القيمة
+        assert!(!project.exists());
+        let file = file.to_string();
+        drop(overlay);
+        assert!(!Path::new(&file).exists());
+        assert!(overlays(&project, &[]).unwrap().args.is_empty());
+        assert!(overlays(&project, &[Buffer { name: "../خارج.م".into(), content: String::new() }]).is_err());
+    }
+
+    /// مجمّع زائف: يجيب عن --list-keywords بالميزات المعطاة، وعن --list-options و--help بما يُعطى، ويسجّل ما طُلب منه.
+    #[cfg(unix)]
+    fn fake_compiler(tag: &str, features: &str, listing: &str) -> (Meem, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("mce-options-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("listing.json"), listing).unwrap();
+        let help = "خيارات التشغيل:\n  --strict   من المساعدة\n  --debug-mem   ذاكرة\nخيارات البناء:\n  -O   تحسين\n  --static   ساكن\n";
+        std::fs::write(dir.join("help.txt"), help).unwrap();
+        let body = format!(
+            "#!/bin/sh\nhere=\"$(dirname \"$0\")\"\necho \"$1\" >> \"$here/calls.log\"\ncase \"$1\" in\n  --list-keywords) echo '{{\"features\": [{features}]}}' ;;\n  --list-options) cat \"$here/listing.json\" ;;\n  --help) cat \"$here/help.txt\" ;;\nesac\n"
+        );
+        let program = dir.join("meem");
+        std::fs::write(&program, body).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (Meem { program: program.to_string_lossy().to_string(), source: "custom", dir: dir.clone() }, dir)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn options_come_from_list_options_when_declared_and_from_help_otherwise() {
+        let listing = r#"{"version": 1, "contract": 1, "options": [
+            {"name": "--strict", "takes_value": false, "value_optional": false, "scope": "run", "description": "من القائمة"},
+            {"name": "--new-run", "takes_value": false, "value_optional": false, "scope": "run", "description": "جديد"},
+            {"name": "-O", "takes_value": false, "value_optional": false, "scope": "build", "description": "تحسين أقوى"},
+            {"name": "--static", "takes_value": false, "value_optional": false, "scope": "build", "description": "ساكن"}]}"#;
+        let flags = |found: &Discovered| found.options.iter().map(|o| format!("{}:{}", o.scope, o.flag)).collect::<Vec<_>>();
+        let calls = |dir: &Path| std::fs::read_to_string(dir.join("calls.log")).unwrap().lines().map(str::to_string).collect::<Vec<_>>();
+
+        // 1) المجمّع يعلن list-options: الخيارات من JSON، ولا يُطلب نص المساعدة
+        let (meem, dir) = fake_compiler("json", r#""build", "build-opt", "list-options""#, listing);
+        let found = discover_fresh(&meem).unwrap();
+        assert_eq!(found.source, "list-options");
+        assert_eq!(flags(&found), ["run:--strict", "run:--new-run", "build:-O", "build:--static"]);
+        assert_eq!(found.options[0].description, "من القائمة");
+        assert!(found.has("build-opt"));
+        assert_eq!(calls(&dir), ["--list-keywords", "--list-options"]);
+        let _ = std::fs::remove_dir_all(dir);
+
+        // 2) لا يعلن الميزة: محلل نص المساعدة، ولا يُطلب --list-options (والمحلل لا يرى -O)
+        let (meem, dir) = fake_compiler("help", r#""build""#, listing);
+        let found = discover_fresh(&meem).unwrap();
+        assert_eq!(found.source, "help");
+        assert_eq!(flags(&found), ["run:--strict", "run:--debug-mem", "build:--static"]);
+        assert_eq!(found.options[0].description, "من المساعدة");
+        assert!(!found.has("build-opt") && !found.has("list-options"));
+        assert_eq!(calls(&dir), ["--list-keywords", "--help"]);
+        let _ = std::fs::remove_dir_all(dir);
+
+        // 3) يعلن الميزة وخرجه ليس بالشكل المعلن: رجوع إلى نص المساعدة
+        let (meem, dir) = fake_compiler("broken", r#""list-options""#, "ليس JSON");
+        let found = discover_fresh(&meem).unwrap();
+        assert_eq!(found.source, "help");
+        assert_eq!(flags(&found), ["run:--strict", "run:--debug-mem", "build:--static"]);
+        assert_eq!(calls(&dir), ["--list-keywords", "--list-options", "--help"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn build_arguments_and_output_stay_inside_the_project() {
+        let options = options::parse_options("خيارات التشغيل:\n  --strict   خطأ\n  --debug-mem   ذاكرة\nخيارات البناء:\n  --static   ساكن\n  --target هدف   هدف\n");
+        let supported = Discovered { options, features: vec!["build".into()], source: "help" };
+        let mut settings = Settings::default();
+        let args = |output: Option<&Path>, flags: &[&str], settings: &Settings| {
+            build_args("ادوات/س.م", output, &flags.iter().map(|f| f.to_string()).collect::<Vec<_>>(), settings, &supported)
+        };
+        assert_eq!(args(None, &[], &settings).unwrap(), ["build", "ادوات/س.م", "--json"]);
+        settings.run_flags.insert("--strict".into(), true);
+        settings.run_flags.insert("--debug-mem".into(), true);
+        // خيارات التطوير لا تدخل ملفاً تنفيذياً، وخيار البناء يُقبل إن أعلنه المجمّع بلا قيمة
+        assert_eq!(
+            args(Some(Path::new("/مشروع/ناتج")), &["--static"], &settings).unwrap(),
+            ["build", "ادوات/س.م", "-o", "/مشروع/ناتج", "--static", "--strict", "--json"]
+        );
+        assert!(args(None, &["--target"], &settings).is_err(), "خيار يأخذ قيمة");
+        assert!(args(None, &["--strict"], &settings).is_err(), "خيار تشغيل ليس خيار بناء");
+        assert!(args(None, &["-o"], &settings).is_err());
+        // «محسّن»: يُرفض ما لم يعلن المجمّع الميزة build-opt، ويُمرَّر -O حين يعلنها
+        assert!(args(None, &["-O"], &settings).unwrap_err().contains("-O"));
+        let optimizing = Discovered { features: vec!["build".into(), "build-opt".into()], ..supported.clone() };
+        assert_eq!(
+            build_args("س.م", None, &["-O".to_string(), "--static".to_string()], &settings, &optimizing).unwrap(),
+            ["build", "س.م", "-O", "--static", "--strict", "--json"]
+        );
+
+        let dir = std::env::temp_dir().join(format!("mce-build-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ادوات")).unwrap();
+        let ok = build_output(&dir, "س.م", "ادوات/برنامج").unwrap();
+        assert!(ok.ends_with("ادوات/برنامج") && ok.starts_with(dir.canonicalize().unwrap()));
+        for bad in ["", "  ", "../خارج", "/tmp/خارج", "س.م", "ادوات/آخر.م", "ادوات", "غائب/برنامج", "-o", "ا:ب"] {
+            assert!(build_output(&dir, "س.م", bad).is_err(), "{bad:?}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

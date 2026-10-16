@@ -18,7 +18,8 @@ function fixInTemp(source: string) {
     const run = compiler(["--fix", "ملف.م"], "", dir);
     const produced = readdirSync(dir).filter((f) => f !== "ملف.م" && f.endsWith(".م"));
     return {
-      code: run.code, report: run.stdout,
+      // التقرير على stdout؛ وإن منعت أخطاء الترجمة الإصلاح فنصها على stderr
+      code: run.code, report: run.stdout + run.stderr,
       original: readFileSync(join(dir, "ملف.م"), "utf-8"),
       fixed: produced.length ? readFileSync(join(dir, produced[0]), "utf-8") : null,
     };

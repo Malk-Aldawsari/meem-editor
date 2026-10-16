@@ -207,8 +207,8 @@ export function buildOutline(text: string, tables: LanguageTables): Outline {
       afterFirst = rest.slice(first.length).trim();
     }
 
-    // كلمة تعريف تسبق كلمة تعريف أخرى، وبينهما نص اختياري (خارجي "m" داله جذر(س كسر) كسر باسم "sqrt")
-    if (tables.definitionWords.has(first)) {
+    // تصريح دالة خارجية: خارجي ["مكتبة"] داله جذر(س كسر) كسر باسم "sqrt" — تدخل المخطط كأي دالة
+    if (tables.externWords.has(first)) {
       let inner = afterFirst;
       if (inner.startsWith(quote)) inner = inner.slice(Math.max(inner.indexOf(quote, 1), 0) + 1).trim();
       const second = leadingWord.exec(inner)?.[1];
@@ -221,7 +221,8 @@ export function buildOutline(text: string, tables: LanguageTables): Outline {
       const name = leadingWord.exec(afterFirst)?.[1];
       if (!name) continue;
       const tail = afterFirst.slice(name.length).trim();
-      if (tail.startsWith("(")) {
+      if (!tables.structWords.has(first)) {
+        if (!tail.startsWith("(")) continue;
         const close = matchingClose(tail, 0);
         if (close < 0) continue;
         const params = splitTop(tail.slice(1, close)).map(nameAndType).filter((p): p is FieldInfo => p !== null);

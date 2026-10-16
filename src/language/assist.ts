@@ -90,6 +90,10 @@ const SNIPPETS: { label: string; title: string; words: string[]; template: strin
     label: "حالات", title: "مطابقة قيمة", words: ["حالات", "حاله", "_"],
     template: "حالات #{القيمة}:\n\tحاله #{1}:\n\t\t#{}\n\tحاله _:\n\t\t#{}",
   },
+  {
+    label: "خارجي", title: "تصريح دالة من مكتبة C", words: ["خارجي", "داله", "كسر", "باسم"],
+    template: 'خارجي "#{m}" داله #{الاسم}(#{س} #{كسر}) #{كسر} باسم "#{sqrt}"',
+  },
   { label: "اذا", title: "شرط مع فرع بديل", words: ["اذا", "غير ذلك"], template: "اذا #{الشرط}:\n\t#{}\nغير ذلك:\n\t#{}" },
 ];
 
@@ -116,10 +120,14 @@ export interface ModuleInfo {
   constants: { name: string; type: string | null; summary: string; doc: string[]; line: number }[];
 }
 
+/** وحدة يجدها «استورد اسم» (من --list-modules --json). */
 export interface ModuleCandidate {
-  spec: string;
-  module: string;
-  file: string;
+  name: string;
+  /** standard القياسية، local مجلد الملف، project مكتبات/، path من MEEM_PATH. */
+  origin: string;
+  path: string;
+  /** الاسم نفسه ظهر في مستوى أسبق، فهذا الملف لا يصل إليه «استورد اسم». */
+  shadowed: boolean;
 }
 
 /** ما يسأل عنه الإكمالُ المجمّعَ (عبر الخلفية): وصف وحدة مستوردة، والوحدات المتاحة للاستيراد. */
@@ -170,8 +178,23 @@ export function extendOutline(outline: Outline, modules: Map<string, ModuleInfo>
 }
 
 /** موضع الإكمال من نص السطر قبل الكلمة التي تُكتب (خارج النصوص والتعليقات). */
+/** سطر تصريح دالة خارجية؟ يرجع ما بعد «خارجي ["مكتبة"]» (سطر تعريف دالة عادي)، أو null. */
+export function externRest(before: string, tables: LanguageTables): string | null {
+  const word = new RegExp(`^[ \\t]*(${tables.identChars}+)[ \\t]+`);
+  let rest = before;
+  let m = word.exec(rest);
+  if (m && tables.modifierWords.has(m[1])) {          // خاص خارجي ...
+    rest = rest.slice(m[0].length);
+    m = word.exec(rest);
+  }
+  if (!m || !tables.externWords.has(m[1])) return null;
+  return rest.slice(m[0].length).replace(/^"[^"]*"[ \t]+/, "");
+}
+
 export function completionPlace(before: string, tables: LanguageTables): CompletionPlace {
   const id = `${tables.identChars}+`;
+  const extern = externRest(before, tables);
+  if (extern !== null && extern.trim() !== "") return completionPlace(extern, tables);
   if (/\.[ \t]*$/.test(before) && !/\.\.[ \t]*$/.test(before)) return "member";
   if (before.trim() === "") return "statement";
   // بعد كلمة الاستيراد: اسم الوحدة
@@ -253,8 +276,10 @@ export function completionSource(tables: LanguageTables, services?: ModuleServic
 
     if (place === "import") {
       const candidates = services ? await services.availableModules().catch(() => []) : [];
-      const options: Completion[] = candidates.map((c) => ({
-        label: c.spec.replace(/"/g, ""), type: "namespace", detail: c.file, apply: c.spec,
+      const ORIGIN: Record<string, string> = { standard: "المكتبة القياسية", local: "بجوار الملف", project: "مكتبات/", path: "MEEM_PATH" };
+      const options: Completion[] = candidates.filter((c) => !c.shadowed).map((c) => ({
+        label: c.name, type: "namespace", detail: ORIGIN[c.origin] ?? c.origin, info: c.path,
+        boost: c.origin === "standard" ? 2 : c.origin === "project" ? 1 : 0,
       }));
       return options.length ? { from: before.from, options, validFor } : null;
     }
@@ -303,7 +328,11 @@ export function completionSource(tables: LanguageTables, services?: ModuleServic
       }));
       const taken = new Set(structs.map((s) => s.label));
       const imported = [...modules.values()].flatMap((m) => moduleMembers(m, true)).filter((o) => !taken.has(o.label) && taken.add(o.label));
-      return { from: before.from, options: [...structs, ...imported, ...moduleNames, ...types], validFor };
+      // في توقيع «خارجي»: أنواع تواقيع الدوال الخارجية أيضاً (بعضها لا يُكتب إلا هناك)
+      const known = new Set(types.map((t) => t.label));
+      const externTypes: Completion[] = externRest(lineBefore, tables) === null ? [] :
+        [...tables.externTypes].filter(([w]) => !known.has(w)).map(([w, c]) => ({ label: w, type: "type", detail: `نوع C: ${c}` }));
+      return { from: before.from, options: [...structs, ...imported, ...moduleNames, ...types, ...externTypes], validFor };
     }
 
     const symbols = documentSymbols(text, tables, local)

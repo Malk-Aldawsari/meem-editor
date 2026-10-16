@@ -7,7 +7,7 @@ import { endsWithColon } from "../src/language/indent";
 import { buildMode } from "../src/language/mode";
 import { buildOutline, expressionBefore, structOf, typeOfExpression } from "../src/language/outline";
 import { join } from "node:path";
-import { COMPILER_ROOT, check, compiler, tables } from "./helpers";
+import { HAS_PROGRAMS, PROGRAMS, check, compiler, tables } from "./helpers";
 
 const PROGRAM = [
   "هيكل نقطة:",
@@ -92,7 +92,7 @@ test("موضع الإكمال", async () => {
   assert.equal(completionPlace("داله ف(ا عدد) ", t), "type");
   assert.equal(completionPlace("داله ف(", t), "general");
   assert.equal(completionPlace("م.", t), "member");
-  assert.equal(completionPlace("س = ا ..", t), "general");
+  assert.equal(completionPlace("س = ا +", t), "general");
   assert.equal(completionPlace("س = ", t), "general");
   assert.equal(completionPlace("جدول[", t), "general");
   assert.equal(completionPlace("اطبع(س ", t), "general");
@@ -124,7 +124,7 @@ test("بعد النقطة: حقول الهيكل أو ما يشير إليه ا�
   assert.deepEqual(labels(await complete("مجهول.|")), ["س", "ص", "قيمة", "موقع", "التالي", "ابناء"]);
   // العدد الكسري والدمج ليسا وصولاً إلى حقل
   assert.equal(await complete("س = 3.|"), null);
-  assert.ok(labels(await complete("س = ن ..|", true)).includes(tables().info.builtins[0].name), "بعد .. إكمال عام لا حقول");
+  assert.ok(labels(await complete("س = ن +|", true)).includes(tables().info.builtins[0].name), "بعد + إكمال عام لا حقول");
 });
 
 test("الإكمال العام: كل كلمات المجمّع وأسماء الملف", async () => {
@@ -168,7 +168,8 @@ test("الإزاحة التلقائية: بعد كل سطر ينتهي بنقط�
 
 // ---------------------------------------------------------------- الوحدات (من ملفات القبول في المجمّع)
 
-const MULTI = join(COMPILER_ROOT, "my_compiler", "tests", "programs", "متعدد");
+const MULTI = join(PROGRAMS, "متعدد");
+const needsPrograms = { skip: !HAS_PROGRAMS };
 
 /** الخدمتان كما تقدّمهما الخلفية، من المجمّع الحي في مجلد ملفات القبول. */
 const services: ModuleServices = {
@@ -176,10 +177,8 @@ const services: ModuleServices = {
     const r = compiler(["--list-module", spec, "--json"], "", MULTI);
     return r.code === 0 ? (JSON.parse(r.stdout) as ModuleInfo) : null;
   },
-  availableModules: async (): Promise<ModuleCandidate[]> => [
-    { spec: "مكتبه", module: "مكتبه", file: "مكتبه.م" },
-    { spec: '"ادوات/هندسة"', module: "هندسة", file: "ادوات/هندسة.م" },
-  ],
+  availableModules: async (): Promise<ModuleCandidate[]> =>
+    (JSON.parse(compiler(["--list-modules", join(MULTI, "17_مكتبات_المشروع.م"), "--json"]).stdout) as { modules: ModuleCandidate[] }).modules,
 };
 const withModules = (program: string, lastLine: string, explicit = false) => complete(lastLine, explicit, program, services);
 
@@ -192,7 +191,7 @@ test("المخطط: أسطر الاستيراد بأسمائها، و«خاص» 
   ]);
   assert.ok(o.functions.has("مساعدة"));
   // تصريح دالة خارجية يدخل المخطط كأي دالة
-  const outer = tables().info.keywords.find((k) => k.kind === "definition" && k.description.includes('"') && !k.opens_block);
+  const outer = tables().info.keywords.find((k) => k.role === "extern_declaration");
   if (outer) {
     const ffi = buildOutline(`${outer.word} "m" داله جذر(س كسر) كسر باسم "sqrt"\n`, tables());
     assert.deepEqual(ffi.functions.get("جذر"), { name: "جذر", params: [{ name: "س", type: "كسر" }], returns: "كسر" });
@@ -201,7 +200,7 @@ test("المخطط: أسطر الاستيراد بأسمائها، و«خاص» 
   assert.equal(o.variables.get("خاص")?.kind, "variable");
 });
 
-test("بعد «وحدة.»: أعضاؤها العلنية من --list-module، دون الخاص", async () => {
+test("بعد «وحدة.»: أعضاؤها العلنية من --list-module، دون الخاص", needsPrograms, async () => {
   const members = labels(await withModules("استورد اسرار\n", "س = اسرار.|"));
   const info = (await services.moduleInfo("اسرار"))!;
   const expected = [...info.functions, ...info.structs, ...info.constants].map((m) => m.name);
@@ -215,7 +214,7 @@ test("بعد «وحدة.»: أعضاؤها العلنية من --list-module، �
   assert.equal(await withModules("س = 1\n", "اسرار.|"), null);
 });
 
-test("النوع المؤهَّل «وحدة.هيكل» في موضع النوع: هياكل الوحدة فقط", async () => {
+test("النوع المؤهَّل «وحدة.هيكل» في موضع النوع: هياكل الوحدة فقط", needsPrograms, async () => {
   const program = "استورد شكل1\nاستورد شكل2\n";
   assert.deepEqual(labels(await withModules(program, "ب شكل2.|")), ["نقطة"]);
   assert.deepEqual(labels(await withModules(program, "نقاط قائمة[شكل1.|")), ["نقطة"]);
@@ -227,7 +226,7 @@ test("النوع المؤهَّل «وحدة.هيكل» في موضع النوع
   assert.ok(labels(await withModules(program, "س = شكل1.|")).includes("مجموع"));
 });
 
-test("حقول هيكل مستورد بعد النقطة، والأسماء المستوردة في الإكمال العام", async () => {
+test("حقول هيكل مستورد بعد النقطة، والأسماء المستوردة في الإكمال العام", needsPrograms, async () => {
   const program = 'استورد "ادوات/هندسة"\nاستورد شكل1\nم = مستطيل(3, 4)\nن = شكل1.نقطة(1, 2)\nق قائمة[شكل1.نقطة] = [ن]\n';
   assert.deepEqual(labels(await withModules(program, "اطبع(م.|")), ["عرض", "ارتفاع"]);
   assert.deepEqual(labels(await withModules(program, "اطبع(ن.|")), ["س", "ص"]);
@@ -237,13 +236,36 @@ test("حقول هيكل مستورد بعد النقطة، والأسماء ال
   for (const name of ["هندسة", "شكل1", "مساحة", "محيط", "مستطيل", "مجموع"]) assert.ok(general.includes(name), name);
 });
 
-test("بعد كلمة الاستيراد: الوحدات المتاحة، بالاسم أو بالمسار المقتبس", async () => {
+test("بعد كلمة الاستيراد: الوحدات المتاحة، بالاسم أو بالمسار المقتبس", needsPrograms, async () => {
   const t = tables();
   for (const imp of t.importWords) {
     assert.equal(completionPlace(`${imp} `, t), "import");
     const result = await withModules("", `${imp} |`, true);
-    assert.deepEqual(result!.options.map((o) => [o.label, o.apply]), [["مكتبه", "مكتبه"], ["ادوات/هندسة", '"ادوات/هندسة"']]);
+    const listed = await services.availableModules();
+    // ما يجده «استورد اسم»: القياسية، وما بجوار الملف، ومكتبات/ — دون المحجوب
+    assert.deepEqual(result!.options.map((o) => o.label).sort(), listed.filter((m) => !m.shadowed).map((m) => m.name).sort());
+    for (const name of ["مكتبه", "مشتركة", ...listed.filter((m) => m.origin === "standard").map((m) => m.name)]) {
+      assert.ok(result!.options.some((o) => o.label === name), name);
+    }
+    assert.ok(listed.some((m) => m.origin === "standard"), "المكتبة القياسية في القائمة");
     assert.equal(completionPlace(`س = ${imp} `, t), "general");
   }
   assert.equal(await complete("استورد |", true), null, "بلا خدمات: لا اقتراح");
+});
+
+test("تصريح «خارجي»: أنواع تواقيعه في الإكمال داخل التوقيع فقط، وقالبه", async () => {
+  const t = tables();
+  const [extern] = [...t.externWords];
+  assert.ok(extern && t.externTypes.size > 0, "extern_types من وصف اللغة");
+  const onlyExtern = [...t.externTypes.keys()].filter((w) => !t.types.has(w));
+  assert.ok(onlyExtern.length > 0);
+  assert.equal(completionPlace(`${extern} "m" داله جذر(س `, t), "type");
+  assert.equal(completionPlace(`${extern} داله جذر(س كسر) `, t), "type");
+  const inside = labels(await complete(`${extern} "m" داله جذر(س |`, true, ""));
+  for (const w of onlyExtern) assert.ok(inside.includes(w), w);
+  for (const w of t.info.types.map((x) => x.word)) assert.ok(inside.includes(w), w);
+  // خارج توقيع «خارجي» أنواعه الخاصة أسماء عادية: لا تُقترح نوعاً
+  const outside = labels(await complete("داله جذر(س |", true, ""));
+  for (const w of onlyExtern) assert.equal(outside.includes(w), false, w);
+  assert.ok(snippetCompletions(t).some((s) => s.label === extern), "قالب خارجي");
 });
