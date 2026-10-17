@@ -24,12 +24,21 @@ mkdir -p "$HOME_DIR"
 if [ -e "$DEST" ]; then echo "النسخة المثبَّتة موجودة: $DEST (احذفها يدوياً إن أردت إعادة تثبيتها)." >&2; exit 1; fi
 STAGE="$(mktemp -d "$HOME_DIR/.pin-XXXXXX")"
 cp -a "$SOURCE" "$STAGE/bundle"
-cp -r "$COMPILER/tests/programs" "$STAGE/programs"
-# مصدر المجمّع (ملفات بايثون والمكتبة القياسية فقط): لاختبار يقارن تلوين المحرر برموز المجمّع وشجرته
+# البرامج المرجعية ومصدر المجمّع (ملفات بايثون والمكتبة القياسية؛ لاختبار يقارن تلوين المحرر برموز المجمّع) من إيداع
+# الحزمة نفسه بـ git archive (قراءة فقط)، لا من الشجرة الحية التي قد تكون تقدّمت بعد بناء الحزمة.
 mkdir -p "$STAGE/src/my_compiler"
-cp "$COMPILER"/*.py "$STAGE/src/my_compiler/"
-cp -r "$COMPILER/stdlib" "$STAGE/src/my_compiler/stdlib"
-find "$STAGE/src" -name __pycache__ -type d -prune -exec rm -rf {} +
+if git -C "$COMPILER" cat-file -e "$COMMIT^{commit}" 2>/dev/null; then
+  git -C "$COMPILER" archive "$COMMIT" tests/programs | tar -x -C "$STAGE" && mv "$STAGE/tests/programs" "$STAGE/programs" && rmdir "$STAGE/tests"
+  git -C "$COMPILER" archive "$COMMIT" stdlib | tar -x -C "$STAGE/src/my_compiler"
+  git -C "$COMPILER" ls-tree --name-only "$COMMIT" | grep '\.py$' | xargs git -C "$COMPILER" archive "$COMMIT" | tar -x -C "$STAGE/src/my_compiler"
+  echo "البرامج والمصدر من الإيداع ${COMMIT:0:8}"
+else
+  echo "الإيداع ${COMMIT:0:8} غير موجود في $COMPILER: البرامج والمصدر من الشجرة الحية" >&2
+  cp -r "$COMPILER/tests/programs" "$STAGE/programs"
+  cp "$COMPILER"/*.py "$STAGE/src/my_compiler/"
+  cp -r "$COMPILER/stdlib" "$STAGE/src/my_compiler/stdlib"
+  find "$STAGE/src" -name __pycache__ -type d -prune -exec rm -rf {} +
+fi
 "$STAGE/bundle/meem" --self-test
 mv "$STAGE" "$DEST"
 printf '{\n  "version": "%s",\n  "contract": %s,\n  "commit": "%s",\n  "dirty": %s,\n  "name": "%s"\n}\n' \
