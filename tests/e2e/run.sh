@@ -48,6 +48,8 @@ printf '# ملف ا\nاطبع("ا")\n' > ا.م
 printf '# ملف ب\nاطبع("ب")\n' > ب.م
 printf 'اطبع("نسخة 1")\n' > خارجي.م
 # وحدة ليست بترميز UTF-8 وملف يستوردها (المجمّع يبلّغ عند سطر الاستيراد)
+# عودية بلا حالة توقف: تجاوز المكدس (رمز 3، رسالة بلا موضع منذ 0.6.0)
+printf 'داله ع(ن عدد) عدد:\n    ارجع ع(ن + 1)\nاطبع(ع(1))\n' > مكدس.م
 mkdir -p ترميز && printf '\377\376 ليس نصا' > ترميز/مكسور.م && printf 'استورد مكسور\nاطبع(1)\n' > ترميز/يستورد.م
 rm -rf "$W"/cfg/* "$W"/shots/*.png "$W/e2e.log"
 printf '{}' > "$W/cfg/settings.json"
@@ -70,10 +72,10 @@ printf '#!/bin/sh\ncase "$1" in --version) exec "%s/meem" "$@";; --self-test) ec
 mkdir -p "$W/withbuild"
 printf '#!/bin/sh\ncase " $* " in *" --list-keywords "*) "%s/meem" "$@" | sed \047s/"features": \\[/"features": ["build", /\047 ;; *) exec "%s/meem" "$@" ;; esac\n' "$BUNDLE" "$BUNDLE" > "$W/withbuild/meem"
 # مجمّع مخصص يسجّل وسائط كل استدعاء في ملف مخفي بالمشروع (ليتحقق الاختبار من الأمر المنفَّذ فعلاً) ثم ينفّذ المضمَّن،
-# وآخر كمجمّع أقدم: لا يعلن الميزتين build-opt و list-options ويرفض --list-options (فيُستعمل محلل نص --help)
+# وآخر كمجمّع أقدم: لا يعلن build-opt ولا build-o0 ولا cpu-native ولا list-options ويرفض --list-options (فيُستعمل محلل نص --help)
 mkdir -p "$W/logged" "$W/old"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/proj/.meem-calls.log"\nexec "%s/meem" "$@"\n' "$W" "$BUNDLE" > "$W/logged/meem"
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/proj/.meem-calls.log"\ncase " $* " in\n  *" --list-options "*) echo "خطأ: خيار غير معروف: --list-options" >&2; exit 1 ;;\n  *" --list-keywords "*) "%s/meem" "$@" | sed -e \047s/"build-opt"/"x-build-opt"/\047 -e \047s/"list-options"/"x-list-options"/\047 ;;\n  *) exec "%s/meem" "$@" ;;\nesac\n' "$W" "$BUNDLE" "$BUNDLE" > "$W/old/meem"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/proj/.meem-calls.log"\ncase " $* " in\n  *" --list-options "*) echo "خطأ: خيار غير معروف: --list-options" >&2; exit 1 ;;\n  *" --list-keywords "*) "%s/meem" "$@" | sed -e \047s/"build-opt"/"x-build-opt"/\047 -e \047s/"list-options"/"x-list-options"/\047 -e \047s/"build-o0"/"x-build-o0"/\047 -e \047s/"cpu-native"/"x-cpu-native"/\047 ;;\n  *) exec "%s/meem" "$@" ;;\nesac\n' "$W" "$BUNDLE" "$BUNDLE" > "$W/old/meem"
 chmod +x "$W/slow/meem" "$W/broken/meem" "$W/withbuild/meem" "$W/logged/meem" "$W/old/meem"
 # مجمّع زائف بعقد أحدث مما يدعمه المحرر (لحالة عدم التوافق)
 mkdir -p "$W/fake" && printf '#!/bin/sh\necho \047{"name": "meem", "version": "9.9.9", "contract": 99, "language_info": 9, "check_json": 9, "python": "3", "llvmlite": "1"}\047\n' > "$W/fake/meem" && chmod +x "$W/fake/meem"

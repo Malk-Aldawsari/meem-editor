@@ -1,4 +1,4 @@
-// أخطاء الترجمة التي أضافها المجمّع 0.5.2، وأخطاء الاستعمال على stderr: تصل المحرر تشخيصاً بموضعه.
+// أخطاء الترجمة التي أضافها المجمّع 0.5.2 و 0.6.0، وأخطاء الاستعمال على stderr: تصل المحرر تشخيصاً بموضعه.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -43,7 +43,7 @@ test("حقل بلا قيمة افتراضية بعد حقل له قيمة: ال�
   assert.equal(check("هيكل نقطة:\n    ص عدد\n    س عدد = 0\nن = نقطة(1)\nاطبع(ن.س)\n").summary.errors, 0);
 });
 
-test("استيراد ملف ليس UTF-8: خطأ على سطر الاستيراد في الملف الرئيسي؛ والملف نفسه رسالة نصية على stderr", () => {
+test("ملف ليس UTF-8: خطأ على سطر الاستيراد في الملف الرئيسي؛ والملف نفسه (منذ 0.6.0) تشخيص لفظي بموضعه", () => {
   const dir = mkdtempSync(join(tmpdir(), "mce-utf8-"));
   try {
     writeFileSync(join(dir, "سيء.م"), Buffer.concat([Buffer.from('اطبع("'), Buffer.from([0xff, 0xfe]), Buffer.from('")\n')]));
@@ -58,11 +58,21 @@ test("استيراد ملف ليس UTF-8: خطأ على سطر الاستيرا�
     assert.equal(doc.lineAt(mark.from).number, 1);
     assert.equal(doc.sliceString(mark.from, mark.to), "استورد");
     assert.match(mark.message, /UTF-8/);
-    // الملف الرئيسي نفسه ليس UTF-8: لا JSON على stdout، والرسالة على stderr برمز 2 (المحرر لا يفتح ملفاً كهذا أصلاً)
+    // الملف الرئيسي نفسه ليس UTF-8 (منذ 0.6.0): JSON صالح على stdout برمز 2، تشخيص لفظي بسطر البايت وعموده،
+    // والمحرر (الذي لا يفتح الملف) يجعله مشكلة بموضعها في قائمة المشاكل لا فشلاً عاماً
     const direct = compiler(["--check", "--json", "سيء.م"], "", dir);
     assert.equal(direct.code, 2);
-    assert.equal(direct.stdout.trim(), "");
-    assert.match(direct.stderr, /ليس بترميز UTF-8/);
+    const own = JSON.parse(direct.stdout) as CheckResult;
+    assert.equal(own.ok, false);
+    assert.equal(own.diagnostics.length, 1);
+    const [lexical] = own.diagnostics;
+    assert.equal(lexical.phase, "lexical");
+    assert.match(lexical.message, /ليس بترميز UTF-8.*0xff/);
+    assert.deepEqual([lexical.line, lexical.column], [1, 7]);   // البايت 0xff بعد «اطبع("»: العمود السابع
+    const listed = buildProblems("سيء.م", own.diagnostics, dir);
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0].file, "سيء.م");
+    assert.equal(`${listed[0].file}:${listed[0].diag.line}:${listed[0].diag.column}`, "سيء.م:1:7");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

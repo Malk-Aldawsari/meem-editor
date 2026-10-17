@@ -275,8 +275,12 @@ pub struct RunOptions {
     pub build_options: Vec<CompilerOption>,
     /// ما سيُمرَّر عند التشغيل بالإعدادات الحالية.
     pub effective: Vec<String>,
-    /// وصف خيار «محسّن» (‎-O‎) إن أعلن المجمّع الميزة build-opt، وإلا null فلا يُعرض.
+    /// وصف خيار «محسّن» إن أعلن المجمّع build-o0 أو build-opt، وإلا null فلا يُعرض.
     pub optimize: Option<String>,
+    /// «محسّن» مفعّل افتراضياً وإلغاؤه يمرّر ‎-O0‎ (build-o0، منذ 0.6.0)؛ وإلا غير مفعّل وتفعيله يمرّر ‎-O‎ (build-opt).
+    pub optimize_default: bool,
+    /// وصف ‎--cpu=native‎ من المجمّع إن أعلنه (الميزة cpu-native وقائمة الخيارات): خيار دائم في الإعدادات.
+    pub cpu_native: Option<String>,
     /// مصدر الخيارات: "list-options" أو "help".
     pub source: &'static str,
 }
@@ -286,19 +290,26 @@ pub async fn compiler_options(state: State<'_, AppState>) -> Result<RunOptions, 
     let settings = state.settings.lock().unwrap().clone();
     let found = discover(&state.compiler.wait()?)?;
     let effective = options::effective_flags(&settings, &found.options);
-    let optimize = found.has(options::OPTIMIZE_FEATURE).then(|| {
-        let listed = found.options.iter().find(|o| o.scope == "build" && o.flag == options::OPTIMIZE);
-        listed.map(|o| o.description.clone()).unwrap_or_default()
-    });
+    let described = |flag: &str| found.options.iter().find(|o| o.scope == "build" && o.flag == flag).map(|o| o.description.clone());
+    let optimize_default = found.has(options::OPTIMIZE_OFF_FEATURE);
+    let optimize = if optimize_default {
+        Some(described(options::OPTIMIZE_OFF).unwrap_or_default())
+    } else if found.has(options::OPTIMIZE_FEATURE) {
+        Some(described(options::OPTIMIZE).unwrap_or_default())
+    } else {
+        None
+    };
+    let cpu_native = if found.has(options::CPU_NATIVE_FEATURE) { described(options::CPU_NATIVE) } else { None };
     let source = found.source;
     let (build, options): (Vec<_>, Vec<_>) = found.options.into_iter().partition(|o| o.scope == "build");
-    let build_options = build.into_iter().filter(|o| !o.takes_value && o.flag != options::OPTIMIZE).collect();
-    Ok(RunOptions { options, build_options, effective, optimize, source })
+    let own = [options::OPTIMIZE, options::OPTIMIZE_OFF, options::CPU_NATIVE];
+    let build_options = build.into_iter().filter(|o| !o.takes_value && !own.contains(&o.flag.as_str())).collect();
+    Ok(RunOptions { options, build_options, effective, optimize, optimize_default, cpu_native, source })
 }
 
 /// وسائط «meem build» لملف من المشروع. output: مسار الناتج الكامل (None = بجوار المصدر باسمه بلا امتداد).
-/// flags: خيارات بناء اختارها المستخدم، ولا يُقبل منها إلا ما يعلنه المجمّع بلا قيمة؛ و«محسّن» (‎-O‎) يُقبل حين
-/// يعلن المجمّع الميزة build-opt وحدها.
+/// flags: خيارات بناء اختارها المستخدم، ولا يُقبل منها إلا ما يعلنه المجمّع بلا قيمة؛ و‎-O‎ يُقبل مع الميزة build-opt
+/// و‎-O0‎ مع build-o0. و‎--cpu=native‎ يُمرَّر من الإعدادات (لا من flags) إن فعّله المستخدم وأعلنه المجمّع.
 pub fn build_args(
     name: &str,
     output: Option<&Path>,
@@ -315,6 +326,10 @@ pub fn build_args(
     for flag in flags {
         let declared = if flag == options::OPTIMIZE {
             found.has(options::OPTIMIZE_FEATURE)
+        } else if flag == options::OPTIMIZE_OFF {
+            found.has(options::OPTIMIZE_OFF_FEATURE)
+        } else if flag == options::CPU_NATIVE {
+            false
         } else {
             supported.iter().any(|o| o.scope == "build" && !o.takes_value && o.flag == *flag)
         };
@@ -322,6 +337,12 @@ pub fn build_args(
             return Err(format!("خيار البناء '{flag}' لا يعلنه المجمّع الحالي"));
         }
         args.push(flag.clone());
+    }
+    let cpu_native = found.has(options::CPU_NATIVE_FEATURE)
+        && supported.iter().any(|o| o.scope == "build" && o.flag == options::CPU_NATIVE)
+        && settings.run_flags.get(options::CPU_NATIVE).copied().unwrap_or(false);
+    if cpu_native {
+        args.push(options::CPU_NATIVE.into());
     }
     args.extend(options::build_run_flags(settings, supported));
     args.push("--json".into());
@@ -692,6 +713,20 @@ mod tests {
             build_args("س.م", None, &["-O".to_string(), "--static".to_string()], &settings, &optimizing).unwrap(),
             ["build", "س.م", "-O", "--static", "--strict", "--json"]
         );
+        // 0.6.0: ‎-O0‎ مع build-o0 وحدها؛ و‎--cpu=native‎ من الإعدادات إن أعلنه المجمّع، ولا يُقبل في flags
+        assert!(build_args("س.م", None, &["-O0".to_string()], &settings, &optimizing).unwrap_err().contains("-O0"));
+        let mut listed = supported.options.clone();
+        listed.push(CompilerOption { flag: "--cpu=native".into(), description: String::new(), dev_only: false, scope: "build", takes_value: false });
+        let current = Discovered { options: listed, features: vec!["build".into(), "build-o0".into(), "cpu-native".into()], source: "list-options" };
+        assert_eq!(build_args("س.م", None, &["-O0".to_string()], &settings, &current).unwrap(), ["build", "س.م", "-O0", "--strict", "--json"]);
+        assert!(build_args("س.م", None, &["--cpu=native".to_string()], &settings, &current).is_err());
+        let mut native = settings.clone();
+        native.run_flags.insert("--cpu=native".into(), true);
+        assert_eq!(build_args("س.م", None, &[], &native, &current).unwrap(), ["build", "س.م", "--cpu=native", "--strict", "--json"]);
+        // المجمّع لا يعلن cpu-native: لا يُمرَّر ولو بقي مفعّلاً في إعدادات قديمة
+        assert_eq!(build_args("س.م", None, &[], &native, &optimizing).unwrap(), ["build", "س.م", "--strict", "--json"]);
+        // ولا يدخل التشغيل أبداً (خيار بناء)
+        assert!(!options::effective_flags(&native, &current.options).contains(&"--cpu=native".to_string()));
 
         let dir = std::env::temp_dir().join(format!("mce-build-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

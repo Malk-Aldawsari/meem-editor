@@ -11,7 +11,7 @@ const WITH_BUILD = import.meta.env.VITE_E2E_BUILD_MEEM as string;
 const LOGGED = import.meta.env.VITE_E2E_LOGGED_MEEM as string;
 const OLD = import.meta.env.VITE_E2E_OLD_MEEM as string;
 const CALLS = ".meem-calls.log";
-interface Options { build_options: { flag: string }[]; options: { flag: string }[]; optimize: string | null; source: string }
+interface Options { build_options: { flag: string }[]; options: { flag: string }[]; optimize: string | null; optimize_default: boolean; cpu_native: string | null; source: string }
 /** أسطر سجل المجمّع المسجِّل (وسائط كل استدعاء) التي تبدأ بـ build. */
 const buildCalls = async () =>
   (await invoke<{ content: string }>("read_file", { name: CALLS }).then((f) => f.content, () => "")).split("\n").filter((l) => l.startsWith("build "));
@@ -132,47 +132,88 @@ export const buildTests: Test[] = [
     await setCustom(null);
   }],
 
-  ["بناء: «محسّن» يظهر حين يعلن المجمّع build-opt، والأمر المنفَّذ فيه -O، والخيارات من --list-options", async () => {
+  ["بناء (0.6.0): «محسّن» ظاهر ومفعّل افتراضياً بلا -O، وإلغاؤه يمرّر -O0؛ والخيارات من --list-options", async () => {
     await useCompiler(LOGGED);
     await open("عربي.م");
-    check(hooks().tables().info.features.includes("build-opt") && hooks().tables().info.features.includes("list-options"), "الحزمة لا تعلن build-opt و list-options");
+    const features = hooks().tables().info.features;
+    check(features.includes("build-o0") && features.includes("list-options"), `الحزمة لا تعلن build-o0 و list-options: ${features}`);
     const options = await invoke<Options>("compiler_options");
     check(options.source === "list-options", `مصدر الخيارات: ${options.source}`);
-    check(options.optimize !== null && options.optimize !== "", `وصف «محسّن»: ${options.optimize}`);
-    check(!options.build_options.some((o) => o.flag === "-O" || o.flag === "-o"), "‎-O أو -o بين خيارات البناء العامة");
-    check(options.options.some((o) => o.flag === "--strict") && !options.options.some((o) => ["--", "--check", "--json", "--static"].includes(o.flag)), `خيارات التشغيل: ${options.options.map((o) => o.flag)}`);
-    // 1) بلا «محسّن»: لا -O في الأمر
+    check(options.optimize_default === true && Boolean(options.optimize), `«محسّن»: ${options.optimize_default} ${options.optimize}`);
+    const own = ["-O", "-O0", "-o", "--cpu=native"];
+    check(!options.build_options.some((o) => own.includes(o.flag)), `خيار يديره المحرر بين خيارات البناء العامة: ${options.build_options.map((o) => o.flag)}`);
+    check(options.options.some((o) => o.flag === "--strict") && !options.options.some((o) => ["--", "--check", "--json", "--static", "--cpu=native"].includes(o.flag)), `خيارات التشغيل: ${options.options.map((o) => o.flag)}`);
+    // 1) الافتراضي: «محسّن» مفعّل، ولا -O ولا -O0 في الأمر، والمجمّع يؤكد optimized
     q("build")!.click();
     const box = (await waitFor("خيار «محسّن»", () => q("build-optimize"), 8000)) as HTMLInputElement;
-    check(!box.checked, "«محسّن» مفعّل افتراضياً");
-    check(q("build-optimize-row")!.textContent!.includes("محسّن") && q("build-optimize-row")!.textContent!.includes(options.optimize!), q("build-optimize-row")!.textContent!);
-    await typeInto("build-output", "عربي_عادي");
-    q("build-confirm")!.click();
-    await waitFor("بناء بلا تحسين", () => q("built")?.textContent?.includes("عربي_عادي"), 60000);
-    check(!q("built")!.textContent!.includes("محسّن"), q("built")!.textContent!);
-    let calls = await buildCalls();
-    check(calls.length === 1 && !calls[0].split(" ").includes("-O") && calls[0].endsWith("--json"), `الأمر بلا تحسين: ${calls}`);
-    // 2) مع «محسّن»: -O في الأمر، والمجمّع يؤكد optimized
-    q("build")!.click();
-    (await waitFor("خيار «محسّن»", () => q("build-optimize"), 8000)).click();
+    check(box.checked, "«محسّن» غير مفعّل افتراضياً");
+    const row = q("build-optimize-row")!.textContent!;
+    check(row.includes("محسّن") && row.includes("O2") && row.includes("-O0"), row);
+    check(!q("build-native-cpu"), "تنبيه المعالج ظاهر و--cpu=native غير مفعّل");
     await typeInto("build-output", "عربي_محسّن");
     await shot("k5-build-optimized");
     q("build-confirm")!.click();
     await waitFor("بناء محسّن", () => q("built")?.textContent?.includes("عربي_محسّن"), 90000);
     check(q("built")!.textContent!.includes("محسّن"), q("built")!.textContent!);
-    calls = await buildCalls();
-    const words = calls[1]?.split(" ") ?? [];
-    check(calls.length === 2 && words[0] === "build" && words[1] === "عربي.م" && words[2] === "-o" && words[3].endsWith("/عربي_محسّن") && words[4] === "-O" && words[words.length - 1] === "--json", `الأمر المحسّن: ${calls[1]}`);
+    let calls = await buildCalls();
+    const words = (i: number) => calls[i]?.split(" ") ?? [];
+    check(calls.length === 1 && !words(0).includes("-O") && !words(0).includes("-O0") && words(0)[3].endsWith("/عربي_محسّن") && calls[0].endsWith("--json"), `الأمر المحسّن: ${calls}`);
     await showTerminal();
     await clear();
     q("run-built")!.click();
     await waitFor("ناتج الملف المحسّن", () => /^مرحبا بالعالم$/m.test(screenText()), 15000);
     await waitFor("انتهاء التشغيل", () => q("run-status")?.getAttribute("data-kind") === "finished", 15000);
     await shot("k6-built-optimized");
-    return `${calls[1]} — ${options.build_options.map((o) => o.flag).join(" ")}`;
+    // 2) إلغاء «محسّن»: -O0 في الأمر، والمجمّع يؤكد أنه غير محسَّن
+    q("build")!.click();
+    (await waitFor("خيار «محسّن»", () => q("build-optimize"), 8000)).click();
+    check(!(q("build-optimize") as HTMLInputElement).checked, "الإلغاء لم يُطبَّق");
+    await typeInto("build-output", "عربي_عادي");
+    q("build-confirm")!.click();
+    await waitFor("بناء بلا تحسين", () => q("built")?.textContent?.includes("عربي_عادي"), 90000);
+    check(!q("built")!.textContent!.includes("محسّن"), q("built")!.textContent!);
+    calls = await buildCalls();
+    check(calls.length === 2 && words(1)[4] === "-O0" && !words(1).includes("-O"), `الأمر بلا تحسين: ${calls[1]}`);
+    return `${calls[0].replace(/-o \S*\//, "-o …/")} | ${calls[1].replace(/-o \S*\//, "-o …/")}`;
   }],
 
-  ["بناء: مجمّع لا يعلن build-opt ولا list-options: «محسّن» يختفي، والخلفية ترفض -O، والخيارات من نص --help", async () => {
+  ["إعدادات (0.6.0): --cpu=native يظهر بتنبيه أن الناتج قد لا يعمل على جهاز آخر، ويُمرَّر إلى البناء وحده", async () => {
+    // المجمّع المسجِّل ما زال المخصص (من الاختبار السابق)
+    const options = await invoke<Options>("compiler_options");
+    check(Boolean(options.cpu_native), `--cpu=native غير معلن: ${options.cpu_native}`);
+    q("settings")!.click();
+    const box = (await waitFor("خيار المعالج في الإعدادات", () => q("settings-build-flag---cpu=native"), 8000)) as HTMLInputElement;
+    const text = box.closest("label")!.textContent!;
+    check(text.includes("--cpu=native") && text.includes("قد لا يعمل على جهاز غير هذا"), text);
+    check(!box.checked, "مفعّل افتراضياً");
+    box.click();
+    await shot("k8-settings-cpu-native");
+    q("settings-save")!.click();
+    await waitFor("حفظ الإعدادات", () => !q("settings-modal"));
+    check((await invoke<Settings>("get_settings")).run_flags["--cpu=native"] === true, "لم يُحفظ");
+    // نافذة الإعدادات تحفظ نسخة الواجهة من الإعدادات، والمجمّع المسجِّل عُيّن عبر الخلفية مباشرة: يُعاد تعيينه
+    // (setCustom يُبقي run_flags)، كي تُرى أوامر البناء في سجله
+    await useCompiler(LOGGED);
+    check((await invoke<Settings>("get_settings")).run_flags["--cpu=native"] === true, "ضاع الخيار بعد إعادة تعيين المجمّع");
+    // التشغيل لا يمرّره (خيار بناء)
+    const run = await invoke<{ args: string[] }>("run_command", { name: "عربي.م" });
+    check(!run.args.includes("--cpu=native"), `التشغيل يمرّره: ${run.args}`);
+    // البناء يمرّره، ونافذة البناء تنبّه إليه
+    const before = (await buildCalls()).length;
+    q("build")!.click();
+    const note = await waitFor("تنبيه المعالج في نافذة البناء", () => q("build-native-cpu"), 8000);
+    check(note.textContent!.includes("قد لا يعمل الناتج على جهاز آخر"), note.textContent!);
+    await typeInto("build-output", "عربي_معالج");
+    q("build-confirm")!.click();
+    await waitFor("بناء بتعليمات المعالج", () => q("built")?.textContent?.includes("عربي_معالج"), 90000);
+    const calls = await buildCalls();
+    check(calls.length === before + 1 && calls[before].split(" ").includes("--cpu=native"), `الأمر: ${calls[before]}`);
+    const settings = await invoke<Settings>("get_settings");
+    await invoke("set_settings", { settings: { ...settings, run_flags: { ...settings.run_flags, "--cpu=native": false } } });
+    return calls[before].replace(/-o \S*\//, "-o …/");
+  }],
+
+  ["بناء: مجمّع لا يعلن build-opt ولا build-o0 ولا list-options: «محسّن» يختفي، والخلفية ترفض -O، والخيارات من نص --help", async () => {
     await useCompiler(OLD);
     await open("عربي.م");
     check(!hooks().tables().info.features.includes("build-opt") && !hooks().tables().info.features.includes("list-options"), "المجمّع القديم يعلن الميزتين");
@@ -184,10 +225,13 @@ export const buildTests: Test[] = [
     await waitFor("خيارات البناء من نص المساعدة", () => q("build-flag---static") && q("build-flag---dynamic"), 8000);
     await sleep(500);
     check(!q("build-optimize") && !q("build-optimize-row"), "«محسّن» ظاهر مع مجمّع لا يعلن build-opt");
+    check(options.cpu_native === null, `--cpu=native مع مجمّع لا يعلنه: ${options.cpu_native}`);
     await shot("k7-build-no-optimize");
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     await waitFor("إغلاق نافذة البناء", () => !q("build-modal"));
     const before = (await buildCalls()).length;
+    const refusedOff = await invoke("build_program", { name: "عربي.م", output: null, flags: ["-O0"] }).then(() => "", (e) => String(e));
+    check(refusedOff.includes("-O0"), `الخلفية قبلت -O0: ${refusedOff}`);
     const refused = await invoke("build_program", { name: "عربي.م", output: null, flags: ["-O"] }).then(() => "", (e) => String(e));
     check(refused.includes("-O") && (await buildCalls()).length === before, `الخلفية قبلت -O: ${refused}`);
     await setCustom(null);

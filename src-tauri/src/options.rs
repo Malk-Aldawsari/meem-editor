@@ -19,6 +19,12 @@ pub const DEV_ONLY: [&str; 1] = ["--debug-mem"];
 /// خيار «محسّن» في نافذة البناء: يُعرض وحده حين يعلن المجمّع الميزة build-opt، لا ضمن قائمة خيارات البناء.
 pub const OPTIMIZE: &str = "-O";
 pub const OPTIMIZE_FEATURE: &str = "build-opt";
+/// منذ 0.6.0 البناء محسَّن افتراضياً (O2) و‎-O‎ بلا أثر: «محسّن» مفعّل افتراضياً، وإلغاؤه يمرّر ‎-O0‎ (الميزة build-o0).
+pub const OPTIMIZE_OFF: &str = "-O0";
+pub const OPTIMIZE_OFF_FEATURE: &str = "build-o0";
+/// تعليمات معالج هذا الجهاز عند البناء (الميزة cpu-native): خيار دائم في الإعدادات، لا في نافذة البناء.
+pub const CPU_NATIVE: &str = "--cpu=native";
+pub const CPU_NATIVE_FEATURE: &str = "cpu-native";
 
 /// خيارات يضعها المحرر نفسه في مكانها من الأمر (اسم الناتج، وفاصل وسائط البرنامج): لا تُعرض تبديلاً.
 const PLACED: [&str; 2] = ["-o", "--"];
@@ -81,14 +87,24 @@ pub fn parse_options(usage: &str) -> Vec<CompilerOption> {
     found
 }
 
-/// اسم خيار صالح للتبديل: `--اسم-طويل` بأحرف لاتينية صغيرة، أو حرف واحد بعد شرطة (-O).
+/// اسم خيار صالح للتبديل: `--اسم-طويل` بأحرف لاتينية صغيرة (وقد تتبعه قيمة ثابتة: `--cpu=native`)، أو حرف بعد
+/// شرطة وقد يتبعه رقم (‎-O‎، ‎-O0‎).
 fn valid_flag(flag: &str) -> bool {
+    let word = |w: &str| {
+        w.starts_with(|c: char| c.is_ascii_lowercase()) && w.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    };
     match flag.strip_prefix("--") {
-        Some(long) => {
-            long.starts_with(|c: char| c.is_ascii_lowercase())
-                && long.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        Some(long) => match long.split_once('=') {
+            Some((name, value)) => word(name) && word(value),
+            None => word(long),
+        },
+        None => {
+            let mut chars = flag.chars();
+            chars.next() == Some('-')
+                && chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+                && matches!(chars.as_str().len(), 0 | 1)
+                && chars.all(|c| c.is_ascii_digit())
         }
-        None => flag.len() == 2 && flag.starts_with('-') && flag[1..].chars().all(|c| c.is_ascii_alphabetic()),
     }
 }
 
@@ -286,6 +302,10 @@ mod tests {
             {"name": "--", "takes_value": true, "value": "وسائط...", "value_optional": false, "scope": "run", "description": "وسائط البرنامج"},
             {"name": "-o", "takes_value": true, "value": "ناتج", "value_optional": false, "scope": "build", "description": "الناتج"},
             {"name": "-O", "takes_value": false, "value_optional": false, "scope": "build", "description": "تحسين أقوى"},
+            {"name": "-O0", "takes_value": false, "value_optional": false, "scope": "build", "description": "بلا تحسين"},
+            {"name": "--cpu=native", "takes_value": false, "value_optional": false, "scope": "build", "description": "معالج هذا الجهاز"},
+            {"name": "--cpu=", "takes_value": false, "scope": "build", "description": "اسم غير صالح"},
+            {"name": "-O00", "takes_value": false, "scope": "build", "description": "اسم غير صالح"},
             {"name": "--static", "takes_value": false, "value_optional": false, "scope": "build", "description": "ساكن"},
             {"name": "--target", "takes_value": true, "value": "هدف", "value_optional": false, "scope": "build", "description": "هدف"},
             {"name": "--Bad", "takes_value": false, "scope": "run", "description": "اسم غير صالح"},
@@ -295,7 +315,7 @@ mod tests {
         let all = options_from_json(&listing).unwrap();
         let of = |scope: &str| all.iter().filter(|o| o.scope == scope).map(|o| o.flag.as_str()).collect::<Vec<_>>();
         assert_eq!(of("run"), ["--strict", "--debug-mem", "--emit-ir"]);
-        assert_eq!(of("build"), ["-O", "--static", "--target"]);
+        assert_eq!(of("build"), ["-O", "-O0", "--cpu=native", "--static", "--target"]);
         let option = |flag: &str| all.iter().find(|o| o.flag == flag).unwrap();
         assert_eq!(option("--strict").description, "كل تحذير خطأ");
         assert!(option("--debug-mem").dev_only && !option("--strict").dev_only);

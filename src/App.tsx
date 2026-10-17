@@ -14,7 +14,7 @@ import {
 } from "./types";
 import { EMPTY_LANGUAGE, LanguageInfo, LanguageTables, buildTables } from "./language/info";
 import { CheckResult, CompilerDiagnostic } from "./language/diagnostics";
-import { BuildInfo, BuildResult, OPTIMIZE_FLAG, defaultOutput, describeBuild, outputProblem, relativeOutput, runLine, supportsBuild } from "./language/build";
+import { BuildInfo, BuildResult, CPU_NATIVE_FLAG, OPTIMIZE_FLAG, OPTIMIZE_OFF_FLAG, defaultOutput, describeBuild, outputProblem, relativeOutput, runLine, supportsBuild } from "./language/build";
 import { Problem, buildProblems, countProblems, dirOf, markersFor, mergeProblems, projectName, resolvePath } from "./language/problems";
 import { ModuleCandidate, ModuleInfo, ModuleServices } from "./language/assist";
 import { ProblemsPanel } from "./components/ProblemsPanel";
@@ -294,6 +294,29 @@ export default function App() {
         setDocs((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => key !== gone)));
       }
     } catch (err) {
+      void showUnreadable(name, err);
+    }
+  };
+
+  /**
+   * ملف لا يُفتح لأنه ليس نصاً بترميز UTF-8: المجمّع (منذ 0.6.0) يعطي له تشخيصاً لفظياً بسطره وعموده وبايته، فيُعرض
+   * في قائمة المشاكل كأي تشخيص لا كفشل عام. بلا ملف معروض تُكتب الرسالة نفسها بموضعها في الإشعار.
+   */
+  const showUnreadable = async (name: string, err: unknown) => {
+    if (!supportsCheckRef.current || !String((err as Error)?.message ?? err).includes("UTF-8")) return fail(err);
+    try {
+      const result = await invoke<CheckResult>("check_code", { name, content: null, others: [] });
+      const items = buildProblems(name, result.diagnostics, settingsRef.current?.project_dir ?? "").filter((p) => p.file === name);
+      const host = activeRef.current;
+      if (items.length === 0) return fail(err);
+      if (!host) {
+        const d = result.diagnostics.find((x) => x.severity === "error") ?? result.diagnostics[0];
+        return fail(`${name}:${d.line}:${d.column}: ${d.message}${d.hint ? `\n${d.hint}` : ""}`);
+      }
+      setProblems((prev) => ({ name: host, items: prev?.name === host ? mergeProblems(prev.items, items) : items }));
+      setProblemsOpen(true);
+      setProblemsCollapsed(false);
+    } catch {
       fail(err);
     }
   };
@@ -1215,11 +1238,13 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
   /** خيارات المجمّع الحالي: تُسأل عنها كل مرة تُفتح الإعدادات (null = لم تصل بعد). */
   const [options, setOptions] = useState<CompilerOption[] | null>(null);
   const [optionsError, setOptionsError] = useState<string | null>(null);
+  /** وصف ‎--cpu=native‎ إن أعلنه المجمّع (خيار بناء دائم)، وإلا null. */
+  const [cpuNative, setCpuNative] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
     invoke<RunOptions>("compiler_options")
-      .then((r) => alive && setOptions(r.options))
+      .then((r) => { if (alive) { setOptions(r.options); setCpuNative(r.cpu_native ?? null); } })
       .catch((err) => alive && (setOptions([]), setOptionsError(String(err))));
     return () => { alive = false; };
   }, []);
@@ -1280,7 +1305,25 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
           </label>
         ))}
       </div>
-      <p className="field-hint">القائمة من نص مساعدة المجمّع نفسه؛ خيار جديد فيه يظهر هنا تلقائياً.</p>
+      <p className="field-hint">القائمة من المجمّع نفسه (‎--list-options‎)؛ خيار جديد فيه يظهر هنا تلقائياً.</p>
+
+      {cpuNative !== null && (
+        <>
+          <label className="field-label">عند البناء (🔨):</label>
+          <div className="option-list" data-testid="settings-build-options">
+            <label className="option-item" title={cpuNative}>
+              <input
+                type="checkbox" checked={Boolean(flags[CPU_NATIVE_FLAG])} data-testid={`settings-build-flag-${CPU_NATIVE_FLAG}`}
+                onChange={(e) => setFlags((prev) => ({ ...prev, [CPU_NATIVE_FLAG]: e.target.checked }))}
+              />
+              <code dir="ltr">{CPU_NATIVE_FLAG}</code>
+              <span className="option-text">
+                {cpuNative} — تنبيه: الملف الناتج قد لا يعمل على جهاز غير هذا (معالج أقدم أو من نوع آخر)؛ لا تفعّله لملف توزّعه.
+              </span>
+            </label>
+          </div>
+        </>
+      )}
 
       <label className="field-label" htmlFor="set-extra">وسائط إضافية (تُلحق بأمر التشغيل كما هي):</label>
       <input
@@ -1471,9 +1514,13 @@ function BuildModal({ target, extension, onBuild, onCancel }: {
   const [output, setOutput] = useState(fallback);
   const [options, setOptions] = useState<CompilerOption[]>([]);
   const [flags, setFlags] = useState<Record<string, boolean>>({});
-  // «محسّن» (‎-O‎): وصفه من المجمّع إن أعلن الميزة build-opt، وإلا null فلا يُعرض
+  // «محسّن»: وصفه من المجمّع إن أعلن build-o0 أو build-opt، وإلا null فلا يُعرض. مع build-o0 (منذ 0.6.0) البناء
+  // محسَّن افتراضياً فالخيار مفعّل وإلغاؤه يمرّر ‎-O0‎؛ ومع build-opt وحدها غير مفعّل وتفعيله يمرّر ‎-O‎.
   const [optimizeHint, setOptimizeHint] = useState<string | null>(null);
+  const [optimizeDefault, setOptimizeDefault] = useState(false);
   const [optimize, setOptimize] = useState(false);
+  // ‎--cpu=native‎ مفعّل في الإعدادات ويعلنه المجمّع: يُذكر هنا لأنه يغيّر أين يعمل الناتج
+  const [nativeCpu, setNativeCpu] = useState(false);
   const problem = outputProblem(output, target, extension);
 
   useEffect(() => {
@@ -1482,6 +1529,11 @@ function BuildModal({ target, extension, onBuild, onCancel }: {
       if (!alive) return;
       setOptions(r.build_options ?? []);
       setOptimizeHint(r.optimize ?? null);
+      setOptimizeDefault(Boolean(r.optimize_default));
+      setOptimize(Boolean(r.optimize_default));
+      if (r.cpu_native) {
+        invoke<Settings>("get_settings").then((s) => alive && setNativeCpu(Boolean(s.run_flags?.[CPU_NATIVE_FLAG]))).catch(() => undefined);
+      }
     }).catch(() => undefined);
     return () => { alive = false; };
   }, []);
@@ -1489,7 +1541,8 @@ function BuildModal({ target, extension, onBuild, onCancel }: {
   const build = () => {
     if (problem) return;
     const chosen = options.filter((o) => flags[o.flag]).map((o) => o.flag);
-    onBuild(output.trim() === fallback ? "" : output, optimizeHint !== null && optimize ? [OPTIMIZE_FLAG, ...chosen] : chosen);
+    const level = optimizeHint === null ? [] : optimizeDefault ? (optimize ? [] : [OPTIMIZE_OFF_FLAG]) : (optimize ? [OPTIMIZE_FLAG] : []);
+    onBuild(output.trim() === fallback ? "" : output, [...level, ...chosen]);
   };
   return (
     <Modal
@@ -1510,9 +1563,22 @@ function BuildModal({ target, extension, onBuild, onCancel }: {
         <label className="option-item" title={optimizeHint} data-testid="build-optimize-row">
           <input type="checkbox" checked={optimize} data-testid="build-optimize" onChange={(e) => setOptimize(e.target.checked)} />
           <strong>محسّن</strong>
-          <code dir="ltr">{OPTIMIZE_FLAG}</code>
-          <span className="option-text">{optimizeHint}</span>
+          {optimizeDefault ? (
+            <span className="option-text">
+              البناء محسَّن افتراضياً (O2). أزل التحديد لبناء بلا تحسين (<code dir="ltr">{OPTIMIZE_OFF_FLAG}</code>): {optimizeHint}
+            </span>
+          ) : (
+            <>
+              <code dir="ltr">{OPTIMIZE_FLAG}</code>
+              <span className="option-text">{optimizeHint}</span>
+            </>
+          )}
         </label>
+      )}
+      {nativeCpu && (
+        <p className="field-hint" data-testid="build-native-cpu">
+          يُبنى بتعليمات معالج هذا الجهاز (<code dir="ltr">{CPU_NATIVE_FLAG}</code> من الإعدادات): قد لا يعمل الناتج على جهاز آخر.
+        </p>
       )}
       {options.length > 0 && (
         <>

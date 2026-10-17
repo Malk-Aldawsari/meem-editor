@@ -23,6 +23,10 @@ export const supportsBuild = (features: string[]) => features.includes("build");
 
 /** خيار «محسّن» في نافذة البناء: يُمرَّر إلى meem build حين يعلن المجمّع الميزة build-opt (الخلفية هي المرجع). */
 export const OPTIMIZE_FLAG = "-O";
+/** منذ 0.6.0 (الميزة build-o0): البناء محسَّن افتراضياً، و«محسّن» يُلغى بهذا الخيار. */
+export const OPTIMIZE_OFF_FLAG = "-O0";
+/** تعليمات معالج هذا الجهاز (الميزة cpu-native): خيار دائم في الإعدادات يُمرَّر عند البناء. */
+export const CPU_NATIVE_FLAG = "--cpu=native";
 
 /** الاسم الافتراضي للناتج: اسم المصدر بلا امتداده، بجواره. */
 export function defaultOutput(source: string, extension: string): string {
@@ -59,7 +63,7 @@ export function runLine(output: string, projectDir: string): string {
 export function describeBuild(build: BuildInfo): string {
   if (build.object) return "ملف كائني (بلا ربط)";
   const parts = [build.static ? "ساكن: يعمل بلا ميم ولا مكتبات" : "حركي: يعتمد على مكتبة C للنظام"];
-  if (build.optimized) parts.push("محسّن (‎-O‎)");
+  if (build.optimized) parts.push("محسّن");
   if (build.target) parts.push(build.target);
   if (build.libraries.length) parts.push(`مكتبات C: ${build.libraries.join("، ")}`);
   return parts.join(" · ");

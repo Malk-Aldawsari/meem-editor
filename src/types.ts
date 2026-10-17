@@ -76,6 +76,10 @@ export interface RunOptions {
   effective: string[];
   /** وصف خيار «محسّن» (‎-O‎) إن أعلن المجمّع الميزة build-opt، وإلا null. */
   optimize?: string | null;
+  /** «محسّن» مفعّل افتراضياً وإلغاؤه يمرّر ‎-O0‎ (build-o0)؛ وإلا تفعيله يمرّر ‎-O‎ (build-opt). */
+  optimize_default?: boolean;
+  /** وصف ‎--cpu=native‎ إن أعلنه المجمّع، وإلا null. */
+  cpu_native?: string | null;
   /** مصدر الخيارات: "list-options" (meem --list-options --json) أو "help" (محلل نص المساعدة). */
   source?: string;
 }
