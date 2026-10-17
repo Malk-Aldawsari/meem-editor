@@ -6,6 +6,8 @@ LOG="$W/e2e.log"; OUT="$W/outside.log"; PROJ="$W/proj"
 : > "$OUT"; seen=0; deadline=$((SECONDS + 1320))
 # القاعدة (docs/agent-rules.md): كل ما هنا يجري على خادم العرض الافتراضي وحده، وفيه نافذة المحرر فقط
 case "$DISPLAY" in 127.0.0.1:*) ;; *) echo "REFUSED: DISPLAY=$DISPLAY ليس خادم العرض الافتراضي" >> "$OUT"; exit 3 ;; esac
+# كل تشغيل يبدأ بتخطيط US (اختبار التخطيط العربي يغيّره على هذا الخادم المشترك بين التشغيلات)
+setxkbmap -display "$DISPLAY" us 2>/dev/null
 xwin() { /usr/bin/python3 "$HERE/xwin.py" "$@"; }
 # اللقطة لنافذة المحرر وحدها (برقمها)، ولا تُحفظ إن كانت النافذة لا ترسم شيئاً (لون واحد)
 shot() {
@@ -30,6 +32,11 @@ while [ $SECONDS -lt $deadline ]; do
         "SHOT "*) shot "${line#SHOT }" ;;
         "DONE-NOMEEM") sleep 1; xwin close >> "$OUT" 2>&1; echo FINISHED >> "$OUT"; exit 0 ;;
         "RESIZE "*) xwin resize ${line#RESIZE } >> "$OUT" 2>&1 ;;
+        "XKBMAP "*)
+          # تخطيط لوحة المفاتيح على خادم العرض الافتراضي وحده (setxkbmap من المضيف يرسل الخريطة إلى ذلك الخادم)
+          setxkbmap -display "$DISPLAY" ${line#XKBMAP } >> "$OUT" 2>&1
+          echo "XKBMAP ${line#XKBMAP }: $(setxkbmap -display "$DISPLAY" -query 2>&1 | grep layout | tr -s ' ')" >> "$OUT" ;;
+        "XCODES "*) /usr/bin/python3 "$HERE/xinput.py" codes "${line#XCODES }" >> "$OUT" 2>&1 ;;
         "XKEY "*) /usr/bin/python3 "$HERE/xinput.py" key "${line#XKEY }" >> "$OUT" 2>&1 ;;
         "XMOVE "*) /usr/bin/python3 "$HERE/xinput.py" move ${line#XMOVE } >> "$OUT" 2>&1 ;;
         "XDRAG "*) /usr/bin/python3 "$HERE/xinput.py" drag ${line#XDRAG } >> "$OUT" 2>&1 ;;
@@ -64,3 +71,4 @@ while [ $SECONDS -lt $deadline ]; do
   sleep 0.2
 done
 echo TIMEOUT >> "$OUT"
+setxkbmap -display "$DISPLAY" us 2>/dev/null

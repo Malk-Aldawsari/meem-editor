@@ -93,6 +93,17 @@ if sys.argv[1] == "key":
     for m in reversed(mods):
         tap(m, False)
     print("KEY", sys.argv[2])
+elif sys.argv[1] == "codes":
+    # codes "sghl lvpfh": يضغط المفاتيح الفيزيائية التي تحمل هذه الأحرف في تخطيط US (رموز evdev ثابتة)، أياً كان
+    # التخطيط المفعّل: بالتخطيط العربي يعطي s «س» و h «ا». هكذا يُختبر التخطيط نفسه لا تحويل نص إلى مفاتيح.
+    rows = {"qwertyuiop": 24, "asdfghjkl": 38, "zxcvbnm": 52}
+    keycode = {ch: start + i for row, start in rows.items() for i, ch in enumerate(row)}
+    keycode[" "] = 65
+    for ch in sys.argv[2]:
+        tap(keycode[ch], True)
+        tap(keycode[ch], False)
+        time.sleep(0.05)
+    print("CODES", sys.argv[2])
 elif sys.argv[1] == "click":
     # click x y [عدد النقرات]: نقرة (أو نقر مزدوج) بفأرة حقيقية عند إحداثيات داخل النافذة
     x, y = int(float(sys.argv[2])), int(float(sys.argv[3]))

@@ -20,7 +20,7 @@ import { bundleOnly, bundleTests } from "./bundle";
 import { explorerOnly, explorerTests } from "./explorer";
 import { problemsOnly } from "./problems";
 import { rtlOnly, rtlTests } from "./rtl";
-import { clear as clearTerminal, exitKind, key as termKey, screenText, send as termSend, showTerminal, terminalTests } from "./terminal";
+import { clear as clearTerminal, cursorLine as termCursorLine, exitKind, key as termKey, screenText, send as termSend, showTerminal, terminalTests } from "./terminal";
 
 interface Hooks {
   openProject: (dir: string) => Promise<void>;
@@ -637,6 +637,100 @@ const stdlibTests: Test[] = [
     check(refused.includes("UTF-8"), `فتح ملف ليس UTF-8: ${refused}`);
     await click("problems");
     return `${cases.message.slice(0, 40)} · ${field.message.slice(0, 40)} · ${encoding.message}`;
+  }],
+
+  // ------------------------------------------------------------ المجمّع 0.6.0
+
+  ["تجاوز المكدس (0.6.0): رمز 3 ورسالة بلا دالة ولا سطر؛ زر التشغيل والطرفية لا يعلقان، والتشغيل التالي يعمل", async () => {
+    await openFile("مكدس.م");
+    const started = Date.now();
+    await runAndWaitStart();
+    check((await waitExit(60000)) === "runtime", "رمز الخروج ليس 3");
+    const seconds = ((Date.now() - started) / 1000).toFixed(1);
+    const text = terminal();
+    check(text.includes("[خطأ تشغيل]") && text.includes("تجاوز عمق العودية"), `رسالة تجاوز المكدس: ${text.slice(-300)}`);
+    check(!q("run")!.hasAttribute("disabled") && statusKind() === "finished", `زر التشغيل أو الحالة بعد الانتهاء: ${statusKind()}`);
+    // شريط الحالة يقول «انتهى التشغيل» أياً كان رمز الخروج (كما لكل خطأ تشغيل)؛ الرمز 3 تحقق منه exitKind أعلاه
+    // رسالة بلا موضع: لا رابط وهمي في الطرفية
+    check(![...document.querySelectorAll<HTMLElement>(".tlink")].some((l) => l.dataset.file === "مكدس.م"), "رابط بلا موضع");
+    await shot("p1-stack-overflow");
+    const shown = q("run-status")!.textContent;
+    await openFile("عربي.م");
+    await runAndWaitStart();
+    check((await waitExit()) === "ok", "التشغيل بعد تجاوز المكدس");
+    check(/^مرحبا بالعالم$/m.test(terminal()), "ناتج التشغيل التالي");
+    return `${seconds} ث حتى عودة الصدفة؛ الحالة «${shown}»`;
+  }],
+
+  ["ملف ليس UTF-8 (0.6.0): فتحه يعرض تشخيص المجمّع اللفظي بموضعه في قائمة المشاكل، لا إشعار فشل عام", async () => {
+    await openFile("ا.م");
+    await waitProblems(0, 0, 15000);
+    await hooks().explorer()!.reveal("ترميز/مكسور.م");
+    const file = await waitFor("صف مكسور.م", () => q("file-ترميز/مكسور.م"));
+    file.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    const problem = await waitFor("تشخيص الترميز", () =>
+      [...document.querySelectorAll<HTMLElement>('[data-testid="problem"]')].find((r) => r.textContent!.includes("مكسور.م:1:1")), 15000);
+    check(problem.textContent!.includes("UTF-8") && problem.textContent!.includes("0xff"), problem.textContent!);
+    check(!q("notice"), `إشعار فشل عام: ${q("notice")?.textContent}`);
+    check(headerText().includes("ا.م"), `تغيّر الملف المعروض: ${headerText()}`);
+    (problem.querySelector(".problem-main") as HTMLElement).click();
+    const details = await waitFor("تفاصيل التشخيص", () => q("problem-details"));
+    check(details.textContent!.includes("UTF-8 من المحرر"), `التلميح: ${details.textContent}`);
+    await shot("p2-not-utf8-open");
+    await click("problems");
+    return problem.textContent!.slice(0, 90);
+  }],
+
+  ["مدخل ليس UTF-8 (0.6.0): نصف زوج بديل في المحرر لا يُسقط المحرر، والفحص يعمل بعده", async () => {
+    await openFile("ا.م");
+    const original = editorText();
+    // سلسلة JavaScript فيها نصف زوج بديل وحيد: لا تُرمَّز UTF-8 سليماً (أقرب ما يصل من المحرر إلى مدخل ليس UTF-8)
+    await setEditorText('اطبع("\uD800")\n');
+    await sleep(2500);
+    check(hooks().view() && editorText().includes("\uD800"), "المحرر سقط أو غيّر النص");
+    check(!q("notice") || !/panic|ذعر/i.test(q("notice")!.textContent!), `إشعار: ${q("notice")?.textContent}`);
+    // الفحص ما زال يعمل: خطأ عادي يظهر بموضعه
+    await setEditorText("اطبع(غير_معرف)\n");
+    await waitProblems(1, 0, 15000);
+    await setEditorText(original);
+    await waitProblems(0, 0, 15000);
+  }],
+
+  ["تخطيط عربي حقيقي (setxkbmap ara على الخادم الافتراضي): الحرف لا يتكرر في المحرر ولا في الطرفية", async () => {
+    // المفاتيح الفيزيائية s g h l ثم مسافة ثم l v p f h: بالتخطيط العربي «سلام مرحبا»
+    const typed = "sghl lvpfh";
+    const expected = "سلام مرحبا";
+    await openFile("ا.م");
+    const original = editorText();
+    try {
+      await report("XKBMAP ara");
+      await sleep(1500);
+      await setEditorText("");
+      const view = hooks().view()!;
+      view.focus();
+      await sleep(300);
+      await report(`XCODES ${typed}`);
+      await waitFor("الكتابة في المحرر", () => editorText().length >= expected.length, 10000);
+      await sleep(800);
+      check(editorText() === expected, `المحرر: ${JSON.stringify(editorText())}`);
+      await shot("p3-arabic-layout-editor");
+      await showTerminal();
+      await termSend("\x05\x15");
+      await sleep(300);
+      q("terminal-input")!.focus();
+      await report(`XCODES ${typed}`);
+      await waitFor("الكتابة في الطرفية", () => termCursorLine().includes("مرحبا"), 10000);
+      await sleep(800);
+      const line = termCursorLine().trimEnd();
+      check(line.endsWith(expected) && line.split(expected).length === 2, `الطرفية: ${JSON.stringify(line)}`);
+      await shot("p4-arabic-layout-terminal");
+      await termSend("\x05\x15");
+      return `المحرر ${JSON.stringify(editorText())}، الطرفية ${JSON.stringify(line.slice(-expected.length - 2))}`;
+    } finally {
+      await report("XKBMAP us");
+      await sleep(800);
+      await setEditorText(original);
+    }
   }],
 ];
 
