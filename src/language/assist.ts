@@ -95,11 +95,40 @@ const SNIPPETS: { label: string; title: string; words: string[]; template: strin
     template: 'خارجي "#{m}" داله #{الاسم}(#{س} #{كسر}) #{كسر} باسم "#{sqrt}"',
   },
   { label: "اذا", title: "شرط مع فرع بديل", words: ["اذا", "غير ذلك"], template: "اذا #{الشرط}:\n\t#{}\nغير ذلك:\n\t#{}" },
+  // منذ 0.7.0 (الكتاب المرجعي في مستودع المجمّع: docs/handbook/language/08 و09 و12 و13). لا يظهر أيٌّ منها إلا إن
+  // وصف المجمّع الحالي كلماته كلها.
+  {
+    label: "تعداد", title: "تعريف تعداد: عضو في كل سطر، والقيمة الاسم.العضو", words: ["تعداد"],
+    template: "تعداد #{لون}:\n\t#{احمر}\n\t#{اخضر}",
+  },
+  { label: "اخطاء", title: "أخطاء البرنامج فوق المجموعة القياسية", words: ["اخطاء"], template: "اخطاء:\n\t#{غير_صالح}" },
+  {
+    label: "داله !", title: "دالة قد تفشل: ! قبل نوع الإرجاع، و ارجع خطأ.اسم عند الفشل",
+    words: ["داله", "اذا", "ارجع", "خطأ", "عدد"],
+    template: "داله #{نصف}(#{ن} #{عدد}) !#{عدد}:\n\tاذا #{ن < 0}:\n\t\tارجع خطأ.#{خارج_المدى}\n\tارجع #{ن / 2}",
+  },
+  {
+    label: "والا", title: "معالجة خطأ تعبير !ن: كل خطأ بطريقته، وآخر سطر في كل فرع هو القيمة البديلة",
+    words: ["والا", "حالات", "حاله", "_", "خطأ", "عدد"],
+    template:
+      '#{ناتج} = #{عدد("٤٢")} والا خ:\n\tحالات خ:\n\t\tحاله خطأ.#{صيغة_خاطئة}:\n\t\t\t#{0}\n\t\tحاله _:\n\t\t\t#{-1}',
+  },
+  {
+    label: "خطر", title: "منطقة الطبقة المنخفضة: ذاكرة خام بلا فحص حدود (يمنعها --no-unsafe)",
+    words: ["خطر", "احجز_خام", "حرر", "عدد32"],
+    template: "خطر:\n\t#{م} = احجز_خام(#{عدد32}, #{4})\n\t#{م}[0] = #{1}\n\tحرر(#{م})",
+  },
+  {
+    label: "ساحة", title: "مخصص ساحة يُعاد كله عند الخروج من الكتلة (خاتمه)",
+    words: ["ساحة", "الافتراضي", "خاتمه", "اعد"],
+    template: "#{ساحه} = ساحة(الافتراضي)\nخاتمه اعد(#{ساحه})",
+  },
 ];
 
 export function snippetCompletions(tables: LanguageTables): Completion[] {
   const known = (w: string) =>
-    tables.keywords.has(w) || tables.types.has(w) || tables.builtins.has(w) || tables.compounds.some((c) => c.words === w);
+    tables.keywords.has(w) || tables.types.has(w) || tables.builtins.has(w) || tables.constants.has(w) ||
+    tables.compounds.some((c) => c.words === w);
   return SNIPPETS.filter((s) => s.words.every(known)).map((s) =>
     snippetCompletion(s.template, {
       label: s.label, type: "text", detail: "قالب", boost: -1,

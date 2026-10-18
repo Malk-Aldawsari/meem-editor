@@ -156,6 +156,52 @@ test("القوالب: في أول الجملة فقط، وكل قالب برنا
   }
 });
 
+// قوالب 0.7.0 (من الكتاب المرجعي في مستودع المجمّع). لا تظهر إلا إن وصف المجمّع كلماتها كلها.
+const V070 = ["تعداد", "اخطاء", "داله !", "والا", "خطر", "ساحة"];
+
+/** القالب بعد ملء مواضعه بأسمائها المقترحة، كما يُكتب في الملف (الإزاحة 4 مسافات). */
+const expanded = (s: { info?: unknown }) => String(s.info).split("\n").slice(1).join("\n");
+
+test("قوالب 0.7.0: تظهر بنصوص الكتاب حين يصف المجمّع كلماتها، وتختفي بغياب أي كلمة", () => {
+  const t = tables();
+  // وصف لغة فيه كلمات 0.7.0 كلها (ما لا يصفه المجمّع المثبَّت يُضاف هنا)
+  const keywords = new Map(t.keywords);
+  for (const w of ["تعداد", "اخطاء", "خطأ", "والا", "خطر", "خاتمه"]) {
+    if (!keywords.has(w)) keywords.set(w, { word: w } as never);
+  }
+  const builtins = new Map(t.builtins);
+  for (const w of ["احجز_خام", "ساحة", "اعد"]) if (!builtins.has(w)) builtins.set(w, { name: w } as never);
+  const types = new Map(t.types);
+  if (!types.has("عدد32")) types.set("عدد32", "");
+  const constants = new Map(t.constants);
+  if (!constants.has("الافتراضي")) constants.set("الافتراضي", "");
+  const full = snippetCompletions({ ...t, keywords, builtins, types, constants });
+  const byLabel = new Map(full.map((s) => [s.label, expanded(s)]));
+  assert.deepEqual(V070.filter((l) => !byLabel.has(l)), [], "قوالب 0.7.0 الناقصة");
+  // نصوص الكتاب: التعداد (12-enums)، الأخطاء و!ن و والا مع حالات (13-errors)، خطر (09-low-level)، الساحة مع خاتمه (08-memory)
+  assert.equal(byLabel.get("تعداد"), "تعداد لون:\n    احمر\n    اخضر");
+  assert.equal(byLabel.get("اخطاء"), "اخطاء:\n    غير_صالح");
+  assert.equal(byLabel.get("داله !"), "داله نصف(ن عدد) !عدد:\n    اذا ن < 0:\n        ارجع خطأ.خارج_المدى\n    ارجع ن / 2");
+  assert.equal(byLabel.get("والا"), 'ناتج = عدد("٤٢") والا خ:\n    حالات خ:\n        حاله خطأ.صيغة_خاطئة:\n            0\n        حاله _:\n            -1');
+  assert.equal(byLabel.get("خطر"), "خطر:\n    م = احجز_خام(عدد32, 4)\n    م[0] = 1\n    حرر(م)");
+  assert.equal(byLabel.get("ساحة"), "ساحه = ساحة(الافتراضي)\nخاتمه اعد(ساحه)");
+  // غياب كلمة واحدة يخفي قالبها وحده
+  const noEnum = new Map(keywords);
+  noEnum.delete("تعداد");
+  const partial = snippetCompletions({ ...t, keywords: noEnum, builtins, types, constants }).map((s) => s.label);
+  assert.ok(!partial.includes("تعداد") && partial.includes("اخطاء"), partial.join("، "));
+});
+
+test("قوالب 0.7.0 على المجمّع المثبَّت: كل ما يظهر منها برنامج يقبله بلا خطأ واحد", () => {
+  const shown = snippetCompletions(tables()).filter((s) => V070.includes(s.label));
+  for (const s of shown) {
+    const errors = check(expanded(s) + "\n").diagnostics.filter((d) => d.severity === "error");
+    assert.deepEqual(errors.map((d) => `${d.line}:${d.column} ${d.message}`), [], `${s.label}:\n${expanded(s)}`);
+  }
+  // يُطبع ما ظهر وما اختفى ليُرى في سجل الاختبار (على 0.6.0 تختفي كلها: كلماتها جديدة)
+  console.log(`قوالب 0.7.0 الظاهرة على المجمّع المثبَّت: ${shown.map((s) => s.label).join("، ") || "لا شيء"}`);
+});
+
 test("الإزاحة التلقائية: بعد كل سطر ينتهي بنقطتين", async () => {
   const comment = tables().info.comment;
   for (const line of ["هيكل نقطة:", "داله ف(ا عدد) قائمة[عدد]:", "اذا س > 1:   # تعليق", "حالات ح:", "    حاله 'ا' او 'ب':", "غير ذلك:", "لكل ع في مدى(3):"]) {
