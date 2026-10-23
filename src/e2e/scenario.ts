@@ -6,6 +6,7 @@
 // المشروع يجب أن يكون نسخة مؤقتة (الاختبار يكتب ملفات فيه). الأسطر "WAIT ..." في السجل
 // تنتظر تعديلاً خارجياً على الملف المذكور يجريه سكربت الاختبار من خارج التطبيق.
 import { invoke } from "@tauri-apps/api/core";
+import type { Settings } from "../types";
 import { undo } from "@codemirror/commands";
 import { acceptCompletion, completionStatus, currentCompletions, setSelectedCompletion, startCompletion } from "@codemirror/autocomplete";
 import { ensureSyntaxTree } from "@codemirror/language";
@@ -288,16 +289,24 @@ const languageTests: Test[] = [
       kindsOf.get(key)!.add(kind);
     }
     const missing: string[] = [];
-    const expect = (text: string, shortKind: string) => {
+    const absent: string[] = [];
+    const expect = (text: string, shortKind: string, alternative?: string) => {
       const kind = "lang" + shortKind[0].toUpperCase() + shortKind.slice(1);
-      if (!kindsOf.get(text)?.has(kind)) missing.push(`${text}→${kind} (وُجد: ${[...(kindsOf.get(text) ?? [])].join("/") || "لا شيء"})`);
+      const other = alternative ? "lang" + alternative[0].toUpperCase() + alternative.slice(1) : null;
+      // كلمة لا يحويها برنامج المجمّع أصلاً (بلا_افتراضي ترويسة وحدة تغيّر معناها كله): تُذكر ولا تُعدّ خطأ تلوين
+      if (!kindsOf.has(text)) return void absent.push(text);
+      if (!kindsOf.get(text)!.has(kind) && !(other && kindsOf.get(text)!.has(other))) {
+        missing.push(`${text}→${kind} (وُجد: ${[...(kindsOf.get(text) ?? [])].join("/") || "لا شيء"})`);
+      }
     };
     for (const kw of info.keywords) {
       for (const w of [kw.word, ...kw.aliases]) expect(w, kw.kind === "logic" ? "logicOperator" : "keyword");
     }
     expect("غير ذلك", "keyword");
     const constantWords = new Set(info.constants.map((c) => c.word));
-    for (const t of info.types) if (!constantWords.has(t.word)) expect(t.word, "type");   // لاشيء: ثابت ونوع
+    // لاشيء: ثابت ونوع. ونوع هو كلمة محجوزة أيضاً (خطأ: قيمة خطأ.اسم) قد لا يرد في البرنامج إلا كلمةً
+    const reserved = (w: string) => info.keywords.some((k) => k.word === w && !k.contextual);
+    for (const t of info.types) if (!constantWords.has(t.word)) expect(t.word, "type", reserved(t.word) ? "keyword" : undefined);
     for (const c of info.constants) expect(c.word, "constant");
     for (const b of info.builtins) for (const n of [b.name, ...b.aliases]) expect(n, "builtin");
     // العامل المهجور («..») قد لا يبقى في الملف المرجعي: يُفحص تصنيفه إن وُجد فيه فقط
@@ -318,7 +327,11 @@ const languageTests: Test[] = [
     check(missing.length === 0, `غير مصنّف كما يجب: ${missing.join(" ؛ ")}`);
 
     // كلمات ليست من اللغة أو خارج صيغتها لا تُلوَّن كمفتاحية
-    check([...kindsOf.get("خطأ")!].join() === "langVariable", `خطأ لُوّنت ككلمة من اللغة: ${[...kindsOf.get("خطأ")!]}`);
+    // «خطأ» اسم عادي في برنامج المجمّع قبل 0.7.0، وكلمة محجوزة منذ 0.7.0 (قيمة خطأ.اسم)
+    if (!info.keywords.some((k) => k.word === "خطأ")) {
+      check([...kindsOf.get("خطأ")!].join() === "langVariable", `خطأ لُوّنت ككلمة من اللغة: ${[...kindsOf.get("خطأ")!]}`);
+    }
+    if (absent.length) await report(`NOTE كلمات لا يحويها كل_اللغة.م: ${absent.join("، ")}`);
     check(kindsOf.get("عام")?.has("langVariable") && kindsOf.get("عام")?.has("langKeyword"), "عام: يجب أن تكون مفتاحية في التصريح ومتغيراً خارجه");
     check(kindsOf.get("عدد")?.has("langBuiltin") && kindsOf.get("عدد")?.has("langType"), "عدد: نوع في التصريح ودالة عند الاستدعاء");
     const invalid = all.filter(([, k]) => k === "langInvalid").map(([t]) => t);
@@ -422,7 +435,9 @@ const languageTests: Test[] = [
     await setEditorText("س = قص(");
     cursorToEnd();
     const tip = await waitFor("تلميح الصيغة", () => document.querySelector(".lang-tooltip")?.textContent, 3000);
-    check(tip.includes("قص(النص, البداية, النهاية)"), `التلميح: ${tip}`);
+    // نص الصيغة من وصف المجمّع نفسه (منذ 0.7.0 فيها مخصص اختياري)
+    const usage = hooks().tables().builtins.get("قص")!.usage.split("   ")[0];
+    check(tip.includes(usage) && tip.includes("قص(النص, البداية"), `التلميح: ${tip} (المتوقع: ${usage})`);
     await shot("signature");
     await setEditorText("س = جمع(");
     cursorToEnd();
@@ -679,6 +694,86 @@ const stdlibTests: Test[] = [
     await shot("p2-not-utf8-open");
     await click("problems");
     return problem.textContent!.slice(0, 90);
+  }],
+
+  // ------------------------------------------------------------ المجمّع 0.7.0
+
+  ["0.7.0: أمثلة الأخطاء والتعداد والمخصصات بلا تشخيص، والتشغيل والبناء المستقل يطابقان الخرج المرجعي", async () => {
+    const features = hooks().tables().info.features;
+    if (!features.includes("enums") || !features.includes("error-handling") || !features.includes("allocators")) {
+      return `تُخطّي: المجمّع لا يعلن enums وerror-handling وallocators (${features.length} ميزة)`;
+    }
+    const notes: string[] = [];
+    // الخرج كله ظاهراً: اللوحة مكبَّرة، والوضع «نهائي» (بلا --debug-mem الذي يلحق تقرير الذاكرة بالخرج)
+    const before = await invoke<Settings>("get_settings");
+    await invoke("set_settings", { settings: { ...before, run_profile: "final" } });
+    await showTerminal();
+    if (q("terminal-panel")?.getAttribute("data-maximized") !== "true") q("term-maximize")?.click();
+    try {
+    for (const name of ["اخطاء_جرب_والا", "تعداد", "مخصصات"]) {
+      const file = `ميزات070/${name}.م`;
+      // آخر سطر في ملف الخرج المرجعي وصف لرمز الخروج (--- exit: 0 ---) لا خرج
+      const expected = (await diskContent(`ميزات070/${name}.out`)).trimEnd().split("\n").filter((l) => !/^--- exit: \d+ ---$/.test(l));
+      await openFile(file);
+      await waitProblems(0, 0, 20000);
+      // التشغيل بالزر: الخرج في الطرفية سطراً سطراً كالملف المرجعي
+      await runAndWaitStart();
+      check((await waitExit(60000)) === "ok", `${name}: رمز خروج التشغيل`);
+      const ran = terminal();
+      const missing = expected.filter((line) => !ran.includes(line));
+      check(missing.length === 0, `${name}: أسطر غائبة عن التشغيل: ${JSON.stringify(missing.slice(0, 3))}`);
+      if (name === "تعداد") await shot("q1-enum-run");
+      // البناء المستقل (محسَّن افتراضياً) ثم تشغيل الناتج
+      await click("build");
+      const field = (await waitFor("نافذة البناء", () => q("build-output"))) as HTMLInputElement;
+      const output = `ميزات070/${name}_مبني`;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, output);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      await sleep(100);
+      q("build-confirm")!.click();
+      await waitFor(`بناء ${name}`, () => q("built")?.textContent?.includes(output), 120000);
+      await showTerminal();
+      await clearTerminal();
+      q("run-built")!.click();
+      await waitFor(`تشغيل ${name} المبني`, () => expected.every((line) => terminal().includes(line)), 30000);
+      await waitFor("انتهاء التشغيل", () => statusKind() === "finished", 15000);
+      if (name === "مخصصات") await shot("q2-allocators-built");
+      notes.push(`${name}: ${expected.length} سطراً`);
+    }
+    } finally {
+      if (q("terminal-panel")?.getAttribute("data-maximized") === "true") q("term-maximize")?.click();
+      await invoke("set_settings", { settings: { ...(await invoke<Settings>("get_settings")), run_profile: before.run_profile } });
+    }
+    return notes.join("، ");
+  }],
+
+  ["0.7.0: أخطاء الترجمة الجديدة بموضعها وتلميحها (!ن يُستعمل كأنه ن، تعداد ناقص في حالات)", async () => {
+    if (!hooks().tables().info.features.includes("error-handling")) return "تُخطّي: المجمّع لا يعلن error-handling";
+    await openFile("ا.م");
+    const original = editorText();
+    // من «أخطاء محتملة» في الكتاب المرجعي (13-errors و12-enums)
+    await setEditorText('داله نصف(ن نص) !عدد:\n    ارجع جرّب عدد(ن) / 2\nس = نصف("8")\n');
+    await waitProblems(1, 0, 15000);
+    await waitFor("تشخيص !ن", () => editorDiagnostics().some((d) => d.severity === "error"), 8000);
+    const misuse = editorDiagnostics().find((d) => d.severity === "error")!;
+    const line = hooks().view()!.state.doc.lineAt(misuse.from);
+    check(line.number === 3 && misuse.from - line.from === 4 && misuse.message.includes("!عدد") && misuse.message.includes("والا"), `!ن: ${line.number}:${misuse.from - line.from + 1} ${misuse.message}`);
+    await click("problems");
+    const row = await waitFor("صف المشكلة", () => document.querySelector<HTMLElement>('[data-testid="problem"]'));
+    check(row.textContent!.includes("ا.م:3:5"), row.textContent!);
+    (row.querySelector(".problem-main") as HTMLElement).click();
+    const details = await waitFor("تفاصيل", () => q("problem-details"));
+    check(details.textContent!.includes("جرّب"), `التلميح: ${details.textContent}`);
+    await shot("q3-error-handling-diagnostic");
+    await setEditorText("تعداد اشارة:\n    احمر\n    اخضر\nا = اشارة.احمر\nحالات ا:\n    حاله اشارة.احمر:\n        اطبع(\"قف\")\n");
+    await waitFor("تشخيص التعداد", () => editorDiagnostics().some((d) => d.severity === "error" && d.message.includes("اخضر")), 15000);
+    const enumError = editorDiagnostics().find((d) => d.severity === "error")!;
+    const enumLine = hooks().view()!.state.doc.lineAt(enumError.from).number;
+    await shot("q4-enum-missing-case");
+    await click("problems");
+    await setEditorText(original);
+    await waitProblems(0, 0, 15000);
+    return `!ن عند 3:5؛ التعداد الناقص في السطر ${enumLine}: ${enumError.message.slice(0, 60)}`;
   }],
 
   ["مدخل ليس UTF-8 (0.6.0): نصف زوج بديل في المحرر لا يُسقط المحرر، والفحص يعمل بعده", async () => {
@@ -1048,35 +1143,43 @@ const tests: Test[] = [
   }],
 
   ["تشغيل بمدخلات: تفاعلياً في الطرفية، وبإدخال جاهز من ملف .in", async () => {
-    await openFile("تفاعلي.م");
-    await runAndWaitStart();
-    await waitFor("السؤال الأول", () => /ما اسمك؟/.test(terminal()), 20000);
-    await termSend("سارة\r");
-    await waitFor("الرد", () => /اهلا سارة/.test(terminal()) && /عمرك؟/.test(terminal()));
-    await termSend("30\r");
-    await waitFor("الناتج", () => /^31$/m.test(terminal()));
-    check(statusKind() === "running", "انتهى قبل نهاية الإدخال");
-    await shot("r3a-interactive");
-    await termKey("d", { ctrlKey: true, code: "KeyD" });        // نهاية الإدخال
-    check((await waitExit()) === "ok", "الحالة بعد Ctrl+D");
-    check(/\[\]/.test(terminal()), "اقرأ() بعد نهاية الإدخال");
-    // الإدخال الجاهز: يُحرَّر من نافذته ويُوجَّه إلى البرنامج عند التشغيل
-    await click("preset-toggle");
-    await typeInto("preset-text", "منى\n41\nاخر سطر\n");
-    await click("preset-save");
-    await waitFor("إغلاق نافذة الإدخال", () => !q("preset-modal"));
-    await runAndWaitStart();
-    check((await waitExit()) === "ok", "الحالة مع الإدخال الجاهز");
-    check(/< 'تفاعلي\.in'/.test(terminal()) && /اهلا منى/.test(terminal()) && /عمرك؟ 42$/m.test(terminal()) && /\[اخر سطر\]/.test(terminal()),
-      `الناتج: ${JSON.stringify(terminal().slice(0, 400))}`);
-    await shot("r3b-preset-input");
-    // برنامج المستخدم الطويل بملف إدخاله: يتم حتى ملخصه
-    await openFile("اختبار_الخطوة2.م");
-    await runAndWaitStart();
-    const kind = await waitExit(60000);
-    const summary = /نجح: \d+ +\| +فشل: \d+[^\n]*/.exec(terminal())?.[0] ?? "(لا ملخص)";
-    check(/تخطي: 0/.test(summary) && (kind === "ok" || kind === "warnings"), `${kind} ${summary}`);
-    return summary;
+    // الوضع «نهائي» طوال الاختبار: منذ 0.7.0 يلحق --debug-mem (وضع التطوير) بالخرج تقرير ما لم يُحرَّر، فيدفع
+    // سطر الأمر والملخص خارج الشاشة التي يقرؤها الاختبار
+    const before = await invoke<Settings>("get_settings");
+    await invoke("set_settings", { settings: { ...before, run_profile: "final" } });
+    try {
+      await openFile("تفاعلي.م");
+      await runAndWaitStart();
+      await waitFor("السؤال الأول", () => /ما اسمك؟/.test(terminal()), 20000);
+      await termSend("سارة\r");
+      await waitFor("الرد", () => /اهلا سارة/.test(terminal()) && /عمرك؟/.test(terminal()));
+      await termSend("30\r");
+      await waitFor("الناتج", () => /^31$/m.test(terminal()));
+      check(statusKind() === "running", "انتهى قبل نهاية الإدخال");
+      await shot("r3a-interactive");
+      await termKey("d", { ctrlKey: true, code: "KeyD" });        // نهاية الإدخال
+      check((await waitExit()) === "ok", "الحالة بعد Ctrl+D");
+      check(/\[\]/.test(terminal()), "اقرأ() بعد نهاية الإدخال");
+      // الإدخال الجاهز: يُحرَّر من نافذته ويُوجَّه إلى البرنامج عند التشغيل
+      await click("preset-toggle");
+      await typeInto("preset-text", "منى\n41\nاخر سطر\n");
+      await click("preset-save");
+      await waitFor("إغلاق نافذة الإدخال", () => !q("preset-modal"));
+      await runAndWaitStart();
+      check((await waitExit()) === "ok", "الحالة مع الإدخال الجاهز");
+      check(/< 'تفاعلي\.in'/.test(terminal()) && /اهلا منى/.test(terminal()) && /عمرك؟ 42$/m.test(terminal()) && /\[اخر سطر\]/.test(terminal()),
+        `الناتج: ${JSON.stringify(terminal().slice(0, 400))}`);
+      await shot("r3b-preset-input");
+      // برنامج المستخدم الطويل بملف إدخاله: يتم حتى ملخصه
+      await openFile("اختبار_الخطوة2.م");
+      await runAndWaitStart();
+      const kind = await waitExit(60000);
+      const summary = /نجح: \d+ +\| +فشل: \d+[^\n]*/.exec(terminal())?.[0] ?? "(لا ملخص)";
+      check(/تخطي: 0/.test(summary) && (kind === "ok" || kind === "warnings"), `${kind} ${summary}`);
+      return summary;
+    } finally {
+      await invoke("set_settings", { settings: { ...(await invoke<Settings>("get_settings")), run_profile: before.run_profile } });
+    }
   }],
 
   ["تشغيل بخطأ ترجمة: رمز الخروج 2، ورابط الموضع يفتح الملف عند السطر", async () => {

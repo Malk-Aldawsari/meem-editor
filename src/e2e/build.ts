@@ -216,6 +216,8 @@ export const buildTests: Test[] = [
   ["بناء: مجمّع لا يعلن build-opt ولا build-o0 ولا list-options: «محسّن» يختفي، والخلفية ترفض -O، والخيارات من نص --help", async () => {
     await useCompiler(OLD);
     await open("عربي.م");
+    // وصف اللغة يُعاد تحميله بعد تبديل المجمّع: ننتظر ميزات المجمّع الأقدم
+    await waitFor("ميزات المجمّع الأقدم", () => !hooks().tables().info.features.includes("build-opt"), 30000);
     check(!hooks().tables().info.features.includes("build-opt") && !hooks().tables().info.features.includes("list-options"), "المجمّع القديم يعلن الميزتين");
     const options = await invoke<Options>("compiler_options");
     check(options.source === "help", `مصدر الخيارات: ${options.source}`);
