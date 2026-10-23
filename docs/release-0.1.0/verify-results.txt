@@ -1,0 +1,32 @@
+== rel-jammy-deb
+window-first: 0.99 s
+meem-in-package: meem 0.7.0+c919819
+run-اخطاء_جرب_والا: يطابق اخطاء_جرب_والا.out
+run-تعداد: يطابق تعداد.out
+arabic-editor: سلام مرحبا، بلا تكرار
+built-run: rc=0 يطابق تعداد.out
+done
+== rel-jammy-appimage
+window-first: 1.46 s
+meem-in-package: meem 0.7.0+c919819
+run-اخطاء_جرب_والا: يطابق اخطاء_جرب_والا.out
+run-تعداد: يطابق تعداد.out
+arabic-editor: سلام مرحبا، بلا تكرار
+built-run: rc=0 يطابق تعداد.out
+done
+== rel-bookworm-deb
+window-first: 0.90 s
+meem-in-package: meem 0.7.0+c919819
+run-اخطاء_جرب_والا: يطابق اخطاء_جرب_والا.out
+run-تعداد: يطابق تعداد.out
+arabic-editor: سلام مرحبا، بلا تكرار
+built-run: rc=0 يطابق تعداد.out
+done
+== rel-bookworm-appimage
+window-first: 0.92 s
+meem-in-package: meem 0.7.0+c919819
+run-اخطاء_جرب_والا: يطابق اخطاء_جرب_والا.out
+run-تعداد: يطابق تعداد.out
+arabic-editor: سلام مرحبا، بلا تكرار
+built-run: rc=0 يطابق تعداد.out
+done

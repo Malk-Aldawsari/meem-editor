@@ -1,0 +1,87 @@
+#!/bin/bash
+# يتحقق من حزمة إصدار في حاوية توزيعة نظيفة، على خادم العرض الافتراضي وحده (docs/agent-rules.md):
+#   زمن ظهور النافذة أول مرة، و«حول» (إصدار ميم والرخص)، وتشغيل مثال الأخطاء ومثال التعداد بزر التشغيل، وبناء مستقل
+#   يُشغَّل في الحاوية نفسها، والكتابة بتخطيط عربي (setxkbmap ara) في المحرر (يُحفظ ويُقارن الملف) وفي الطرفية.
+#
+#   IMAGE=localhost/mce-test-jammy [APPIMAGE=ملف] verify-release.sh مجلد_عمل
+#
+# النقر بإحداثيات نافذة 1340×730 (تُضبط أولاً). كل لقطة لنافذة المحرر وحدها، ولا تُحفظ إن كانت فارغة؛ ونافذة فارغة
+# عند البدء توقف التحقق كله (لا تجريب بالنقر).
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+E2E="$HERE/../../../tests/e2e"
+W="$1"
+DISPLAY="$("$E2E/xserver.sh" start)" || exit 1
+export DISPLAY; unset XAUTHORITY WAYLAND_DISPLAY
+case "$DISPLAY" in 127.0.0.1:*) ;; *) echo "REFUSED: $DISPLAY"; exit 3 ;; esac
+PROGRAMS="${PROGRAMS:-$("$HERE/../../../scripts/bundle-path.sh")/../programs}"
+rm -rf "$W"; mkdir -p "$W/home" "$W/proj" "$W/shots"
+cp "$PROGRAMS/ميزات/اخطاء_جرب_والا.م" "$PROGRAMS/ميزات/تعداد.م" "$W/proj/"
+: > "$W/proj/كتابة.م"
+# المشروع مفتوح عند البدء (كما يتركه المستخدم بعد أول «فتح مجلد»)
+mkdir -p "$W/home/.config/com.myeditor.app" && printf '{\n  "project_dir": "/proj"\n}\n' > "$W/home/.config/com.myeditor.app/settings.json"
+OUT="$W/result.txt"; : > "$OUT"
+say() { echo "$*" | tee -a "$OUT"; }
+xi() { /usr/bin/python3 "$E2E/xinput.py" "$@" >/dev/null 2>&1; }
+xw() { /usr/bin/python3 "$E2E/xwin.py" "$@" 2>/dev/null; }
+shot() {
+  id=$(xw id) || return
+  import -window "$id" "$W/shots/.cap.png" 2>/dev/null || return
+  if [ "$(convert "$W/shots/.cap.png" -format '%[fx:standard_deviation<0.002?1:0]' info:)" = 1 ]; then
+    rm -f "$W/shots/.cap.png"; say "BLANK $1"; return 1
+  fi
+  mv "$W/shots/.cap.png" "$W/shots/$1.png"
+}
+
+setxkbmap -display "$DISPLAY" us
+t0=$(date +%s.%N)
+(CLEAN="$W" "$HERE/run-distro.sh" > "$W/app.log" 2>&1 &)
+for _ in $(seq 1 240); do xw id >/dev/null && break; sleep 0.05; done
+xw id >/dev/null || { say "NOWINDOW"; exit 1; }
+say "window-first: $(echo "$(date +%s.%N) - $t0" | bc | xargs printf '%.2f') s"
+sleep 1; xw resize 1340 730 >/dev/null; sleep 7
+shot v1-start || { say "نافذة فارغة عند البدء: توقف. اسأل صاحب المشروع."; xw close >/dev/null; exit 4; }
+
+# «حول»
+xi click 22 22; sleep 3; shot v2-about; xi key Escape; sleep 1
+say "meem-in-package: $(podman exec mce-distro-run sh -c 'for m in /usr/lib/my-code-editor/meem/meem /tmp/.mount_*/usr/lib/my-code-editor/meem/meem; do [ -x "$m" ] && exec "$m" --version; done; echo غير موجود' 2>&1 | head -1)"
+
+# مثال الأخطاء ثم التعداد بزر التشغيل (الشجرة مرتّبة: اخطاء_جرب_والا، تعداد، كتابة)
+xi click 1240 93; sleep 2; xi click 762 22; sleep 9; shot v3-run-errors
+xi click 1240 117; sleep 2; xi click 762 22; sleep 9; shot v4-run-enum
+
+# الخرج نفسه بمجمّع الحزمة في الحاوية نفسها (الطرفية في وضع التطوير يلحق بها --debug-mem تقرير الذاكرة فيدفع الخرج)
+for ex in اخطاء_جرب_والا تعداد; do
+  podman exec -w /proj mce-distro-run sh -c 'for m in /usr/lib/my-code-editor/meem/meem /tmp/.mount_*/usr/lib/my-code-editor/meem/meem; do [ -x "$m" ] && exec "$m" "$0.م"; done' "$ex" > "$W/$ex.out" 2>&1
+  say "run-$ex: $(diff -q "$W/$ex.out" <(grep -v '^--- exit' "$PROGRAMS/ميزات/$ex.out") >/dev/null && echo "يطابق $ex.out" || echo "يختلف عن $ex.out")"
+done
+
+# الكتابة بتخطيط عربي: المحرر (يُحفظ ويُقارن) ثم الطرفية
+xi click 1240 141; sleep 2; xi click 540 200; sleep 0.5
+setxkbmap -display "$DISPLAY" ara; sleep 0.5
+xi codes "sghl lvpfh"; sleep 1
+setxkbmap -display "$DISPLAY" us; sleep 0.5
+xi key ctrl+s; sleep 2; shot v6-arabic-editor
+typed="$(cat "$W/proj/كتابة.م")"
+say "arabic-editor: $([ "$typed" = "سلام مرحبا" ] && echo 'سلام مرحبا، بلا تكرار' || echo "مختلف: $typed")"
+xi click 540 600; sleep 0.5
+setxkbmap -display "$DISPLAY" ara; sleep 0.5
+xi codes "sghl lvpfh"; sleep 1
+setxkbmap -display "$DISPLAY" us; sleep 1
+shot v7-arabic-terminal
+
+# بناء مستقل لمثال التعداد (الاسم الافتراضي: تعداد)، ثم تشغيله في الحاوية نفسها
+xi click 1240 117; sleep 2
+xi click 715 22; sleep 2; xi key Return; sleep 1
+for _ in $(seq 1 120); do [ -x "$W/proj/تعداد" ] && break; sleep 1; done
+sleep 2; shot v5-built
+if [ -x "$W/proj/تعداد" ]; then
+  podman exec -w /proj mce-distro-run ./تعداد > "$W/built.out" 2>&1
+  say "built-run: rc=$? $(diff -q "$W/built.out" <(grep -v '^--- exit' "$PROGRAMS/ميزات/تعداد.out") >/dev/null && echo 'يطابق تعداد.out' || echo 'يختلف عن تعداد.out')"
+else
+  say "built-run: لم يُبنَ الملف"
+fi
+
+xw close >/dev/null; sleep 4
+podman rm -f mce-distro-run >/dev/null 2>&1
+say "done"

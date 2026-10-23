@@ -28,3 +28,7 @@ src-tauri/resources/meem/
 
 # رخص مكوّنات المحرر لنافذة «حول»: تُولَّد بـ scripts/collect-licenses.mjs قبل dev و build
 public/third-party-licenses.json
+
+# حزم الإصدار نفسها لا تُودَع (README.md وSHA256SUMS يُودَعان)
+release/*.deb
+release/*.AppImage
