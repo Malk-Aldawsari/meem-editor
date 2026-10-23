@@ -1,4 +1,7 @@
-# محرر ميم (my-code-editor)
+# محرر ميم (meem-editor)
+
+الاسم الظاهر «محرر ميم»؛ والاسم التقني `meem-editor` (الحزم، والمنفِّذ، وملف `.desktop`، ومجلد الإعدادات
+`~/.config/meem-editor` ومجلد بيانات الواجهة `~/.local/share/meem-editor`)؛ والمعرّف `org.meemlang.editor`.
 
 محرر أكواد للغة «ميم» (Tauri 2 + React + CodeMirror 6) فيه طرفية حقيقية. المجمّع أداة مستقلة اسمها `meem`،
 والمحرر عميل لها بعقد الأدوات (`docs/tools-contract.md` في المجمّع). المحرر لا يحوي المجمّع ولا يفترض مكانه.

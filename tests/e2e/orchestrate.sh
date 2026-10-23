@@ -56,13 +56,13 @@ while [ $SECONDS -lt $deadline ]; do
         "WAIT-CLOSE 1")
           echo "قبل طلب الإغلاق 1: القرص ب.م = $(tr '\n' ' ' < "$PROJ/ب.م")" >> "$OUT"
           xwin close >> "$OUT" 2>&1; sleep 0.8; shot close-modal
-          echo "بعد طلب الإغلاق 1: المحرر يعمل = $(pgrep -fc 'target/debug/my-code-editor')" >> "$OUT" ;;
+          echo "بعد طلب الإغلاق 1: المحرر يعمل = $(pgrep -fc 'target/debug/meem-editor')" >> "$OUT" ;;
         "WAIT-CLOSE 2")
           sleep 1; echo "قبل طلب الإغلاق 2: عمليات البرنامج = $(running)" >> "$OUT"
           xwin close >> "$OUT" 2>&1 ;;
         "CHECKPOINT closing-with-running-program")
           sleep 3
-          echo "بعد الإغلاق: المحرر يعمل = $(pgrep -fc 'target/debug/my-code-editor')، عمليات البرنامج = $(running)" >> "$OUT"
+          echo "بعد الإغلاق: المحرر يعمل = $(pgrep -fc 'target/debug/meem-editor')، عمليات البرنامج = $(running)" >> "$OUT"
           echo "بعد الإغلاق: القرص ب.م = $(tr '\n' ' ' < "$PROJ/ب.م")" >> "$OUT"
           echo FINISHED >> "$OUT"; exit 0 ;;
       esac

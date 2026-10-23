@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=محرر ميم
+Name[ar]=محرر ميم
+GenericName=محرر لغة ميم
+Comment={{#if comment}}{{comment}}{{else}}محرر للغة ميم العربية{{/if}}
+Exec={{exec}}
+Icon={{icon}}
+Terminal=false
+Categories={{categories}}
+StartupWMClass=meem-editor

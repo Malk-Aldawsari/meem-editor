@@ -10,7 +10,7 @@ if [ -n "${APPIMAGE:-}" ]; then
   EXTRA=(--device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor=unconfined -v "$APPIMAGE":/opt/editor.AppImage:ro)
   DEFAULT=/opt/editor.AppImage
 else
-  DEFAULT=/usr/bin/my-code-editor
+  DEFAULT=/usr/bin/meem-editor
 fi
 exec podman run --rm --name mce-distro-run --read-only --userns=keep-id --network=host "${EXTRA[@]}" \
   -e DISPLAY="$SHOWN" -e HOME=/home/tester -e SHELL=/bin/bash -e LANG=C.UTF-8 \

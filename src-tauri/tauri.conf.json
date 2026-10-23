@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "my-code-editor",
+  "productName": "meem-editor",
   "version": "0.1.0",
-  "identifier": "com.myeditor.app",
+  "identifier": "org.meemlang.editor",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -12,9 +12,10 @@
   "app": {
     "windows": [
       {
-        "title": "my-code-editor",
+        "title": "محرر ميم",
         "width": 800,
-        "height": 600
+        "height": 600,
+        "dataDirectory": "meem-editor"
       }
     ],
     "security": {
@@ -30,6 +31,14 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "shortDescription": "محرر ميم: محرر للغة ميم العربية، ومعه مجمّعها",
+    "longDescription": "محرر ميم: محرر للغة البرمجة العربية ميم، فيه مجمّعها مضمَّناً (تشغيل وبناء ملفات تنفيذية مستقلة بلا بايثون ولا مجمّع C)، وتلوين وإكمال وتشخيص من المجمّع نفسه، وطرفية عربية.",
+    "category": "DeveloperTool",
+    "linux": {
+      "deb": {
+        "desktopTemplate": "meem-editor.desktop"
+      }
+    }
   }
 }

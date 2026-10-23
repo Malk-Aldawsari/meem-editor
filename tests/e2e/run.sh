@@ -12,7 +12,7 @@
 HERE="$(cd "$(dirname "$0")" && pwd)"
 EDITOR_ROOT="$(cd "$HERE/../.." && pwd)"
 # تشغيل واحد في المرة: نسخة محرر باقية من تشغيل سابق أو خادم تطوير على المنفذ 1420 تجعل النافذة الجديدة فارغة
-if pgrep -x my-code-editor >/dev/null || ss -ltn 2>/dev/null | grep -q ":1420 "; then
+if pgrep -x meem-editor >/dev/null || ss -ltn 2>/dev/null | grep -q ":1420 "; then
   echo "نسخة من المحرر أو خادم التطوير (المنفذ 1420) ما زالت تعمل من تشغيل سابق؛ أوقفها أولاً." >&2; exit 1
 fi
 BUNDLE="$("$EDITOR_ROOT/scripts/bundle-path.sh")" || exit 1

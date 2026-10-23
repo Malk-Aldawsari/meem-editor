@@ -64,11 +64,15 @@ pub fn set_project_state(app: AppHandle, state: State<AppState>, project: Projec
     Ok(settings)
 }
 
+/// اسم مجلد الإعدادات تحت مجلد إعدادات المستخدم: الاسم التقني للمحرر (productName في tauri.conf.json).
+pub const CONFIG_DIR_NAME: &str = "meem-editor";
+
 fn settings_path(app: &AppHandle) -> Option<PathBuf> {
-    // MCE_CONFIG_DIR يعزل إعدادات الاختبارات الآلية عن إعدادات المستخدم
+    // MCE_CONFIG_DIR يعزل إعدادات الاختبارات الآلية عن إعدادات المستخدم. وإلا فمجلد باسم المحرر التقني
+    // (‎~/.config/meem-editor‎) لا بمعرّفه (org.meemlang.editor)
     let dir = match std::env::var("MCE_CONFIG_DIR") {
         Ok(d) if !d.is_empty() => PathBuf::from(d),
-        _ => app.path().app_config_dir().ok()?,
+        _ => app.path().config_dir().ok()?.join(CONFIG_DIR_NAME),
     };
     Some(dir.join("settings.json"))
 }

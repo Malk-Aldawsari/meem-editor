@@ -12,8 +12,9 @@ d = display.Display()
 
 def find(win, title):
     try:
-        name = win.get_wm_name()
-        if name == title and win.get_wm_protocols():
+        # باسم البرنامج في WM_CLASS (عنوان النافذة «محرر ميم» عربي، وقد لا يُكتب في WM_NAME القديم)
+        cls = win.get_wm_class() or ()
+        if (title in cls or win.get_wm_name() == title) and win.get_wm_protocols():
             return win
         for child in win.query_tree().children:
             found = find(child, title)
@@ -23,7 +24,7 @@ def find(win, title):
         pass
     return None
 
-win = find(d.screen().root, "my-code-editor")
+win = find(d.screen().root, "meem-editor")
 if win is None:
     print("NOWINDOW"); sys.exit(1)
 if sys.argv[1] == "id":

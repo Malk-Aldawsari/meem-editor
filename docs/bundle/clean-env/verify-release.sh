@@ -19,7 +19,7 @@ rm -rf "$W"; mkdir -p "$W/home" "$W/proj" "$W/shots"
 cp "$PROGRAMS/ميزات/اخطاء_جرب_والا.م" "$PROGRAMS/ميزات/تعداد.م" "$W/proj/"
 : > "$W/proj/كتابة.م"
 # المشروع مفتوح عند البدء (كما يتركه المستخدم بعد أول «فتح مجلد»)
-mkdir -p "$W/home/.config/com.myeditor.app" && printf '{\n  "project_dir": "/proj"\n}\n' > "$W/home/.config/com.myeditor.app/settings.json"
+mkdir -p "$W/home/.config/meem-editor" && printf '{\n  "project_dir": "/proj"\n}\n' > "$W/home/.config/meem-editor/settings.json"
 OUT="$W/result.txt"; : > "$OUT"
 say() { echo "$*" | tee -a "$OUT"; }
 xi() { /usr/bin/python3 "$E2E/xinput.py" "$@" >/dev/null 2>&1; }
@@ -44,7 +44,20 @@ shot v1-start || { say "نافذة فارغة عند البدء: توقف. اس�
 
 # «حول»
 xi click 22 22; sleep 3; shot v2-about; xi key Escape; sleep 1
-say "meem-in-package: $(podman exec mce-distro-run sh -c 'for m in /usr/lib/my-code-editor/meem/meem /tmp/.mount_*/usr/lib/my-code-editor/meem/meem; do [ -x "$m" ] && exec "$m" --version; done; echo غير موجود' 2>&1 | head -1)"
+say "desktop-entry: $(podman exec mce-distro-run sh -c 'cat /usr/share/applications/meem-editor.desktop 2>/dev/null || cat /tmp/.mount_*/meem-editor.desktop 2>/dev/null' | grep -E '^(Name|Exec|Icon|StartupWMClass)=' | tr '\n' ' ')"
+say "window-title: $(/usr/bin/python3 -c 'from Xlib import display; import sys
+d=display.Display()
+def walk(w):
+    try:
+        c=w.get_wm_class() or ()
+        if "meem-editor" in c and w.get_wm_protocols():
+            p=w.get_full_property(d.intern_atom("_NET_WM_NAME"), d.intern_atom("UTF8_STRING"))
+            print(p.value.decode() if p else w.get_wm_name(), c); sys.exit(0)
+        for ch in w.query_tree().children: walk(ch)
+    except SystemExit: raise
+    except Exception: pass
+walk(d.screen().root)' 2>&1)"
+say "meem-in-package: $(podman exec mce-distro-run sh -c 'for m in /usr/lib/meem-editor/meem/meem /tmp/.mount_*/usr/lib/meem-editor/meem/meem; do [ -x "$m" ] && exec "$m" --version; done; echo غير موجود' 2>&1 | head -1)"
 
 # مثال الأخطاء ثم التعداد بزر التشغيل (الشجرة مرتّبة: اخطاء_جرب_والا، تعداد، كتابة)
 xi click 1240 93; sleep 2; xi click 762 22; sleep 9; shot v3-run-errors
@@ -52,7 +65,7 @@ xi click 1240 117; sleep 2; xi click 762 22; sleep 9; shot v4-run-enum
 
 # الخرج نفسه بمجمّع الحزمة في الحاوية نفسها (الطرفية في وضع التطوير يلحق بها --debug-mem تقرير الذاكرة فيدفع الخرج)
 for ex in اخطاء_جرب_والا تعداد; do
-  podman exec -w /proj mce-distro-run sh -c 'for m in /usr/lib/my-code-editor/meem/meem /tmp/.mount_*/usr/lib/my-code-editor/meem/meem; do [ -x "$m" ] && exec "$m" "$0.م"; done' "$ex" > "$W/$ex.out" 2>&1
+  podman exec -w /proj mce-distro-run sh -c 'for m in /usr/lib/meem-editor/meem/meem /tmp/.mount_*/usr/lib/meem-editor/meem/meem; do [ -x "$m" ] && exec "$m" "$0.م"; done' "$ex" > "$W/$ex.out" 2>&1
   say "run-$ex: $(diff -q "$W/$ex.out" <(grep -v '^--- exit' "$PROGRAMS/ميزات/$ex.out") >/dev/null && echo "يطابق $ex.out" || echo "يختلف عن $ex.out")"
 done
 
@@ -83,5 +96,7 @@ else
 fi
 
 xw close >/dev/null; sleep 4
+say "folders: $(cd "$W/home" && find .config .local/share .cache -maxdepth 1 -mindepth 1 2>/dev/null | sort | tr '\n' ' ')"
+say "settings-file: $([ -f "$W/home/.config/meem-editor/settings.json" ] && echo ".config/meem-editor/settings.json" || echo 'غائب')"
 podman rm -f mce-distro-run >/dev/null 2>&1
 say "done"

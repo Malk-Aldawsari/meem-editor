@@ -19,9 +19,14 @@ from Xlib.ext import xtest
 d = display.Display()
 
 
+# نافذة المحرر باسم برنامجه في WM_CLASS (عنوانها «محرر ميم» عربي، وقد لا يُكتب في WM_NAME القديم)
+APP = "meem-editor"
+
+
 def find(win, title):
     try:
-        if win.get_wm_name() == title and win.get_wm_protocols():
+        cls = win.get_wm_class() or ()
+        if (title in cls or win.get_wm_name() == title) and win.get_wm_protocols():
             return win
         for child in win.query_tree().children:
             found = find(child, title)
@@ -32,7 +37,7 @@ def find(win, title):
     return None
 
 
-win = find(d.screen().root, "my-code-editor")
+win = find(d.screen().root, APP)
 if win is None:
     print("NOWINDOW")
     sys.exit(1)
@@ -53,7 +58,7 @@ def is_ours(window_id):
         return True
     try:
         node = d.create_resource_object("window", window_id)
-        return find(node, "my-code-editor") is not None
+        return find(node, APP) is not None
     except Exception:  # noqa: BLE001
         return False
 
