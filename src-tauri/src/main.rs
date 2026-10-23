@@ -140,6 +140,15 @@ fn main() {
             });
             // الفحص الذاتي للمجمّع لا يؤخر ظهور الواجهة: يبدأ الآن في خيط خلفي
             compiler::Compiler::start_check(app.handle());
+            // النافذة من هنا لا من tauri.conf.json: بيانات الواجهة (التخزين، ذاكرة WebKit المؤقتة) في مجلد باسم المحرر
+            // التقني ‎~/.local/share/meem-editor‎ لا باسم معرّفه (dataDirectory في الإعدادات لا يُطبَّق على لينكس)
+            let mut window = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+                .title("محرر ميم")
+                .inner_size(800.0, 600.0);
+            if let Ok(local) = app.path().local_data_dir() {
+                window = window.data_directory(local.join(settings::CONFIG_DIR_NAME));
+            }
+            window.build()?;
             Ok(())
         })
         .on_window_event(|window, event| {

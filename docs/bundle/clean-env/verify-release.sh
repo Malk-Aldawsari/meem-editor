@@ -18,8 +18,6 @@ PROGRAMS="${PROGRAMS:-$("$HERE/../../../scripts/bundle-path.sh")/../programs}"
 rm -rf "$W"; mkdir -p "$W/home" "$W/proj" "$W/shots"
 cp "$PROGRAMS/ميزات/اخطاء_جرب_والا.م" "$PROGRAMS/ميزات/تعداد.م" "$W/proj/"
 : > "$W/proj/كتابة.م"
-# المشروع مفتوح عند البدء (كما يتركه المستخدم بعد أول «فتح مجلد»)
-mkdir -p "$W/home/.config/meem-editor" && printf '{\n  "project_dir": "/proj"\n}\n' > "$W/home/.config/meem-editor/settings.json"
 OUT="$W/result.txt"; : > "$OUT"
 say() { echo "$*" | tee -a "$OUT"; }
 xi() { /usr/bin/python3 "$E2E/xinput.py" "$@" >/dev/null 2>&1; }
@@ -34,11 +32,27 @@ shot() {
 }
 
 setxkbmap -display "$DISPLAY" us
+# أول تشغيل بمجلد منزل فارغ تماماً: ما الذي ينشئه المحرر بنفسه (الإعدادات والبيانات)؟
+t0=$(date +%s.%N)
+(CLEAN="$W" "$HERE/run-distro.sh" > "$W/app-fresh.log" 2>&1 &)
+for _ in $(seq 1 240); do xw id >/dev/null && break; sleep 0.05; done
+xw id >/dev/null || { say "NOWINDOW (أول تشغيل)"; exit 1; }
+say "window-first-ever: $(echo "$(date +%s.%N) - $t0" | bc | xargs printf '%.2f') s"
+sleep 1; xw resize 1340 730 >/dev/null; sleep 6
+shot v0-fresh-start || { say "نافذة فارغة عند البدء: توقف. اسأل صاحب المشروع."; xw close >/dev/null; exit 4; }
+# الإعدادات ⚙ ثم «حفظ»، كما يحفظها المستخدم أول مرة: هنا ينشئ المحرر مجلد إعداداته
+xi click 57 22; sleep 2; shot v0-fresh-settings; xi click 905 675; sleep 2
+xw close >/dev/null; sleep 4; podman rm -f mce-distro-run >/dev/null 2>&1
+say "fresh-folders: $(cd "$W/home" && find .config .local/share .cache -maxdepth 1 -mindepth 1 2>/dev/null | sort | tr '\n' ' ')"
+say "fresh-settings: $([ -f "$W/home/.config/meem-editor/settings.json" ] && echo "أنشأ المحرر .config/meem-editor/settings.json" || echo 'لم يُنشأ')"
+# ثم المشروع مفتوح عند البدء (كما يتركه المستخدم بعد أول «فتح مجلد»)
+mkdir -p "$W/home/.config/meem-editor" && printf '{\n  "project_dir": "/proj"\n}\n' > "$W/home/.config/meem-editor/settings.json"
+seeded=$(md5sum < "$W/home/.config/meem-editor/settings.json")
 t0=$(date +%s.%N)
 (CLEAN="$W" "$HERE/run-distro.sh" > "$W/app.log" 2>&1 &)
 for _ in $(seq 1 240); do xw id >/dev/null && break; sleep 0.05; done
 xw id >/dev/null || { say "NOWINDOW"; exit 1; }
-say "window-first: $(echo "$(date +%s.%N) - $t0" | bc | xargs printf '%.2f') s"
+say "window-second: $(echo "$(date +%s.%N) - $t0" | bc | xargs printf '%.2f') s"
 sleep 1; xw resize 1340 730 >/dev/null; sleep 7
 shot v1-start || { say "نافذة فارغة عند البدء: توقف. اسأل صاحب المشروع."; xw close >/dev/null; exit 4; }
 
@@ -97,6 +111,6 @@ fi
 
 xw close >/dev/null; sleep 4
 say "folders: $(cd "$W/home" && find .config .local/share .cache -maxdepth 1 -mindepth 1 2>/dev/null | sort | tr '\n' ' ')"
-say "settings-file: $([ -f "$W/home/.config/meem-editor/settings.json" ] && echo ".config/meem-editor/settings.json" || echo 'غائب')"
+say "settings-file: $([ -f "$W/home/.config/meem-editor/settings.json" ] && echo ".config/meem-editor/settings.json" || echo 'غائب')، $([ "$(md5sum < "$W/home/.config/meem-editor/settings.json")" != "$seeded" ] && echo 'كتب فيه المحرر' || echo 'لم يكتب فيه المحرر')"
 podman rm -f mce-distro-run >/dev/null 2>&1
 say "done"

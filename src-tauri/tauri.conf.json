@@ -10,14 +10,7 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [
-      {
-        "title": "محرر ميم",
-        "width": 800,
-        "height": 600,
-        "dataDirectory": "meem-editor"
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": null
     }
