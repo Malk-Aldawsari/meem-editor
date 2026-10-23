@@ -660,7 +660,8 @@ export default function App() {
   const checkName = activeDoc && activeDoc.name.endsWith(extension) ? activeDoc.name : null;
   const checkContent = activeDoc?.content ?? "";
   // الفحص يتبع خيار --strict: تغييره في الإعدادات يعيد الفحص
-  const strictCheck = Boolean(settings?.run_flags?.["--strict"]);
+  // الفحص يُمرَّر إليه ما فعّله المستخدم من خيارات التشغيل (--strict، --no-unsafe ...): يُعاد حين تتغيّر
+  const checkFlags = `${settings?.run_profile ?? ""}|${JSON.stringify(settings?.run_flags ?? {})}`;
 
   // ما يسأل عنه الإكمالُ المجمّعَ عن الوحدات، للملف المعروض وبمحتوى المحرر الحالي. الجواب يُحفظ
   // لحظات (الإكمال يسأل مع كل حرف) ثم يُسأل من جديد، فتعديل الوحدة يظهر بعد قليل.
@@ -735,7 +736,7 @@ export default function App() {
     }, CHECK_DELAY_MS);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [checkName, checkContent, supportsCheck, strictCheck, mainFile, extension]);
+  }, [checkName, checkContent, supportsCheck, checkFlags, mainFile, extension]);
 
   /** يفتح ملفاً من المشروع (إن لم يكن معروضاً) وينقل المؤشر إلى (سطر، عمود). */
   const openAt = (name: string, line: number, column: number) => {

@@ -418,14 +418,28 @@ pub async fn check_code(
     }
     args.push(path.as_str());
     args.extend(overlay.args.iter().map(String::as_str));
-    // الفحص يطابق التشغيل: مع --strict تظهر التحذيرات أخطاءً في المحرر كما ستمنع التنفيذ
-    let strict = settings.run_flags.get("--strict").copied().unwrap_or(false)
-        && discover(&state.compiler.wait()?).map(|found| found.options.iter().any(|x| x.flag == "--strict")).unwrap_or(false);
-    if strict {
-        args.push("--strict");
+    // الفحص يطابق التشغيل: خيارات التشغيل المفعّلة تُمرَّر إليه، فتظهر في المحرر أخطاء --strict و--no-unsafe
+    // و--no-system و--no-default-allocator ... كما ستمنع التنفيذ
+    let meem = state.compiler.wait()?;
+    let flags = discover(&meem).map(|found| check_flags(&settings, &found)).unwrap_or_default();
+    let mut with_flags = args.clone();
+    with_flags.extend(flags.iter().map(String::as_str));
+    let output = run_compiler(compiler_command(&meem, &with_flags)?, content.clone())?;
+    let parsed = parse_json(&output, "تعذّر الفحص");
+    // مجمّع أقدم يرفض خياراً منها مع --check (خطأ استعمال، رمز 1، بلا JSON): فحص بلا الخيارات خير من لا فحص
+    if parsed.is_err() && !flags.is_empty() && output.status.code() == Some(1) {
+        let output = run_compiler(compiler_command(&meem, &args)?, content)?;
+        return parse_json(&output, "تعذّر الفحص");
     }
-    let output = run_compiler(compiler_command(&state.compiler.wait()?, &args)?, content)?;
-    parse_json(&output, "تعذّر الفحص")
+    parsed
+}
+
+/// خيارات التشغيل التي تُمرَّر إلى الفحص: ما سيُمرَّر عند التشغيل بالإعدادات الحالية (الخيارات بلا قيمة وحدها).
+pub fn check_flags(settings: &Settings, found: &Discovered) -> Vec<String> {
+    options::effective_flags(settings, &found.options)
+        .into_iter()
+        .filter(|flag| found.options.iter().any(|o| &o.flag == flag && !o.takes_value))
+        .collect()
 }
 
 /// وصف وحدة مستوردة (--list-module --json): دوالها وهياكلها وثوابتها العلنية، للإكمال بعد «وحدة.».
@@ -685,6 +699,25 @@ mod tests {
         assert_eq!(flags(&found), ["run:--strict", "run:--debug-mem", "build:--static"]);
         assert_eq!(calls(&dir), ["--list-keywords", "--list-options", "--help"]);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_check_gets_the_run_options_that_are_on() {
+        let listing: Value = serde_json::from_str(r#"{"options": [
+            {"name": "--strict", "takes_value": false, "scope": "run", "description": ""},
+            {"name": "--no-unsafe", "takes_value": false, "scope": "run", "description": ""},
+            {"name": "--debug-mem", "takes_value": false, "scope": "run", "description": ""},
+            {"name": "--static", "takes_value": false, "scope": "build", "description": ""}]}"#).unwrap();
+        let found = Discovered { options: options::options_from_json(&listing).unwrap(), features: vec![], source: "list-options" };
+        let mut settings = Settings::default();
+        // التطوير: خيار الكشف مفعّل افتراضياً؛ وما فعّله المستخدم؛ ولا خيار بناء ولا خيار لا يعلنه المجمّع
+        settings.run_flags.insert("--no-unsafe".into(), true);
+        settings.run_flags.insert("--static".into(), true);
+        settings.run_flags.insert("--no-system".into(), true);
+        assert_eq!(check_flags(&settings, &found), ["--no-unsafe", "--debug-mem"]);
+        settings.run_profile = "final".into();
+        settings.run_flags.insert("--strict".into(), true);
+        assert_eq!(check_flags(&settings, &found), ["--strict", "--no-unsafe"]);
     }
 
     #[test]
