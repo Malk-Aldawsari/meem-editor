@@ -1,32 +1,60 @@
 == rel-jammy-deb
-window-first: 0.99 s
+window-first-ever: 7.01 s
+fresh-folders: .cache/dconf .cache/fontconfig .config/meem-editor .local/share/meem-editor 
+fresh-settings: أنشأ المحرر .config/meem-editor/settings.json
+window-second: 1.39 s
+desktop-entry: Name=محرر ميم Exec=meem-editor Icon=meem-editor StartupWMClass=meem-editor 
+window-title: محرر ميم ('meem-editor', 'Meem-editor')
 meem-in-package: meem 0.7.0+c919819
 run-اخطاء_جرب_والا: يطابق اخطاء_جرب_والا.out
 run-تعداد: يطابق تعداد.out
 arabic-editor: سلام مرحبا، بلا تكرار
 built-run: rc=0 يطابق تعداد.out
+folders: .cache/dconf .cache/fontconfig .config/meem-editor .local/share/meem-editor 
+settings-file: .config/meem-editor/settings.json، لم يكتب فيه المحرر
 done
 == rel-jammy-appimage
-window-first: 1.46 s
+window-first-ever: 1.98 s
+fresh-folders: .cache/dconf .cache/fontconfig .config/meem-editor .local/share/meem-editor 
+fresh-settings: أنشأ المحرر .config/meem-editor/settings.json
+window-second: 2.65 s
+desktop-entry: Name=محرر ميم Exec=meem-editor Icon=meem-editor StartupWMClass=meem-editor 
+window-title: محرر ميم ('meem-editor', 'Meem-editor')
 meem-in-package: meem 0.7.0+c919819
 run-اخطاء_جرب_والا: يطابق اخطاء_جرب_والا.out
 run-تعداد: يطابق تعداد.out
 arabic-editor: سلام مرحبا، بلا تكرار
 built-run: rc=0 يطابق تعداد.out
+folders: .cache/dconf .cache/fontconfig .config/meem-editor .local/share/meem-editor 
+settings-file: .config/meem-editor/settings.json، لم يكتب فيه المحرر
 done
 == rel-bookworm-deb
-window-first: 0.90 s
+window-first-ever: 6.53 s
+fresh-folders: .cache/dconf .cache/fontconfig .config/meem-editor .local/share/meem-editor 
+fresh-settings: أنشأ المحرر .config/meem-editor/settings.json
+window-second: 1.70 s
+desktop-entry: Name=محرر ميم Exec=meem-editor Icon=meem-editor StartupWMClass=meem-editor 
+window-title: محرر ميم ('meem-editor', 'Meem-editor')
 meem-in-package: meem 0.7.0+c919819
 run-اخطاء_جرب_والا: يطابق اخطاء_جرب_والا.out
 run-تعداد: يطابق تعداد.out
 arabic-editor: سلام مرحبا، بلا تكرار
 built-run: rc=0 يطابق تعداد.out
+folders: .cache/dconf .cache/fontconfig .config/meem-editor .local/share/meem-editor 
+settings-file: .config/meem-editor/settings.json، لم يكتب فيه المحرر
 done
 == rel-bookworm-appimage
-window-first: 0.92 s
+window-first-ever: 1.62 s
+fresh-folders: .cache/dconf .cache/fontconfig .config/meem-editor .local/share/meem-editor 
+fresh-settings: أنشأ المحرر .config/meem-editor/settings.json
+window-second: 1.76 s
+desktop-entry: Name=محرر ميم Exec=meem-editor Icon=meem-editor StartupWMClass=meem-editor 
+window-title: محرر ميم ('meem-editor', 'Meem-editor')
 meem-in-package: meem 0.7.0+c919819
 run-اخطاء_جرب_والا: يطابق اخطاء_جرب_والا.out
 run-تعداد: يطابق تعداد.out
 arabic-editor: سلام مرحبا، بلا تكرار
 built-run: rc=0 يطابق تعداد.out
+folders: .cache/dconf .cache/fontconfig .config/meem-editor .local/share/meem-editor 
+settings-file: .config/meem-editor/settings.json، لم يكتب فيه المحرر
 done
