@@ -24,7 +24,9 @@ test("كل كلمة يعيدها المجمّع تُلوَّن بفئتها", ()
   for (const t of info.types) {
     assert.equal(kindOf(`س ${t.word} = 0`, t.word), "Type", `نوع في تصريح: ${t.word}`);
     assert.equal(kindOf(`داله ف(ا ${t.word}) ${t.word}:`, t.word), "Type", `نوع معامل: ${t.word}`);
-    if (!constants.has(t.word)) assert.equal(kindOf(`اطبع(${t.word})`, t.word), "Variable", "خارج موضع النوع");
+    // خارج موضع النوع: اسم عادي، إلا النوع الذي هو كلمة محجوزة أيضاً (خطأ منذ 0.7.0: قيمة خطأ.اسم)
+    const reserved = info.keywords.some((k) => k.word === t.word && !k.contextual);
+    if (!constants.has(t.word)) assert.equal(kindOf(`اطبع(${t.word})`, t.word), reserved ? "Keyword" : "Variable", `خارج موضع النوع: ${t.word}`);
   }
   for (const b of info.builtins) {
     for (const n of [b.name, ...b.aliases]) assert.equal(kindOf(`س = ${n}(1)`, n), "Builtin", n);
@@ -232,7 +234,8 @@ test("الكلمات السياقية: مفتاحية في صيغتها فقط،
   // الأدوار من حقل role في وصف المجمّع، وكل كلمة سياقية عنده لها دور يعرفه المحرر
   for (const kw of t.info.keywords) {
     assert.ok(kw.role, `كلمة بلا دور: ${kw.word}`);
-    if (kw.contextual) assert.ok(t.aliasWords.has(kw.word) || t.modifierWords.has(kw.word) || t.globalWords.has(kw.word), `سياقية بدور لا يعرفه المحرر: ${kw.word} (${kw.role})`);
+    const known = [t.aliasWords, t.modifierWords, t.globalWords, t.enumWords, t.errorSetWords, t.cStructWords, t.packedWords, t.uncheckedWords, t.noDefaultWords];
+    if (kw.contextual) assert.ok(known.some((set) => set.has(kw.word)), `سياقية بدور لا يعرفه المحرر: ${kw.word} (${kw.role})`);
   }
   for (const imp of t.importWords) {
     for (const alias of t.aliasWords) {

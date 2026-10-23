@@ -3,7 +3,8 @@
 // ملفات إضافية: MIM_CORPUS=مجلد_أو_ملف[:مجلد...]   والتقرير الكامل: MIM_CORPUS_REPORT=ملف.json
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import { Text } from "@codemirror/state";
@@ -69,6 +70,10 @@ function highlightProblems(source: string, t: Truth): string[] {
   for (const [type, line, col] of t.tokens) {
     const tok = byPos.get(`${line}:${col}`);
     if (!tok) problems.push(`لا رمز في المحرر عند ${show(line, col)} (${type})`);
+    // ثابت يعلنه المجمّع في وصف اللغة ويقرؤه محلله اسماً (المخصصان النظام والافتراضي منذ 0.7.0): يُلوَّن ثابتاً
+    else if (type === "IDENT" && tok.kind === "Constant" && tables().constants.has(tok.text)) continue;
+    // «!» رمز عامل عند المحلل اللفظي، وأول النوع عند المحلل النحوي (نوع إرجاع دالة قد تفشل: !عدد)
+    else if (type === "OP" && tok.text === "!" && tok.kind === "Type" && t.types.some(([l, c]) => l === line && c === col)) continue;
     else if (!ACCEPT[type]?.includes(tok.kind)) problems.push(`${type} لُوّن ${tok.kind}: «${tok.text}» في ${show(line, col)}`);
   }
   // النص الواحد يقطّعه المحرر أجزاءً حول رموز الهروب: نعدّه رمزاً واحداً كما يعدّه المجمّع
@@ -177,4 +182,38 @@ test("الملفات المرجعية: لا تلوين خاطئ ولا تشخي�
   if (truths.unsupported) console.log(`# تُخطّيت مقارنة التلوين بشجرة المجمّع: ${truths.unsupported}`);
   console.log(`# ${files.length} ملفاً؛ قورن تلوين ${compared} منها برموز المجمّع؛ ${tables().info.keywords.length} كلمة مفتاحية`);
   assert.deepEqual(failures, []);
+});
+
+// أمثلة الكتاب المرجعي (docs/handbook/language في إيداع الحزمة، لقطته بجوارها): كل كتلة «ميم» تُقارن كالملفات المرجعية.
+const HANDBOOK = process.env.MIM_HANDBOOK ?? "";
+
+test("أمثلة الكتاب المرجعي (فصول اللغة): التلوين يطابق شجرة المجمّع، والتشخيصات في مواضعها", { skip: !(HANDBOOK && existsSync(join(HANDBOOK, "language"))) }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "mce-handbook-"));
+  try {
+    const files: string[] = [];
+    for (const chapter of readdirSync(join(HANDBOOK, "language")).filter((f) => f.endsWith(".md")).sort()) {
+      const text = readFileSync(join(HANDBOOK, "language", chapter), "utf-8");
+      const blocks = [...text.matchAll(/^```ميم\n([\s\S]*?)^```/gm)].map((m) => m[1]);
+      blocks.forEach((code, i) => {
+        const file = join(dir, `${chapter.replace(/\.md$/, "")}-${i + 1}.م`);
+        writeFileSync(file, code);
+        files.push(file);
+      });
+    }
+    assert.ok(files.length >= 13, `أمثلة قليلة: ${files.length}`);
+    const truths = truth(files);
+    const failures: string[] = [];
+    let compared = 0;
+    for (const file of files) {
+      const source = readFileSync(file, "utf-8");
+      const t = truths.unsupported ? undefined : truths[file];
+      if (t && !t.unsupported) compared++;
+      const highlight = t && !t.unsupported ? highlightProblems(source, t) : [];
+      for (const p of [...highlight, ...diagnosticProblems(file, source).problems]) failures.push(`${basename(file)}: ${p}`);
+    }
+    console.log(`# أمثلة الكتاب: ${files.length} كتلة؛ قورن تلوين ${compared} منها برموز المجمّع`);
+    assert.deepEqual(failures, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

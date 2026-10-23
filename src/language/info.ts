@@ -86,6 +86,17 @@ export interface LanguageTables {
   modifierWords: Set<string>;
   /** كلمة تعريف الهيكل (يتبع اسمَه جسم من الحقول)، وكلمة تصريح الدالة الخارجية (تسبق تعريف دالة بلا جسم). */
   structWords: Set<string>;
+  /** كلمة تعريف الدالة: في موضع النوع يليها قوس فهي نوع دالة  داله(عدد) عدد. */
+  functionWords: Set<string>;
+  /** منذ 0.7.0، كلمات سياقية كل منها مفتاحية في صيغتها وحدها:
+   *  تعداد اسم:  (enum_definition)،  اخطاء:  (error_set)،  هيكل_سي اسم:  (c_struct_definition، جسمه حقول)،
+   *  معبّأ بين هيكل_سي واسمه (packed_modifier)،  بلا_فحص قبل تعبير (unchecked)،  بلا_افتراضي وحدها في سطرها (no_default). */
+  enumWords: Set<string>;
+  errorSetWords: Set<string>;
+  cStructWords: Set<string>;
+  packedWords: Set<string>;
+  uncheckedWords: Set<string>;
+  noDefaultWords: Set<string>;
   externWords: Set<string>;
   /** أنواع تواقيع «خارجي» ← نوع C المقابل. */
   externTypes: Map<string, string>;
@@ -127,13 +138,20 @@ export function buildTables(info: LanguageInfo): LanguageTables {
     compounds: [...info.compound_keywords].sort((a, b) => b.words.length - a.words.length),
     identChars: `[^\\s${escapeForClass(info.identifier_stop_chars)}]`,
     indentUnit: info.indent.unit,
-    definitionWords: withRole(info, "function_definition", "struct_definition"),
+    definitionWords: withRole(info, "function_definition", "struct_definition", "c_struct_definition", "enum_definition"),
     constWords: withRole(info, "constant_declaration"),
     globalWords: withRole(info, "global_declaration"),
     importWords: withRole(info, "import"),
     aliasWords: withRole(info, "alias"),
     modifierWords: withRole(info, "private_modifier"),
-    structWords: withRole(info, "struct_definition"),
+    structWords: withRole(info, "struct_definition", "c_struct_definition"),
+    functionWords: withRole(info, "function_definition"),
+    enumWords: withRole(info, "enum_definition"),
+    errorSetWords: withRole(info, "error_set"),
+    cStructWords: withRole(info, "c_struct_definition"),
+    packedWords: withRole(info, "packed_modifier"),
+    uncheckedWords: withRole(info, "unchecked"),
+    noDefaultWords: withRole(info, "no_default"),
     externWords: withRole(info, "extern_declaration"),
     externTypes: new Map((info.extern_types ?? []).map((t) => [t.word, t.c_type])),
     loopWords: withRole(info, "for"),
