@@ -35,6 +35,7 @@ env.MIM_MEEM = join(bundle, process.platform === "win32" ? "meem.exe" : "meem");
 const pinned = (name) => (existsSync(join(bundle, "..", name)) ? resolve(bundle, "..", name) : undefined);
 env.MIM_PROGRAMS ??= pinned("programs") ?? "";
 env.MIM_COMPILER_SRC ??= pinned("src") ?? "";
+env.MIM_HANDBOOK ??= pinned("handbook") ?? "";
 
 const files = readdirSync(outDir).filter((f) => f.endsWith(".test.js")).map((f) => join(outDir, f));
 const result = spawnSync(process.execPath, ["--test", ...files], { stdio: "inherit", cwd: root, env });
