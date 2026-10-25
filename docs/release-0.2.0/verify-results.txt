@@ -1,0 +1,64 @@
+== rel-jammy-deb
+window-first-ever: 1.66 s
+fresh-folders: .cache/dconf .cache/fontconfig .config/meem-editor .local/share/meem-editor 
+fresh-settings: أنشأ المحرر .config/meem-editor/settings.json
+window-second: 1.32 s
+desktop-entry: Name=محرر ميم Exec=meem-editor Icon=meem-editor StartupWMClass=meem-editor 
+window-title: محرر ميم ('meem-editor', 'Meem-editor')
+meem-in-package: meem 0.8.0+36cff0b
+run-اخطاء_جرب_والا: يطابق اخطاء_جرب_والا.out
+run-تعداد: يطابق تعداد.out
+arabic-editor: سلام مرحبا، بلا تكرار
+error-id: E0138 المتغير 'غير_معرف' غير معرف في هذا النطاق
+built-run: rc=0 يطابق تعداد.out
+folders: .cache/dconf .cache/fontconfig .config/meem-editor .local/share/meem-editor 
+settings-file: .config/meem-editor/settings.json، لم يكتب فيه المحرر
+done
+== rel-jammy-appimage
+window-first-ever: 1.62 s
+fresh-folders: .cache/dconf .cache/fontconfig .config/meem-editor .local/share/meem-editor 
+fresh-settings: أنشأ المحرر .config/meem-editor/settings.json
+window-second: 1.90 s
+desktop-entry: Name=محرر ميم Exec=meem-editor Icon=meem-editor StartupWMClass=meem-editor 
+window-title: محرر ميم ('meem-editor', 'Meem-editor')
+meem-in-package: meem 0.8.0+36cff0b
+run-اخطاء_جرب_والا: يطابق اخطاء_جرب_والا.out
+run-تعداد: يطابق تعداد.out
+arabic-editor: سلام مرحبا، بلا تكرار
+error-id: E0138 المتغير 'غير_معرف' غير معرف في هذا النطاق
+built-run: rc=0 يطابق تعداد.out
+folders: .cache/dconf .cache/fontconfig .config/meem-editor .local/share/meem-editor 
+settings-file: .config/meem-editor/settings.json، لم يكتب فيه المحرر
+done
+== rel-bookworm-deb
+window-first-ever: 6.88 s
+fresh-folders: .cache/dconf .cache/fontconfig .config/meem-editor .local/share/meem-editor 
+fresh-settings: أنشأ المحرر .config/meem-editor/settings.json
+window-second: 1.56 s
+desktop-entry: Name=محرر ميم Exec=meem-editor Icon=meem-editor StartupWMClass=meem-editor 
+window-title: محرر ميم ('meem-editor', 'Meem-editor')
+meem-in-package: meem 0.8.0+36cff0b
+run-اخطاء_جرب_والا: يطابق اخطاء_جرب_والا.out
+run-تعداد: يطابق تعداد.out
+arabic-editor: سلام مرحبا، بلا تكرار
+error-id: E0138 المتغير 'غير_معرف' غير معرف في هذا النطاق
+built-run: rc=0 يطابق تعداد.out
+folders: .cache/dconf .cache/fontconfig .config/meem-editor .local/share/meem-editor 
+settings-file: .config/meem-editor/settings.json، لم يكتب فيه المحرر
+done
+== rel-bookworm-appimage
+window-first-ever: 1.55 s
+fresh-folders: .cache/dconf .cache/fontconfig .config/meem-editor .local/share/meem-editor 
+fresh-settings: أنشأ المحرر .config/meem-editor/settings.json
+window-second: 1.78 s
+desktop-entry: Name=محرر ميم Exec=meem-editor Icon=meem-editor StartupWMClass=meem-editor 
+window-title: محرر ميم ('meem-editor', 'Meem-editor')
+meem-in-package: meem 0.8.0+36cff0b
+run-اخطاء_جرب_والا: يطابق اخطاء_جرب_والا.out
+run-تعداد: يطابق تعداد.out
+arabic-editor: سلام مرحبا، بلا تكرار
+error-id: E0138 المتغير 'غير_معرف' غير معرف في هذا النطاق
+built-run: rc=0 يطابق تعداد.out
+folders: .cache/dconf .cache/fontconfig .config/meem-editor .local/share/meem-editor 
+settings-file: .config/meem-editor/settings.json، لم يكتب فيه المحرر
+done

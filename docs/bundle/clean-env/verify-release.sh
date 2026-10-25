@@ -18,6 +18,8 @@ PROGRAMS="${PROGRAMS:-$("$HERE/../../../scripts/bundle-path.sh")/../programs}"
 rm -rf "$W"; mkdir -p "$W/home" "$W/proj" "$W/shots"
 cp "$PROGRAMS/ميزات/اخطاء_جرب_والا.م" "$PROGRAMS/ميزات/تعداد.م" "$W/proj/"
 : > "$W/proj/كتابة.م"
+# مثال فيه خطأ ترجمة (آخر الشجرة ترتيباً): قائمة المشاكل تعرض معرّف الرسالة (منذ ميم 0.8.0)
+printf 'اطبع(غير_معرف)\n' > "$W/proj/مثال_خطأ.م"
 OUT="$W/result.txt"; : > "$OUT"
 say() { echo "$*" | tee -a "$OUT"; }
 xi() { /usr/bin/python3 "$E2E/xinput.py" "$@" >/dev/null 2>&1; }
@@ -96,6 +98,14 @@ setxkbmap -display "$DISPLAY" ara; sleep 0.5
 xi codes "sghl lvpfh"; sleep 1
 setxkbmap -display "$DISPLAY" us; sleep 1
 shot v7-arabic-terminal
+
+# مثال الخطأ: الصف الرابع في الشجرة، ثم قائمة المشاكل من شريط الحالة (عدّاد ✖)، ومعرّف الرسالة بمجمّع الحزمة نفسه
+xi click 1240 165; sleep 4
+# تلميح العلامة في الهامش (فيه [خطأ دلالي E0138]) ثم قائمة المشاكل من عدّادها في شريط الحالة
+xi move 1037 93; sleep 2; shot v8-error-tooltip
+xi click 1020 717; sleep 2; shot v8-error-id
+say "error-id: $(podman exec -w /proj mce-distro-run sh -c 'for m in /usr/lib/meem-editor/meem/meem /tmp/.mount_*/usr/lib/meem-editor/meem/meem; do [ -x "$m" ] && exec "$m" --check --json "مثال_خطأ.م"; done' 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin)["diagnostics"][0]; print(d["id"], d["message"])' 2>/dev/null || echo 'تعذّر')"
+xi click 1020 717; sleep 1
 
 # بناء مستقل لمثال التعداد (الاسم الافتراضي: تعداد)، ثم تشغيله في الحاوية نفسها
 xi click 1240 117; sleep 2
