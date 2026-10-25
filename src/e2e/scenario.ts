@@ -6,6 +6,7 @@
 // المشروع يجب أن يكون نسخة مؤقتة (الاختبار يكتب ملفات فيه). الأسطر "WAIT ..." في السجل
 // تنتظر تعديلاً خارجياً على الملف المذكور يجريه سكربت الاختبار من خارج التطبيق.
 import { invoke } from "@tauri-apps/api/core";
+import { readText as readClipboard } from "@tauri-apps/plugin-clipboard-manager";
 import type { Settings } from "../types";
 import { undo } from "@codemirror/commands";
 import { acceptCompletion, completionStatus, currentCompletions, setSelectedCompletion, startCompletion } from "@codemirror/autocomplete";
@@ -663,7 +664,8 @@ const stdlibTests: Test[] = [
     check((await waitExit(60000)) === "runtime", "رمز الخروج ليس 3");
     const seconds = ((Date.now() - started) / 1000).toFixed(1);
     const text = terminal();
-    check(text.includes("[خطأ تشغيل]") && text.includes("تجاوز عمق العودية"), `رسالة تجاوز المكدس: ${text.slice(-300)}`);
+    // الوسم بمعرّف الرسالة منذ 0.8.0: [خطأ تشغيل E0xxx]
+    check(/\[خطأ تشغيل( E\d{4})?\]/.test(text) && text.includes("تجاوز عمق العودية"), `رسالة تجاوز المكدس: ${text.slice(-300)}`);
     check(!q("run")!.hasAttribute("disabled") && statusKind() === "finished", `زر التشغيل أو الحالة بعد الانتهاء: ${statusKind()}`);
     // شريط الحالة يقول «انتهى التشغيل» أياً كان رمز الخروج (كما لكل خطأ تشغيل)؛ الرمز 3 تحقق منه exitKind أعلاه
     // رسالة بلا موضع: لا رابط وهمي في الطرفية
@@ -774,6 +776,34 @@ const stdlibTests: Test[] = [
     await setEditorText(original);
     await waitProblems(0, 0, 15000);
     return `!ن عند 3:5؛ التعداد الناقص في السطر ${enumLine}: ${enumError.message.slice(0, 60)}`;
+  }],
+
+  // ------------------------------------------------------------ المجمّع 0.8.0 (عقد الأدوات 2)
+
+  ["0.8.0: معرّف الرسالة في قائمة المشاكل وفي تلميح المحرر، وزر ينسخه؛ ولا واجهة للمهجور", async () => {
+    if (!hooks().tables().info.features.includes("message-ids")) return "تُخطّي: المجمّع لا يعلن message-ids";
+    await openFile("ا.م");
+    const original = editorText();
+    await setEditorText("اطبع(غير_معرف)\n");
+    await waitProblems(1, 0, 15000);
+    await waitFor("تشخيص في المحرر", () => editorDiagnostics().some((d) => d.severity === "error"), 8000);
+    const mark = editorDiagnostics().find((d) => d.severity === "error")!;
+    check(/^\[خطأ دلالي E\d{4}\] /.test(mark.message), `وسم التلميح: ${mark.message}`);
+    await click("problems");
+    const row = await waitFor("صف المشكلة", () => document.querySelector<HTMLElement>('[data-testid="problem"]'));
+    const id = row.getAttribute("data-id") ?? "";
+    check(/^E\d{4}$/.test(id) && row.querySelector('[data-testid="problem-id"]')?.textContent === id, `المعرّف في الصف: ${row.textContent}`);
+    check(mark.message.includes(id), `معرّف الصف ${id} غير معرّف التلميح`);
+    row.querySelector<HTMLElement>('[data-testid="problem-copy-id"]')!.click();
+    await waitFor("علامة النسخ", () => row.querySelector('[data-testid="problem-copy-id"]')?.textContent === "✓", 3000);
+    const copied = await readClipboard();
+    check(copied === id, `الحافظة: ${JSON.stringify(copied)} والمعرّف ${id}`);
+    check(!document.querySelector('[data-testid="problems-deprecated"]') && !document.body.textContent!.includes("صيغة مهجورة"), "واجهة المهجور ما زالت");
+    await shot("s1-message-id");
+    await click("problems");
+    await setEditorText(original);
+    await waitProblems(0, 0, 15000);
+    return `${id} نُسخ إلى الحافظة`;
   }],
 
   ["مدخل ليس UTF-8 (0.6.0): نصف زوج بديل في المحرر لا يُسقط المحرر، والفحص يعمل بعده", async () => {
@@ -916,8 +946,9 @@ const tests: Test[] = [
     await openFile("قديم.م");
     const before = editorText();
     const disk = await diskContent("قديم.م");
-    await waitFor("تحذيرات الصيغة القديمة", () => (problemsCount()?.[1] ?? 0) > 0, 8000);
-    check(q("fix")!.className.includes("btn-fix"), "زر الإصلاح غير مميَّز مع وجود تحذيرات");
+    // الصيغ القديمة: أخطاء منذ 0.8.0 (تلميحها يذكر --fix)، وتحذيرات قبله
+    await waitFor("تشخيصات الصيغة القديمة", () => ((problemsCount()?.[0] ?? 0) + (problemsCount()?.[1] ?? 0)) > 0, 8000);
+    await waitFor("إبراز زر الإصلاح", () => q("fix")!.className.includes("btn-fix"), 5000);
     await sleep(800);          // كي لا تُدمج خطوة الإصلاح مع ما قبلها في سجل التراجع
     await click("fix");
     await waitFor("تطبيق الإصلاح", () => editorText() !== before, 10000);
@@ -1086,7 +1117,8 @@ const tests: Test[] = [
     await openFile("متعدد/قديمه.م");
     const before = editorText();
     const disk = await diskContent("متعدد/قديمه.م");
-    await waitFor("تحذيرات المكتبة القديمة", () => (problemsCount()?.[1] ?? 0) >= 2, 8000);
+    // الصيغ القديمة: أخطاء منذ 0.8.0، وتحذيرات قبله
+    await waitFor("تشخيصات المكتبة القديمة", () => ((problemsCount()?.[0] ?? 0) + (problemsCount()?.[1] ?? 0)) >= 2, 8000);
     await sleep(800);
     await click("fix");
     await waitFor("تطبيق الإصلاح", () => editorText() !== before, 10000);
@@ -1186,7 +1218,7 @@ const tests: Test[] = [
     await openFile("خطأ_كود.م");
     await runAndWaitStart();
     check((await waitExit()) === "compile", "رمز الخروج");
-    check(terminal().includes("[خطأ دلالي]") && terminal().includes("تلميح"), "رسالة الخطأ ناقصة");
+    check(/\[خطأ دلالي( E\d{4})?\]/.test(terminal()) && terminal().includes("تلميح"), "رسالة الخطأ ناقصة");
     await shot("r4-compile-error");
     await openFile("ا.م");
     const link = await waitFor("رابط الموضع", () => document.querySelector<HTMLElement>(".tlink"));
@@ -1201,8 +1233,8 @@ const tests: Test[] = [
     await runAndWaitStart();
     check((await waitExit()) === "runtime", "رمز الخروج");
     const text = terminal();
-    for (const line of ["سطر 1", "سطر 2", "سطر 3", "[خطأ تشغيل]", "القسمة على صفر"]) check(text.includes(line), `مفقود: ${line}`);
-    check(text.indexOf("سطر 3") < text.indexOf("[خطأ تشغيل]") && !text.includes("لا يظهر"), "الترتيب أو الاستمرار بعد الخطأ");
+    for (const line of ["سطر 1", "سطر 2", "سطر 3", "[خطأ تشغيل", "القسمة على صفر"]) check(text.includes(line), `مفقود: ${line}`);
+    check(text.indexOf("سطر 3") < text.indexOf("[خطأ تشغيل") && !text.includes("لا يظهر"), "الترتيب أو الاستمرار بعد الخطأ");
     await shot("r5-runtime-error");
     const link = [...document.querySelectorAll<HTMLElement>(".tlink")].find((e) => e.getAttribute("data-line") === "5")!;
     await openFile("ا.م");
@@ -1295,7 +1327,7 @@ const tests: Test[] = [
     await waitProblems(0, 2, 8000);
     await runAndWaitStart();
     let kind = await waitExit();
-    check(kind === "warnings" && /^5$/m.test(terminal()) && terminal().includes("[تحذير دلالي]"), `بلا --strict: ${kind}`);
+    check(kind === "warnings" && /^5$/m.test(terminal()) && /\[تحذير دلالي( E\d{4})?\]/.test(terminal()), `بلا --strict: ${kind}`);
     await click("settings");
     const flags = await waitFor("خيارات المجمّع في الإعدادات", () => (shownFlags().length ? shownFlags() : null), 8000);
     check(flags.join() === supported.join(), `المعروض ${flags} والمجمّع يعلن ${supported}`);

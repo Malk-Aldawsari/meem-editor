@@ -942,7 +942,10 @@ export default function App() {
             isRunning={isRunning}
             canFix={tables.info.features.includes("fix")}
             fixing={fixing}
-            warnings={shownProblems.filter((p) => p.file === activeDoc?.name && p.diag.severity === "warning").length}
+            // «إصلاح الصيغة القديمة» يُبرَز حين في الملف ما يصلحه --fix: منذ 0.8.0 أخطاء تلميحها يذكر --fix (عقد الأدوات)،
+            // وقبله تحذيرات الصيغ القديمة
+            warnings={shownProblems.filter((p) => p.file === activeDoc?.name
+              && ((p.diag.hint ?? "").includes("--fix") || ((tables.info.contract ?? 1) < 2 && p.diag.severity === "warning"))).length}
             onFix={() => void handleFix()}
             onOpenFolder={() => (anyDirty ? setModal({ type: "switch-project" }) : void pickFolder())}
             onNewFile={() => explorerRef.current?.create("file")}

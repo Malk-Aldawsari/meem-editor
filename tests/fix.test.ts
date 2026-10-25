@@ -43,9 +43,10 @@ test("الإصلاح يعمل على نسخة مؤقتة، والأصل لا ي�
   assert.equal(r.code, 0);
   assert.equal(r.original, OLD);
   assert.ok(r.fixed && r.fixed !== OLD, r.report);
-  // الناتج بلا تحذيرات صيغة قديمة، والأصل كان فيه
-  assert.ok(check(OLD).summary.warnings > 0);
-  assert.equal(check(r.fixed!).summary.warnings, 0);
+  // الأصل فيه صيغ قديمة (أخطاء منذ 0.8.0، وتحذيرات قبله)، والناتج بلا شيء منها
+  const old = check(OLD).summary;
+  assert.ok(old.errors + old.warnings > 0, JSON.stringify(old));
+  assert.deepEqual([check(r.fixed!).summary.errors, check(r.fixed!).summary.warnings], [0, 0]);
   // ملف بلا صيغ قديمة، وملف فيه خطأ: لا ملف ناتج، والتقرير يشرح
   const clean = fixInTemp('اطبع("تم")\n');
   assert.equal(clean.fixed, null);

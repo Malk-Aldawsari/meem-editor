@@ -203,10 +203,11 @@ test("الإصلاح على ملف مستورَد يعمل على ذلك الم�
     assert.equal(produced.length, 1, `ملف واحد ناتج بجانب المكتبة: ${produced}`);
     const fixed = readFileSync(join(dir, produced[0]), "utf-8");
     assert.notEqual(fixed, read("قديمه.م"));
-    // تحذيرات الصيغة القديمة زالت (يبقى ما ليس صيغة قديمة، كتحذير الدالة غير المستدعاة)
+    // الصيغ القديمة (أخطاء منذ 0.8.0، وتحذيرات قبله) زالت؛ ويبقى ما ليس صيغة قديمة، كتحذير الدالة غير المستدعاة
     const before_: CheckResult = check(read("قديمه.م"), [], join(dir, "قديمه.م"));
     const left: CheckResult = check(fixed, [], join(dir, "قديمه.م"));
-    assert.ok(left.summary.warnings < before_.summary.warnings, `${before_.summary.warnings} ← ${left.summary.warnings}`);
+    const oldForms = (r: CheckResult) => r.summary.errors + r.summary.warnings;
+    assert.ok(oldForms(left) < oldForms(before_), `${oldForms(before_)} ← ${oldForms(left)}`);
     assert.equal(left.summary.errors, 0);
     assert.equal(readFileSync(join(dir, "قديمه.م"), "utf-8"), read("قديمه.م"));
   } finally {
@@ -220,8 +221,11 @@ test("المجمّع والعقد: meem --version --json يعطي رقم الع�
   assert.match(line, /^meem \d+\.\d+\.\d+(\+[0-9a-f]+)?$/);
   const info = JSON.parse(compiler(["--version", "--json"]).stdout);
   assert.match(info.version, /^\d+\.\d+\.\d+$/, "الإصدار في JSON بلا رقم البناء (المحرر يقارنه بالمثبَّت)");
-  assert.equal(info.contract, 1, "عقد الأدوات الذي يدعمه المحرر (SUPPORTED_CONTRACT في settings.rs)");
-  assert.equal(info.check_json, 2);
+  // عقد الحزمة المثبَّتة هو ما بُني عليه المحرر (SUPPORTED_CONTRACT في compiler.rs)
+  const supported = Number(/pub const SUPPORTED_CONTRACT: u64 = (\d+);/.exec(readFileSync(join(process.cwd(), "src-tauri/src/compiler.rs"), "utf-8"))![1]);
+  assert.equal(info.contract, supported, "عقد الأدوات الذي يدعمه المحرر (SUPPORTED_CONTRACT في compiler.rs)");
+  // صيغة --check --json: 2 حتى 0.7.x، و3 منذ العقد 2 (حقل id، وحُذف deprecated)
+  assert.equal(info.check_json, info.contract >= 2 ? 3 : 2);
   assert.equal(tables().info.contract, info.contract);
   for (const feature of ["check", "stdin", "modules", "list-module"]) assert.ok(tables().info.features.includes(feature), feature);
 });

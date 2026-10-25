@@ -4,6 +4,8 @@ import { Text } from "@codemirror/state";
 
 /** تشخيص واحد بالشكل الذي يطبعه المجمّع (السطر والعمود من 1، والطول بعدد الأحرف). */
 export interface CompilerDiagnostic {
+  /** معرّف الرسالة الثابت (E0138 ...) منذ عقد الأدوات 2 (ميم 0.8.0)؛ null لخطأ داخلي، وغائب في مجمّع أقدم. */
+  id?: string | null;
   severity: "error" | "warning";
   phase: string;
   phase_label: string;
@@ -20,8 +22,6 @@ export interface CompilerDiagnostic {
   path?: string | null;
   /** تحذير استشاري: يبقى تحذيراً مع --strict. */
   advisory?: boolean;
-  /** معرّف الصيغة المهجورة (concat-dots ...) إن كان التحذير عن صيغة ما زالت مقبولة وستُلغى. */
-  deprecated?: string | null;
   /** مواضع مرتبطة منظَّمة (عقد الأدوات): kind = origin، imported_from، first_definition ... */
   related?: { kind: string; file: string; path: string | null; line: number; column: number }[];
   /** علامة مشتقة يضعها المحرر على سطر كامل (موضع مرتبط بتشخيص في ملف آخر). */
@@ -65,9 +65,6 @@ function bomShift(doc: Text, line: number): number {
   return line === 1 && doc.sliceString(0, 1) === "\uFEFF" ? 1 : 0;
 }
 
-/** ما يُعرض على تشخيص فيه حقل deprecated. */
-export const DEPRECATED_LABEL = "صيغة مهجورة";
-
 export function toEditorDiagnostics(doc: Text, items: CompilerDiagnostic[]): Diagnostic[] {
   return items.map((d) => {
     let from = positionOf(doc, d.line, d.column);
@@ -83,16 +80,14 @@ export function toEditorDiagnostics(doc: Text, items: CompilerDiagnostic[]): Dia
       to = Math.min(Math.max(to, Math.min(from + 1, l.to)), l.to);
       if (startUnits >= l.text.length) to = from;      // موضع بعد نهاية السطر (مثل ':' ناقصة)
     }
-    // صيغة مهجورة صارت خطأ (--strict أو --deny-deprecated) تُعرض خطأً كغيره
-    const old = Boolean(d.deprecated) && d.severity !== "error";
-    const label = old ? DEPRECATED_LABEL : d.severity === "warning" ? "تحذير" : d.severity === "error" ? "خطأ" : "ملاحظة";
-    const lines = [`[${label} ${d.phase_label}] ${d.message}`];
+    const label = d.severity === "warning" ? "تحذير" : d.severity === "error" ? "خطأ" : "ملاحظة";
+    // الوسم كما يكتبه المجمّع في تشخيصه النصي: [خطأ دلالي E0138]
+    const lines = [`[${label} ${d.phase_label}${d.id ? ` ${d.id}` : ""}] ${d.message}`];
     for (const note of d.notes ?? []) lines.push(`ملاحظة: ${note}`);
     if (d.hint) lines.push(`تلميح: ${d.hint}`);
     // شدة لا يعرفها المحرر (من مجمّع أحدث) تُعرض ملاحظة لا خطأ
     const severity = d.severity === "error" || d.severity === "warning" ? d.severity : "info";
-    // الصيغة المهجورة علامة مميّزة في المحرر (خط متقطع بلون آخر)، لا خط التحذير العادي
-    return { from, to, severity, message: lines.join("\n"), source: "المجمّع", ...(old ? { markClass: "cm-lint-deprecated" } : {}) };
+    return { from, to, severity, message: lines.join("\n"), source: "المجمّع" };
   });
 }
 

@@ -88,7 +88,15 @@ export function buildMode(tables: LanguageTables) {
   const ident = new RegExp(`^${tables.identChars}+`);
   const identChar = new RegExp(tables.identChars);
   const number = new RegExp(`^${DIGIT}+(?:\\.(?!\\.)${DIGIT}*)?`);
-  const character = /^'(?:\\.|[^'\\])'/;
+  // الصيغ داخل النص والرمز من وصف المجمّع: \n \t ... و(منذ 0.8.0) \xHH و\uHHHH. وصف بلا صيغ (مجمّع لم يصل بعد):
+  // كل «\» وحرف صيغة، كما كان. ما سواها من «\» وحرف يبقى نصاً كما كُتب (عقد الأدوات).
+  const { escapes, numeric_escapes: numeric = {} } = tables.info.string;
+  const escapeBody = escapes.length === 0 ? "." : [
+    `[${escapes.map((c) => c.replace(/[\]\\^-]/g, "\\$&")).join("")}]`,
+    ...Object.entries(numeric).map(([letter, digits]) => `${escapeRegExp(letter)}[0-9A-Fa-f]{${digits}}`),
+  ].join("|");
+  const escape = new RegExp(`^\\\\(?:${escapeBody})`);
+  const character = new RegExp(`^'(?:\\\\(?:${escapeBody})|[^'\\\\])'`);
   const comment = tables.info.comment;
   const blankOrComment = new RegExp(`^[ \\t]*(?:${escapeRegExp(comment)}|$)`);
   // "غير ذلك": كلمتان بينهما فراغ تُلوَّنان كرمز واحد (وما بعدها، مثل "اذا"، كلمة مفتاحية عادية)
@@ -317,7 +325,8 @@ export function buildMode(tables: LanguageTables) {
     token(stream, state): TokenKind | null {
       if (stream.sol()) startLine(stream, state);
       if (state.inString) {
-        if (stream.match(/^\\./)) return "langEscape";
+        if (stream.match(escape)) return "langEscape";
+        if (stream.match(/^\\[^"]?/)) return "langString";       // «\» وحرف ليسا صيغة: نص كما كُتب
         if (stream.eat('"')) {
           state.inString = false;
           return "langString";

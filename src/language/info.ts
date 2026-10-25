@@ -41,7 +41,8 @@ export interface LanguageInfo {
   file_extension?: string;
   comment: string;
   indent: { unit: number; tab_width: number };
-  string: { quote: string; char_quote: string; escapes: string[] };
+  /** escapes: الحرف بعد «\\» (n، t، r ...)؛ numeric_escapes (منذ 0.8.0): عدد الأرقام الست عشرية بعد \\x و\\u. */
+  string: { quote: string; char_quote: string; escapes: string[]; numeric_escapes?: Record<string, number> };
   identifier_stop_chars: string;
   keywords: KeywordInfo[];
   compound_keywords: CompoundKeywordInfo[];

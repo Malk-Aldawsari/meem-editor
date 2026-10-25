@@ -443,10 +443,6 @@ select.field-input {
 .notice-open::-webkit-scrollbar-thumb { background: #00000055; border-radius: 5px; }
 
 /* الصيغة المهجورة: تحذير مميّز عن غيره، في القائمة وفي المحرر */
-.problem-tag { flex-shrink: 0; font-size: 11px; border: 1px solid #c586c0; color: #e2b6df; border-radius: 3px; padding: 0 5px; line-height: 15px; }
-.problem-deprecated .problem-icon { color: #c586c0; }
-.problem-deprecated .problem-source mark { text-decoration: underline dashed #c586c0; }
-.cm-lintRange.cm-lint-deprecated { background-image: none; text-decoration: underline dashed #c586c0; text-decoration-thickness: 2px; text-decoration-skip-ink: none; text-underline-offset: 3px; }
 
 /* شريط نجاح البناء */
 .notice-built { background-color: #12331f; color: #c9f0d6; }
@@ -454,3 +450,8 @@ select.field-input {
 /* اتجاه الشيفرة كما في موقع ميم: كل قطعة معزولة عن جاراتها، فترتيب القطع من اليمين دائماً (src/language/bidi.ts) */
 .cm-bidi-token { unicode-bidi: isolate; direction: rtl; }
 .cm-bidi-token.cm-bidi-ltr { direction: ltr; }
+/* معرّف رسالة المجمّع (E0138) وزر نسخه في قائمة المشاكل */
+.problem-id { flex-shrink: 0; display: inline-flex; align-items: center; gap: 2px; }
+.problem-id code { font-size: 11px; color: #9cdcfe; border: 1px solid #3c5a73; border-radius: 3px; padding: 0 4px; line-height: 15px; }
+.problem-copy { background: none; border: none; color: #9a9a9a; cursor: pointer; font-size: 12px; padding: 0 2px; line-height: 15px; }
+.problem-copy:hover { color: #fff; }

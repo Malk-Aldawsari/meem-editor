@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { DEPRECATED_LABEL } from "../language/diagnostics";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { PROBLEMS_SHOWN, Problem, RELATED_LABEL, groupProblems, oneLine, splitSourceLine } from "../language/problems";
 
 interface ProblemsPanelProps {
@@ -33,7 +33,6 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
   const shown = all ? groups : groups.slice(0, PROBLEMS_SHOWN);
   const errors = problems.filter((p) => p.diag.severity === "error").length;
   const warnings = problems.length - errors;
-  const deprecated = problems.filter((p) => p.diag.deprecated).length;
 
   return (
     <div className={`problems-panel ${collapsed ? "collapsed" : ""}`} style={collapsed ? undefined : { height }} data-testid="problems-panel">
@@ -45,7 +44,6 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
         <span data-testid="problems-title">
           ⚑ المشاكل: <span className="problem-error"><span className="problem-icon">✖</span> {errors}</span>{" "}
           <span className="problem-warning"><span className="problem-icon">⚠</span> {warnings}</span>
-          {deprecated > 0 && <span className="problem-deprecated" data-testid="problems-deprecated"> · <span className="problem-tag">{DEPRECATED_LABEL}</span> {deprecated}</span>}
           {groups.length !== problems.length && <span className="problems-note"> · {groups.length} صفاً بعد جمع المتكرر</span>}
         </span>
         <span className="header-spacer" />
@@ -60,12 +58,12 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
             const text = oneLine(p.diag.message);
             return (
               <div
-                key={group.key} className={`problem problem-${p.diag.severity} ${p.diag.deprecated ? "problem-deprecated" : ""} ${expanded ? "open" : ""}`}
-                data-testid="problem" data-file={p.file ?? ""} data-count={group.items.length} data-deprecated={p.diag.deprecated ?? undefined}
+                key={group.key} className={`problem problem-${p.diag.severity} ${expanded ? "open" : ""}`}
+                data-testid="problem" data-file={p.file ?? ""} data-count={group.items.length} data-id={p.diag.id ?? undefined}
               >
                 <div
                   className={`problem-main ${p.file ? "problem-link" : ""}`}
-                  title={`[${p.diag.phase_label}] ${text}${p.diag.hint ? `\nتلميح: ${oneLine(p.diag.hint)}` : ""}\n(انقر للتفاصيل${p.file ? " وللانتقال إلى الموضع" : ""})`}
+                  title={`[${p.diag.phase_label}${p.diag.id ? ` ${p.diag.id}` : ""}] ${text}${p.diag.hint ? `\nتلميح: ${oneLine(p.diag.hint)}` : ""}\n(انقر للتفاصيل${p.file ? " وللانتقال إلى الموضع" : ""})`}
                   onClick={() => {
                     setOpen(expanded ? null : group.key);
                     if (p.file && p.diag.line > 0) onOpen(p.file, p.diag.line, p.diag.column);
@@ -76,9 +74,7 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
                     {/* تشخيص بلا موضع (فشل الربط عند البناء): الملف وحده */}
                     <bdi>{p.label}</bdi>{p.diag.line > 0 && <>:<span dir="ltr">{p.diag.line}:{p.diag.column}</span></>}
                   </span>
-                  {p.diag.deprecated && (
-                    <span className="problem-tag" title={`صيغة ما زالت مقبولة وسيلغيها المجمّع لاحقاً (${p.diag.deprecated})`}>{DEPRECATED_LABEL}</span>
-                  )}
+                  {p.diag.id && <MessageId id={p.diag.id} />}
                   {group.items.length > 1 && <span className="problem-count" title="المشكلة نفسها في أكثر من موضع">×{group.items.length}</span>}
                   <span className="problem-text">{text}</span>
                 </div>
@@ -103,7 +99,7 @@ function Details({ group, onOpen }: { group: ProblemGroup; onOpen: ProblemsPanel
   const source = d.source_line ? splitSourceLine(d.source_line, d.column, d.length) : null;
   return (
     <div className="problem-details" data-testid="problem-details">
-      <div className="problem-full">[{d.phase_label}] {d.message}</div>
+      <div className="problem-full">[{d.phase_label}{d.id ? ` ${d.id}` : ""}] {d.message}</div>
       {source && (
         <div className="problem-source" dir="auto" title="السطر كما رآه المجمّع، والمعلَّم موضع الخطأ">
           {source[0]}<mark>{source[1] || " "}</mark>{source[2]}
@@ -134,6 +130,23 @@ function Details({ group, onOpen }: { group: ProblemGroup; onOpen: ProblemsPanel
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * معرّف الرسالة الثابت من المجمّع (E0138)، وزر ينسخه: به يُبحث عن الرسالة في فهرس أخطاء الكتاب المرجعي، ولا يتغير
+ * بتحسين نصها. (لا رابط إلى الموقع بعد.)
+ */
+function MessageId({ id }: { id: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <span className="problem-id" onClick={(e) => e.stopPropagation()}>
+      <code dir="ltr" data-testid="problem-id" title="معرّف الرسالة الثابت: لا يتغير بتحسين نصها">{id}</code>
+      <button
+        className="problem-copy" title={`نسخ المعرّف ${id}`} data-testid="problem-copy-id"
+        onClick={() => void writeText(id).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200); }).catch(() => undefined)}
+      >{copied ? "✓" : "⧉"}</button>
+    </span>
   );
 }
 

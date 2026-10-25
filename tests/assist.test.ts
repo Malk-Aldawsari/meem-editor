@@ -157,7 +157,7 @@ test("القوالب: في أول الجملة فقط، وكل قالب برنا
 });
 
 // قوالب 0.7.0 (من الكتاب المرجعي في مستودع المجمّع). لا تظهر إلا إن وصف المجمّع كلماتها كلها.
-const V070 = ["تعداد", "اخطاء", "داله !", "والا", "خطر", "ساحة"];
+const V070 = ["تعداد", "اخطاء", "داله !", "والا", "خطر", "ساحة", "رتب_ب"];
 
 /** القالب بعد ملء مواضعه بأسمائها المقترحة، كما يُكتب في الملف (الإزاحة 4 مسافات). */
 const expanded = (s: { info?: unknown }) => String(s.info).split("\n").slice(1).join("\n");
@@ -170,7 +170,7 @@ test("قوالب 0.7.0: تظهر بنصوص الكتاب حين يصف المج�
     if (!keywords.has(w)) keywords.set(w, { word: w } as never);
   }
   const builtins = new Map(t.builtins);
-  for (const w of ["احجز_خام", "ساحة", "اعد"]) if (!builtins.has(w)) builtins.set(w, { name: w } as never);
+  for (const w of ["احجز_خام", "ساحة", "اعد", "رتب_ب"]) if (!builtins.has(w)) builtins.set(w, { name: w } as never);
   const types = new Map(t.types);
   if (!types.has("عدد32")) types.set("عدد32", "");
   const constants = new Map(t.constants);
@@ -185,6 +185,7 @@ test("قوالب 0.7.0: تظهر بنصوص الكتاب حين يصف المج�
   assert.equal(byLabel.get("والا"), 'ناتج = عدد("٤٢") والا خ:\n    حالات خ:\n        حاله خطأ.صيغة_خاطئة:\n            0\n        حاله _:\n            -1');
   assert.equal(byLabel.get("خطر"), "خطر:\n    م = احجز_خام(عدد32, 4)\n    م[0] = 1\n    حرر(م)");
   assert.equal(byLabel.get("ساحة"), "ساحه = ساحة(الافتراضي)\nخاتمه اعد(ساحه)");
+  assert.equal(byLabel.get("رتب_ب"), "داله قبل(ا عدد, ب عدد) منطقي:\n    ارجع ا < ب\nارقام قائمة[عدد] = [3, 1, 2]\nرتب_ب(ارقام, قبل)");
   // غياب كلمة واحدة يخفي قالبها وحده
   const noEnum = new Map(keywords);
   noEnum.delete("تعداد");

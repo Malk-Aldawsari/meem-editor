@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Text } from "@codemirror/state";
 import { positionOf, toEditorDiagnostics } from "../src/language/diagnostics";
-import { check } from "./helpers";
+import { check, tables } from "./helpers";
 
 /** العلامات كما تظهر في المحرر: «النص المعلَّم | الشدة | أول سطر من الرسالة». */
 function marks(source: string, extra: string[] = []) {
@@ -47,15 +47,17 @@ test("التحذيرات تقع على موضعها وتُميَّز عن الأ
   ].join("\n");
   const got = marks(source);
   const at = (line: number) => got.filter((m) => m.line === line);
-  assert.deepEqual(at(2).map((m) => [m.text, m.severity]), [["اسم", "warning"]]);
+  // الصيغة القديمة (حقل بلا نوع، والمصفوفة القديمة) خطأ منذ 0.8.0 وتحذير قبله
+  const oldForm = (tables().info.contract ?? 1) >= 2 ? "error" : "warning";
+  assert.deepEqual(at(2).map((m) => [m.text, m.severity]), [["اسم", oldForm]]);
   assert.equal(at(3).length, 1);
   assert.equal(at(3)[0].severity, "warning");
   assert.deepEqual(at(5).map((m) => [m.text, m.severity]), [["جديد", "warning"]]);
-  assert.equal(at(6)[0].severity, "warning");
+  assert.equal(at(6)[0].severity, oldForm);
   assert.deepEqual(at(8).map((m) => [m.text, m.severity]), [["غير_معرف", "error"]]);
-  // التحذير عن صيغة قديمة يحمل وسم «صيغة مهجورة» (حقل deprecated في الحزم الحديثة)، وغيره «تحذير»
-  assert.ok(got.every((m) => (m.severity === "warning" ? /^\[(تحذير|صيغة مهجورة) /.test(m.message) : m.message.startsWith("[خطأ"))));
-  assert.ok(at(5)[0].message.startsWith("[تحذير"), "تحذير عادي لا يوسم مهجوراً");
+  // الوسم كما يكتبه المجمّع: [تحذير دلالي E0274] أو [خطأ دلالي E0138]؛ ولا وسم «صيغة مهجورة» بعد اليوم
+  assert.ok(got.every((m) => (m.severity === "warning" ? m.message.startsWith("[تحذير") : m.message.startsWith("[خطأ"))));
+  assert.ok(got.every((m) => !m.message.includes("مهجورة")), "وسم المهجور");
   // مع --strict يصير كل تحذير خطأ في الموضع نفسه
   const strict = marks(source, ["--strict"]);
   assert.ok(strict.length >= got.length && strict.every((m) => m.severity === "error"));

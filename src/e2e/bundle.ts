@@ -39,7 +39,7 @@ export const bundleTests: Test[] = [
   ["المجمّع المضمَّن: يُستعمل بلا إعداد، فحصه الذاتي نجح، والواجهة تبيّن النسخة والإصدار", async () => {
     await ready("bundled", 60000);
     const text = envInfo()!.textContent ?? "";
-    check(/meem \d+\.\d+\.\d+/.test(text) && text.includes("المضمَّن") && text.includes("سليم") && /عقد 1/.test(text) && text.includes("llvmlite"), text);
+    check(/meem \d+\.\d+\.\d+/.test(text) && text.includes("المضمَّن") && text.includes("سليم") && /عقد \d+/.test(text) && text.includes("llvmlite"), text);
     check(envInfo()!.title.includes(`${BUNDLE}/meem`) && envInfo()!.title.includes("الفحص الذاتي نجح"), envInfo()!.title);
     check(!q("meem-problem"), "رسالة مشكلة المجمّع ظاهرة والمجمّع سليم");
     check(hooks().settings()?.meem_path == null, "في الإعدادات مجمّع مخصص");

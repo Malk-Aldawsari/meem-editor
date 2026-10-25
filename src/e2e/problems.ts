@@ -98,24 +98,20 @@ export const problemTests: Test[] = [
     return `التلميح ${Math.round(box.width)}×${Math.round(box.height)}px`;
   }],
 
-  ["صيغة مهجورة (حقل deprecated): تحذير مميّز في القائمة وفي المحرر، وملاحظة المجمّع في تفاصيله", async () => {
-    view().dispatch({ changes: { from: 0, to: view().state.doc.length, insert: 'س = "ا" .. "ب"\nاطبع(س)\nاطبع(غير_معرف)\n' }, selection: { anchor: 0 } });
-    await waitFor("فحص الملف", () => q("problems")?.getAttribute("data-errors") === "1" && q("problems")?.getAttribute("data-warnings") === "1", 30000);
+  ["الصيغة القديمة منذ 0.8.0: خطأ عادي بمعرّفه، بلا وسم «مهجورة» ولا علامة مميّزة، ولا --deny-deprecated في الخيارات", async () => {
+    // «..» لوصل النصوص كانت مهجورة قبل 0.8.0، والحقل بلا نوع والقائمة الفارغة بلا نوع صارت أخطاء ترجمة بمعرّفاتها
+    view().dispatch({ changes: { from: 0, to: view().state.doc.length, insert: 'ق = []\nاطبع(ق)\n' }, selection: { anchor: 0 } });
+    await waitFor("فحص الملف", () => q("problems")?.getAttribute("data-errors") === "1", 30000);
     if (!q("problems-list")) q("problems-collapse")!.click();
-    const old = await waitFor("صف الصيغة المهجورة", () => rows().find((r) => r.getAttribute("data-deprecated")), 5000);
-    check(old.getAttribute("data-deprecated") === "concat-dots" && old.querySelector(".problem-tag")!.textContent === "صيغة مهجورة", old.textContent!);
-    check(old.className.includes("problem-warning") && old.className.includes("problem-deprecated"), old.className);
-    check(q("problems-deprecated")!.textContent!.includes("1"), q("problems-title")!.textContent!);
-    const plain = rows().find((r) => !r.getAttribute("data-deprecated"))!;
-    check(!plain.querySelector(".problem-tag") && plain.className.includes("problem-error"), "الخطأ العادي وُسم مهجوراً");
-    await waitFor("علامة المحرر المميّزة", () => document.querySelector(".cm-lint-deprecated")?.textContent === "..", 5000);
-    old.querySelector<HTMLElement>(".problem-main")!.click();
+    const row = await waitFor("صف الصيغة القديمة", () => rows()[0], 5000);
+    check(row.className.includes("problem-error") && row.getAttribute("data-id") === "E0398", `${row.className} ${row.getAttribute("data-id")} ${row.textContent}`);
+    check(!row.querySelector(".problem-tag") && !q("problems-deprecated") && !document.querySelector(".cm-lint-deprecated"), "واجهة المهجور ما زالت");
+    row.querySelector<HTMLElement>(".problem-main")!.click();
     const details = await waitFor("التفاصيل", () => q("problem-details"));
-    check(details.textContent!.includes("صيغة مهجورة (concat-dots)") && details.textContent!.includes("تلميح:"), details.textContent!);
-    await shot("p8-deprecated");
-    // الخيار الجديد في المجمّع يظهر بين خيارات التشغيل دون تعديل في المحرر
+    check(details.textContent!.includes("E0398") && details.textContent!.includes("--fix"), details.textContent!);
+    await shot("p8-old-form-error");
     const options = await invoke<{ options: { flag: string }[] }>("compiler_options");
-    check(options.options.some((o) => o.flag === "--deny-deprecated"), `خيارات التشغيل: ${options.options.map((o) => o.flag)}`);
+    check(!options.options.some((o) => o.flag === "--deny-deprecated"), `خيارات التشغيل: ${options.options.map((o) => o.flag)}`);
     return details.textContent!.slice(0, 120);
   }],
 ];

@@ -15,7 +15,10 @@ use crate::settings::Settings;
 use crate::AppState;
 
 /// رقم عقد الأدوات (docs/tools-contract.md في المجمّع) الذي بُني عليه هذا المحرر.
-pub const SUPPORTED_CONTRACT: u64 = 1;
+pub const SUPPORTED_CONTRACT: u64 = 2;
+/// أقدم عقد ما زال المحرر يعمل به (مجمّع مخصص أقدم): العقد 2 حذف حقلاً (deprecated) وأضاف id، والمحرر لا يحتاج
+/// أياً منهما ليعمل، فالعقد 1 (حتى 0.7.x) مقبول.
+pub const MIN_SUPPORTED_CONTRACT: u64 = 1;
 /// إصدار الحزمة المضمَّنة وعقدها كما ثُبّتا في src-tauri/meem-bundle.json (يقرؤه build.rs).
 pub const PINNED_VERSION: &str = env!("MEEM_PIN_VERSION");
 const PINNED_CONTRACT: &str = env!("MEEM_PIN_CONTRACT");
@@ -224,7 +227,7 @@ pub fn read_version(json: &str, info: &mut EnvInfo) {
     info.llvmlite = text("llvmlite");
     info.contract = value.get("contract").and_then(|v| v.as_u64());
     match info.contract {
-        Some(c) if c == SUPPORTED_CONTRACT => info.ok = true,
+        Some(c) if (MIN_SUPPORTED_CONTRACT..=SUPPORTED_CONTRACT).contains(&c) => info.ok = true,
         Some(c) if c > SUPPORTED_CONTRACT => {
             info.error = Some(format!(
                 "المجمّع (meem {}) عقد أدواته {c}، والمحرر يدعم العقد {SUPPORTED_CONTRACT}: المجمّع أحدث من المحرر. \
@@ -234,7 +237,7 @@ pub fn read_version(json: &str, info: &mut EnvInfo) {
         }
         Some(c) => {
             info.error = Some(format!(
-                "المجمّع (meem {}) عقد أدواته {c}، والمحرر يحتاج العقد {SUPPORTED_CONTRACT}: المجمّع أقدم من المحرر. حدّث المجمّع.",
+                "المجمّع (meem {}) عقد أدواته {c}، والمحرر يحتاج العقد {MIN_SUPPORTED_CONTRACT} أو أحدث: المجمّع أقدم من المحرر. حدّث المجمّع.",
                 info.version
             ));
         }
@@ -619,6 +622,9 @@ mod tests {
         assert!(!newer.ok && newer.error.as_deref().unwrap().contains("أحدث من المحرر"));
         let older = check(r#"{"version":"0.1.0","contract":0}"#);
         assert!(!older.ok && older.error.as_deref().unwrap().contains("أقدم من المحرر"));
+        // مجمّع 0.7.x (العقد 1) ما زال مقبولاً بعد 0.8.0 (العقد 2)
+        let previous = check(&format!(r#"{{"version":"0.7.0","contract":{MIN_SUPPORTED_CONTRACT}}}"#));
+        assert!(previous.ok && previous.error.is_none(), "{:?}", previous.error);
         assert!(check(r#"{"version":"0.4.0"}"#).error.unwrap().contains("contract"));
         assert!(check("meem 0.3.0").error.unwrap().contains("--version --json"));
         assert_eq!(parse_u64("12"), 12);
