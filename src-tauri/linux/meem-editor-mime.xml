@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- نوع ملفات مصدر ميم (.م): يُثبَّت في /usr/share/mime/packages/ من حزمة deb، وأيقونته text-x-meem في hicolor. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="text/x-meem">
+    <comment>Meem source code</comment>
+    <comment xml:lang="ar">ملف مصدر بلغة ميم</comment>
+    <sub-class-of type="text/plain"/>
+    <icon name="text-x-meem"/>
+    <glob pattern="*.م"/>
+  </mime-type>
+</mime-info>

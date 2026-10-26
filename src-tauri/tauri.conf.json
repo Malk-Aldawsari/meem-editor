@@ -19,9 +19,11 @@
     "active": true,
     "targets": "all",
     "icon": [
-      "icons/32x32.png",
-      "icons/128x128.png",
       "icons/128x128@2x.png",
+      "icons/32x32.png",
+      "icons/64x64.png",
+      "icons/128x128.png",
+      "icons/icon.png",
       "icons/icon.icns",
       "icons/icon.ico"
     ],
@@ -30,7 +32,22 @@
     "category": "DeveloperTool",
     "linux": {
       "deb": {
-        "desktopTemplate": "meem-editor.desktop"
+        "desktopTemplate": "meem-editor.desktop",
+        "files": {
+          "/usr/share/mime/packages/meem-editor.xml": "linux/meem-editor-mime.xml",
+          "/usr/share/icons/hicolor/scalable/mimetypes/text-x-meem.svg": "linux/mime-icons/text-x-meem.svg",
+          "/usr/share/icons/hicolor/16x16/mimetypes/text-x-meem.png": "linux/mime-icons/text-x-meem-16.png",
+          "/usr/share/icons/hicolor/22x22/mimetypes/text-x-meem.png": "linux/mime-icons/text-x-meem-22.png",
+          "/usr/share/icons/hicolor/24x24/mimetypes/text-x-meem.png": "linux/mime-icons/text-x-meem-24.png",
+          "/usr/share/icons/hicolor/32x32/mimetypes/text-x-meem.png": "linux/mime-icons/text-x-meem-32.png",
+          "/usr/share/icons/hicolor/48x48/mimetypes/text-x-meem.png": "linux/mime-icons/text-x-meem-48.png",
+          "/usr/share/icons/hicolor/64x64/mimetypes/text-x-meem.png": "linux/mime-icons/text-x-meem-64.png",
+          "/usr/share/icons/hicolor/128x128/mimetypes/text-x-meem.png": "linux/mime-icons/text-x-meem-128.png",
+          "/usr/share/icons/hicolor/256x256/mimetypes/text-x-meem.png": "linux/mime-icons/text-x-meem-256.png",
+          "/usr/share/icons/hicolor/512x512/mimetypes/text-x-meem.png": "linux/mime-icons/text-x-meem-512.png"
+        },
+        "postInstallScript": "linux/postinst.sh",
+        "postRemoveScript": "linux/postrm.sh"
       }
     }
   }

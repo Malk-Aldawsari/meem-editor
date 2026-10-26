@@ -78,6 +78,16 @@ def walk(w):
     except SystemExit: raise
     except Exception: pass
 walk(d.screen().root)' 2>&1)"
+# الأيقونات (0.3.0): أيقونة النافذة كما يراها مدير النوافذ وشريط المهام (_NET_WM_ICON)، ونوع ملفات .م وأيقونته
+say "wm-icon: $(/usr/bin/python3 "$E2E/xicon.py" "$W/shots/v1b-window-icon.png" 2>&1 | tr '\n' ' ')"
+if [ -z "${APPIMAGE:-}" ]; then
+  say "deb-icons: $(podman exec mce-distro-run sh -c 'dpkg -L meem-editor | grep -cE "/icons/hicolor/.*/apps/"; dpkg -L meem-editor | grep -cE "/mimetypes/text-x-meem"; dpkg -L meem-editor | grep -c "/mime/packages/meem-editor.xml"' | tr '\n' ' ')(تطبيق، نوع .م، تعريف MIME)"
+  say "mime-db: $(podman exec mce-distro-run sh -c 'grep -h "\*\.م" /usr/share/mime/globs2; [ -f /usr/share/mime/text/x-meem.xml ] && echo "text/x-meem.xml موجود"; grep -c text-x-meem /usr/share/icons/hicolor/icon-theme.cache 2>/dev/null || echo "لا icon-theme.cache"' 2>&1 | tr '\n' ' ')"
+  podman cp mce-distro-run:/usr/share/icons/hicolor/48x48/mimetypes/text-x-meem.png "$W/shots/v1c-mime-icon-48.png" 2>/dev/null
+  podman cp mce-distro-run:/usr/share/icons/hicolor/128x128/apps/meem-editor.png "$W/shots/v1d-app-icon-128.png" 2>/dev/null
+else
+  say "appimage-icon: $(podman exec mce-distro-run sh -c 'for f in /tmp/.mount_*/meem-editor.png /tmp/.mount_*/.DirIcon; do [ -e "$f" ] && md5sum -b "$f" | cut -c1-12; done' 2>&1 | tr '\n' ' ')(md5 لـ meem-editor.png و.DirIcon)"
+fi
 say "meem-in-package: $(podman exec mce-distro-run sh -c 'for m in /usr/lib/meem-editor/meem/meem /tmp/.mount_*/usr/lib/meem-editor/meem/meem; do [ -x "$m" ] && exec "$m" --version; done; echo غير موجود' 2>&1 | head -1)"
 
 # مثال الأخطاء ثم التعداد بزر التشغيل (الشجرة مرتّبة: اخطاء_جرب_والا، تعداد، كتابة)
@@ -123,6 +133,12 @@ if [ -x "$W/proj/تعداد" ]; then
 else
   say "built-run: لم يُبنَ الملف"
 fi
+
+# نافذة «فتح مجلد» (GTK): تعرض أيقونة كل ملف بنوعه، فملفات .م بأيقونة text-x-meem إن عرفها النظام. لقطة الشاشة كلها
+# (النافذة منفصلة عن نافذة المحرر)
+xi click 1025 22; sleep 4
+import -window root "$W/shots/v9-file-dialog.png" 2>/dev/null
+xi key Escape; sleep 2
 
 xw close >/dev/null; sleep 4
 say "folders: $(cd "$W/home" && find .config .local/share .cache -maxdepth 1 -mindepth 1 2>/dev/null | sort | tr '\n' ' ')"
