@@ -3,6 +3,7 @@
 
 mod compiler;
 mod crashlog;
+mod recovery;
 mod debug_input;
 mod files;
 mod language;
@@ -230,6 +231,10 @@ fn main() {
             crashlog::crash_log_tail,
             crashlog::open_log_dir,
             crashlog::debug_crash,
+            recovery::recovery_save,
+            recovery::recovery_drop,
+            recovery::recovery_list,
+            recovery::recovery_read,
             set_dirty,
             confirm_close,
             e2e_report,
@@ -241,6 +246,8 @@ fn main() {
         if let RunEvent::Exit = event {
             // لا نترك صدفة ولا برنامجاً يتيماً بعد إغلاق المحرر
             app_handle.state::<AppState>().terminals.kill_all();
+            // إغلاق سليم: لا حاجة لنسخ الاستعادة (ما لم يُحفظ تخلّى عنه المستخدم بنفسه في نافذة الإغلاق)
+            recovery::clear_on_exit(app_handle);
             crashlog::finish();
         }
     });

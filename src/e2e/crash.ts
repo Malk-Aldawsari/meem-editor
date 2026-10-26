@@ -1,15 +1,117 @@
 // التقاط الأعطال (tests/e2e/run.sh --crash): مرحلتان على الإعدادات والبيانات نفسها.
 //   crash1: عطل مقصود في خيط (يُكتب في السجل والمحرر يبقى)، وخطأ في الواجهة (يُكتب في السجل)، ثم إنهاء العملية فجأة.
 //   crash2: البدء التالي يعرض «أُغلق المحرر على نحو غير متوقع» بزرّي فتح مجلد السجل ونسخ مساره، والسجل فيه ما سبق.
+// واستعادة ما لم يُحفظ: crash1 يعدّل ثلاثة ملفات (في مجلد بمسار عربي، وكبير نحو 5 م.ب، وآخر يحذفه run.sh بين
+// المرحلتين) ولا يحفظها، فتُنسخ عند فقدان التركيز وبالمؤقت الدوري؛ crash2 يعرض «استعادة العمل غير المحفوظ؟» لكل منها.
 import { invoke } from "@tauri-apps/api/core";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { check, q, report, shot, sleep, waitFor } from "./terminal";
+import { editorText, hooks, openFile, setEditorText } from "./scenario";
+import type { RecoveryEntry } from "../types";
 
 const DATA = import.meta.env.VITE_E2E_DATA as string;
 const tail = () => invoke<string[]>("crash_log_tail", { lines: 80 }).then((l) => l.join("\n"));
 const openLog = () => invoke<{ content: string }>("read_file", { name: ".open-log" }).then((f) => f.content, () => "");
 
 type Step = [name: string, body: () => Promise<string | void>];
+
+export const ARABIC = "مجلد عربي/فرعي/ملف تجربة.م";
+export const LARGE = "كبير.م";
+export const DELETED = "سيُحذف.م";
+const ARABIC_TEXT = "# نسخة الاستعادة\nاطبع(\"مستعاد\")\n";
+const MARK = "# تعديل لم يُحفظ\n";
+const copies = () => invoke<RecoveryEntry[]>("recovery_list");
+const copyNames = async () => (await copies()).map((c) => c.name);
+async function waitCopies(what: string, probe: (names: string[]) => boolean, timeoutMs: number) {
+  const start = Date.now();
+  for (;;) {
+    const names = await copyNames();
+    if (probe(names)) return Date.now() - start;
+    if (Date.now() - start > timeoutMs) throw new Error(`انتهت مهلة انتظار: ${what} (النسخ: ${names.join("، ") || "لا شيء"})`);
+    await sleep(200);
+  }
+}
+/** يُدرج نصاً في أول المحرر (لا يُستبدل الملف الكبير كله). */
+function insertAtStart(text: string) {
+  hooks().view()!.dispatch({ changes: { from: 0, insert: text } });
+}
+
+const RECOVERY1: Step[] = [
+  ["استعادة 1: ملفان معدّلان غير محفوظين يُنسخان عند فقدان النافذة التركيز (مسار عربي متداخل، وملف سيُحذف)", async () => {
+    check((await copyNames()).length === 0, "نسخ قبل أي تعديل");
+    await openFile(ARABIC);
+    await setEditorText(ARABIC_TEXT);
+    await openFile(DELETED);
+    insertAtStart(MARK);
+    await sleep(100);
+    window.dispatchEvent(new Event("blur"));
+    const took = await waitCopies("نسخ عند فقدان التركيز", (n) => n.includes(ARABIC) && n.includes(DELETED), 3000);
+    return `بعد ${took} مللي ثانية`;
+  }],
+  ["استعادة 2: الملف الكبير يُنسخ بالمؤقت الدوري (نحو 10 ثوانٍ) كاملاً", async () => {
+    await openFile(LARGE);
+    const size = editorText().length;
+    check(size > 2_500_000, `حجم الملف الكبير ${size}`);
+    insertAtStart(MARK);
+    const took = await waitCopies("نسخ دوري", (n) => n.includes(LARGE), 13000);
+    const entry = (await copies()).find((c) => c.name === LARGE)!;
+    check(entry.bytes === new TextEncoder().encode(editorText()).length, `حجم النسخة ${entry.bytes}`);
+    return `بعد ${(took / 1000).toFixed(1)} ث، ${(entry.bytes / 1024 / 1024).toFixed(1)} م.ب`;
+  }],
+  ["استعادة 3: الحفظ يحذف نسخة الملف", async () => {
+    await openFile("ا.م");
+    insertAtStart(MARK);
+    await sleep(100);
+    window.dispatchEvent(new Event("blur"));
+    await waitCopies("نسخة ا.م", (n) => n.includes("ا.م"), 3000);
+    q("save")!.click();
+    await waitCopies("حذف نسخة ا.م بعد الحفظ", (n) => !n.includes("ا.م"), 3000);
+    check((await copyNames()).length === 3, `النسخ الباقية: ${(await copyNames()).join("، ")}`);
+  }],
+];
+
+const RECOVERY2: Step[] = [
+  ["استعادة 4: «استعادة العمل غير المحفوظ؟» لكل ملف، والمحتوى يعود غير محفوظ (والقرص لم يُمسّ)", async () => {
+    const restored: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const modal = await waitFor("نافذة الاستعادة", () => q("recovery-modal"), 8000);
+      check(modal.textContent!.includes("استعادة العمل غير المحفوظ؟"), modal.textContent!);
+      const name = q("recovery-name")!.textContent!;
+      if (name === DELETED) check(modal.textContent!.includes("لم يعد في المشروع"), "تنبيه الملف المحذوف");
+      if (i === 0) await shot("c2-recovery-dialog");
+      q("recovery-restore")!.click();
+      await waitFor(`تبويب ${name}`, () => q(`tab-${name}`), 15000);
+      restored.push(name);
+    }
+    check(!q("recovery-modal"), "نافذة رابعة");
+    check([ARABIC, LARGE, DELETED].every((n) => restored.includes(n)), `المستعاد: ${restored.join("، ")}`);
+    const disk = async (name: string) => (await invoke<{ content: string }>("read_file", { name })).content;
+    await openFile(ARABIC);
+    check(editorText() === ARABIC_TEXT, `محتوى ${ARABIC}: ${editorText().slice(0, 80)}`);
+    check((await disk(ARABIC)) !== ARABIC_TEXT, "الاستعادة حفظت الملف");
+    await openFile(LARGE);
+    check(editorText().startsWith(MARK) && editorText().length > 2_500_000, `الملف الكبير: ${editorText().length}`);
+    q(`tab-${DELETED}`)!.click();
+    await waitFor(`عرض ${DELETED}`, () => editorText().startsWith(MARK), 5000);
+    check(q("save") instanceof HTMLButtonElement && !(q("save") as HTMLButtonElement).disabled, "الملف المستعاد غير محفوظ");
+    return restored.join("، ");
+  }],
+  ["استعادة 5: الحفظ والتخلي يحذفان النسخ، والإغلاق السليم يفرّغ المجلد", async () => {
+    // المحذوف يُحفظ (يُعاد إنشاؤه)، والآخران يُغلقان دون حفظ
+    q("save")!.click();
+    await waitCopies(`حذف نسخة ${DELETED}`, (n) => !n.includes(DELETED), 4000);
+    check((await invoke<{ content: string }>("read_file", { name: DELETED })).content.startsWith(MARK), "لم يُعَد إنشاء الملف");
+    for (const name of [ARABIC, LARGE]) {
+      q(`tab-close-${name}`)!.click();
+      (await waitFor("نافذة إغلاق التبويب", () => q("close-tab-discard"), 4000)).click();
+      await waitFor(`إغلاق ${name}`, () => !q(`tab-${name}`), 4000);
+    }
+    await waitCopies("حذف النسخ بعد التخلي", (n) => n.length === 0, 4000);
+    // نسخة لا يحذفها إلا الإغلاق السليم (يتحقق منها run.sh بعد خروج المحرر)
+    await invoke("recovery_save", { name: "ا.م", content: "نسخة يحذفها الإغلاق السليم" });
+    check((await copyNames()).includes("ا.م"), "نسخة الإغلاق");
+  }],
+];
 
 async function run(steps: Step[]) {
   for (const [name, body] of steps) {
@@ -34,6 +136,7 @@ export async function crashPhase1(extra: Step[] = []) {
       check(q("open-folder") !== null, "المحرر لم يبقَ");
       return "السجل فيه panic الخيط وخطأ الواجهة";
     }],
+    ...RECOVERY1,
     ...extra,
   ]);
   await report("NOTE المرحلة 1: إنهاء العملية فجأة الآن (abort)");
@@ -64,6 +167,7 @@ export async function crashPhase2(extra: Step[] = []) {
       // والإغلاق السليم الآن يُنهي العلامة: بدء ثالث لن يعرض النافذة (يتحقق منه اختبار Rust)
       return dir;
     }],
+    ...RECOVERY2,
     ...extra,
   ]);
   await report("DONE-NOMEEM");

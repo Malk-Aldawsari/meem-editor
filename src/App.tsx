@@ -10,7 +10,7 @@ import { TabsState, closeTab, isWithin, openTab, parentOf, remapPath } from "./e
 import { StatusBar } from "./components/StatusBar";
 import { Modal } from "./components/Modal";
 import {
-  About, CompilerOption, Doc, EnvInfo, FileEntry, FixResult, LoadedFile, ProjectState, RunOptions, RunStatus, SOURCE_EXT, SaveResult, Settings,
+  About, CompilerOption, Doc, EnvInfo, FileEntry, FixResult, LoadedFile, ProjectState, RecoveryEntry, RunOptions, RunStatus, SOURCE_EXT, SaveResult, Settings,
   isDirty,
 } from "./types";
 import { EMPTY_LANGUAGE, LanguageInfo, LanguageTables, buildTables } from "./language/info";
@@ -58,6 +58,9 @@ export default function App() {
   const [env, setEnv] = useState<EnvInfo | null>(null);
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [docs, setDocs] = useState<Record<string, Doc>>({});
+  /** نسخ استعادة من تشغيل سابق تنتظر قرار المستخدم (واحدة تلو أخرى)، وآخر محتوى نُسخ لكل ملف في هذا التشغيل. */
+  const [recovery, setRecovery] = useState<RecoveryEntry[]>([]);
+  const recoverySent = useRef(new Map<string, string>());
   const [active, setActive] = useState<string | null>(null);
   /** تبويبات الملفات المفتوحة بترتيبها، وتبويب المعاينة منها (نقرة واحدة في الشجرة). */
   const [tabs, setTabs] = useState<TabsState>(NO_TABS);
@@ -187,6 +190,8 @@ export default function App() {
   }, []);
 
   const loadProject = useCallback(async (next: Settings) => {
+    recoverySent.current.clear();
+    setRecovery([]);
     setSettings(next);
     setTermHeight(next.terminal_height || TERMINAL_HEIGHT);
     setTermHidden(Boolean(next.terminal_hidden));
@@ -205,6 +210,8 @@ export default function App() {
     setProblems(null);
     setMainFile((next.project_dir && next.projects?.[next.project_dir]?.main_file) || null);
     contextOf.current.clear();
+    // نسخ استعادة لهذا المشروع لا تبقى بعد إغلاق سليم: وجودها يعني أن تشغيلاً سابقاً انتهى قبل حفظ ما فيها
+    if (next.project_dir) invoke<RecoveryEntry[]>("recovery_list").then(setRecovery).catch(() => undefined);
   }, [refreshFiles, refreshEnv]);
 
   const openProjectDir = useCallback(async (dir: string) => {
@@ -653,6 +660,73 @@ export default function App() {
   useEffect(() => {
     invoke("set_dirty", { dirty: anyDirty }).catch(() => {});
   }, [anyDirty]);
+
+  // استعادة ما لم يُحفظ: كل ملف معدّل غير محفوظ يُنسخ إلى مجلد الاستعادة كل 10 ثوانٍ وعند فقدان النافذة التركيز
+  // (إن تغيّر منذ آخر نسخة)، ونسخته تُحذف حين يُحفظ أو يُتخلّى عنه أو يُغلق تبويبه
+  const dropCleanCopies = useCallback(() => {
+    const sent = recoverySent.current;
+    for (const name of [...sent.keys()]) {
+      const doc = docsRef.current[name];
+      if (doc && isDirty(doc)) continue;
+      sent.delete(name);
+      invoke("recovery_drop", { name }).catch(() => undefined);
+    }
+  }, []);
+  const copyUnsaved = useCallback(() => {
+    const sent = recoverySent.current;
+    for (const doc of Object.values(docsRef.current)) {
+      if (!isDirty(doc) || sent.get(doc.name) === doc.content) continue;
+      const { name, content } = doc;
+      sent.set(name, content);
+      invoke("recovery_save", { name, content }).catch(() => { if (sent.get(name) === content) sent.delete(name); });
+    }
+    dropCleanCopies();
+  }, [dropCleanCopies]);
+  useEffect(dropCleanCopies, [docs, dropCleanCopies]);
+  useEffect(() => {
+    const timer = window.setInterval(copyUnsaved, 10_000);
+    const onHidden = () => { if (document.visibilityState === "hidden") copyUnsaved(); };
+    window.addEventListener("blur", copyUnsaved);
+    document.addEventListener("visibilitychange", onHidden);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("blur", copyUnsaved);
+      document.removeEventListener("visibilitychange", onHidden);
+    };
+  }, [copyUnsaved]);
+
+  /** يفتح نسخة الاستعادة في تبويبها معدّلةً غير محفوظة: المحفوظ ما على القرص (أو لا شيء إن حُذف الملف). */
+  const restoreCopy = async (entry: RecoveryEntry) => {
+    setRecovery((queue) => queue.slice(1));
+    const { name } = entry;
+    try {
+      const content = await invoke<string>("recovery_read", { name });
+      const open = docsRef.current[name];
+      if (open) {
+        editorStates.current.delete(name);
+        updateDoc(name, { content, revision: open.revision + 1 });
+        docsRef.current = { ...docsRef.current, [name]: { ...open, content, revision: open.revision + 1 } };
+      } else {
+        const disk = entry.exists ? await invoke<LoadedFile>("read_file", { name }).catch(() => null) : null;
+        const input = disk?.input ?? "";
+        const doc: Doc = {
+          name, content, saved: disk?.content ?? "", stamp: disk?.stamp ?? null, replaceExisting: false,
+          input, savedInput: input, revision: 0, missing: !disk,
+        };
+        docsRef.current = { ...docsRef.current, [name]: doc };
+        setDocs((prev) => ({ ...prev, [name]: doc }));
+      }
+      // النسخة تبقى حتى يُحفظ الملف (أو يُتخلّى عنه)
+      recoverySent.current.set(name, content);
+      await selectFile(name);
+    } catch (err) {
+      fail(err);
+    }
+  };
+  const ignoreCopy = (entry: RecoveryEntry) => {
+    setRecovery((queue) => queue.slice(1));
+    invoke("recovery_drop", { name: entry.name }).catch(() => undefined);
+  };
 
   // الفحص أثناء الكتابة: بعد توقف ثانية يُفحص محتوى المحرر (دون حفظ ولا تنفيذ) وتُحدَّث العلامات
   const extension = tables.info.file_extension ?? SOURCE_EXT;
@@ -1162,6 +1236,26 @@ export default function App() {
         </Modal>
       )}
 
+      {!modal && recovery.length > 0 && (
+        <Modal
+          title="استعادة العمل غير المحفوظ؟"
+          testId="recovery-modal"
+          onCancel={() => ignoreCopy(recovery[0])}
+          actions={[
+            { label: "استعادة", kind: "primary", testId: "recovery-restore", onClick: () => void restoreCopy(recovery[0]) },
+            { label: "تجاهل", kind: "danger", testId: "recovery-ignore", onClick: () => ignoreCopy(recovery[0]) },
+          ]}
+        >
+          <p>
+            في «<bdi data-testid="recovery-name">{recovery[0].name}</bdi>» تعديلات لم تُحفظ قبل أن ينتهي التشغيل السابق،
+            نُسخت <bdi dir="ltr">{recovery[0].saved_at_text.replace("T", " ").replace("Z", " UTC")}</bdi>
+            {" "}({formatBytes(recovery[0].bytes)}).
+          </p>
+          {!recovery[0].exists && <p>الملف لم يعد في المشروع؛ الاستعادة تفتحه بالمحتوى المنسوخ، والحفظ يعيد إنشاءه.</p>}
+          <p>الاستعادة تفتح الملف بهذه التعديلات دون حفظها. التجاهل يحذف النسخة.{recovery.length > 1 ? ` (ملفات أخرى بعده: ${recovery.length - 1})` : ""}</p>
+        </Modal>
+      )}
+
       {modal?.type === "close" && (
         <Modal
           title="تعديلات غير محفوظة"
@@ -1629,4 +1723,11 @@ function BuildModal({ target, extension, onBuild, onCancel }: {
       )}
     </Modal>
   );
+}
+
+/** حجم بالبايت بوحدة مقروءة (بايت، ك.ب، م.ب). */
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} بايت`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} ك.ب`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} م.ب`;
 }

@@ -32,7 +32,7 @@ interface Hooks {
   problems: () => { name: string; items: Problem[] } | null;
 }
 
-const hooks = () => (window as unknown as { __mce: Hooks }).__mce;
+export const hooks = () => (window as unknown as { __mce: Hooks }).__mce;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const report = (line: string) => invoke("e2e_report", { line });
 const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
@@ -67,20 +67,20 @@ async function typeInto(id: string, text: string) {
 
 
 /** يستبدل نص المحرر بمعاملة مستخدم عادية (تدخل سجل التراجع وتُطلق onChange). */
-async function setEditorText(text: string) {
+export async function setEditorText(text: string) {
   const view = await waitFor("المحرر", () => hooks().view());
   view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
   await sleep(80);
 }
 
-const editorText = () => hooks().view()?.state.doc.toString() ?? "";
+export const editorText = () => hooks().view()?.state.doc.toString() ?? "";
 const terminal = () => screenText();
 const infoText = () => q("info")?.textContent ?? "";
 const statusKind = () => q("run-status")?.getAttribute("data-kind") ?? "";
 const headerText = () => q("header-file")?.textContent ?? "";
 
 /** يفتح ملفاً من الشجرة بنقر مزدوج على صفه (تبويب دائم)، بعد كشفه (فتح مجلداته والتمرير إليه). */
-async function openFile(name: string) {
+export async function openFile(name: string) {
   await hooks().explorer()!.reveal(name);
   const row = await waitFor(`صف ${name} في الشجرة`, () => q(`file-${name}`));
   row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));

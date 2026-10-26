@@ -101,10 +101,21 @@ launch() {   # launch وضع مهلة
 }
 if [ "$MODE" = crash ]; then
   # المرحلة 1: عمل غير محفوظ ثم عطل مقصود ينهي العملية؛ المرحلة 2: البدء التالي يكتشفه (الإعدادات والبيانات نفسها)
+  # ملفات الاستعادة (src/e2e/crash.ts): مسار عربي متداخل، وملف كبير (نحو 5 م.ب)، وملف يُحذف بين المرحلتين
+  mkdir -p "$W/proj/مجلد عربي/فرعي" && printf 'اطبع("قبل")\n' > "$W/proj/مجلد عربي/فرعي/ملف تجربة.م"
+  yes 'س = 1 # سطر من ملف كبير لاختبار الاستعادة' | head -n 70000 > "$W/proj/كبير.م"
+  printf 'اطبع("سيُحذف")\n' > "$W/proj/سيُحذف.م"
   export MEEM_ALLOW_TEST_CRASH=1
   launch crash1 400
+  rm -f "$W/proj/سيُحذف.م"
   launch crash2 400
   unset MEEM_ALLOW_TEST_CRASH
+  # الإغلاق السليم في آخر المرحلة 2 يفرّغ مجلد الاستعادة (وفيه نسخة تركها الاختبار عمداً)
+  if [ -d "$W/data/recovery" ] && [ -z "$(ls -A "$W/data/recovery")" ] && grep -q "إغلاق سليم" "$W/data/logs/meem-editor.log"; then
+    echo "PASS استعادة 6: الإغلاق السليم فرّغ مجلد الاستعادة" >> "$W/e2e.log"
+  else
+    echo "FAIL استعادة 6: مجلد الاستعادة بعد الإغلاق السليم: $(ls -A "$W/data/recovery" 2>&1 | tr '\n' ' ')" >> "$W/e2e.log"
+  fi
 else
   launch "$MODE" 1300
 fi

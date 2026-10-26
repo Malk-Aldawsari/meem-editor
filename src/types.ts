@@ -25,6 +25,15 @@ export interface Doc {
   missing?: boolean;
 }
 
+/** نسخة استعادة لملف لم يُحفظ (من تشغيل انتهى على نحو غير متوقع)، بلا محتواها. */
+export interface RecoveryEntry {
+  name: string;
+  saved_at_text: string;
+  bytes: number;
+  /** الملف ما زال على القرص. */
+  exists: boolean;
+}
+
 /** ما يُحفظ لكل مشروع في إعدادات المحرر. */
 export interface ProjectState {
   /** الملف الرئيسي للبرنامج: ما يشغّله زر التشغيل ولو كان المعروض ملفاً آخر. */
