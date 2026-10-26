@@ -455,6 +455,8 @@ select.field-input {
 .problem-id code { font-size: 11px; color: #9cdcfe; border: 1px solid #3c5a73; border-radius: 3px; padding: 0 4px; line-height: 15px; }
 .problem-copy { background: none; border: none; color: #9a9a9a; cursor: pointer; font-size: 12px; padding: 0 2px; line-height: 15px; }
 .problem-copy:hover { color: #fff; }
+.problem-help { background: none; border: 1px solid #3c5a73; border-radius: 3px; color: #9cdcfe; cursor: pointer; font-size: 11px; padding: 0 5px; line-height: 15px; margin-inline-start: 2px; }
+.problem-help:hover { color: #fff; border-color: #9cdcfe; }
 /* حدّ أخطاء الواجهة: بدل نافذة فارغة */
 .crash-screen { padding: 40px; color: #ddd; background: #1e1e1e; height: 100vh; box-sizing: border-box; }
 .crash-screen h2 { margin-top: 0; }

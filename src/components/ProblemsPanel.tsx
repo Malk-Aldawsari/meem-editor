@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { PROBLEMS_SHOWN, Problem, RELATED_LABEL, groupProblems, oneLine, splitSourceLine } from "../language/problems";
+import { invoke } from "@tauri-apps/api/core";
+import { PROBLEMS_SHOWN, Problem, RELATED_LABEL, errorPageUrl, groupProblems, oneLine, splitSourceLine } from "../language/problems";
 
 interface ProblemsPanelProps {
   problems: Problem[];
@@ -134,11 +135,12 @@ function Details({ group, onOpen }: { group: ProblemGroup; onOpen: ProblemsPanel
 }
 
 /**
- * معرّف الرسالة الثابت من المجمّع (E0138)، وزر ينسخه: به يُبحث عن الرسالة في فهرس أخطاء الكتاب المرجعي، ولا يتغير
- * بتحسين نصها. (لا رابط إلى الموقع بعد.)
+ * معرّف الرسالة الثابت من المجمّع (E0138)، وزر ينسخه، وزر «شرح» يفتح صفحتها في فهرس الأخطاء على meemlang.org في
+ * المتصفح الافتراضي (بنقر المستخدم وحده؛ والأمر في Rust لا يفتح غير هذا النطاق). لا يتغير المعرّف بتحسين نص الرسالة.
  */
 function MessageId({ id }: { id: string }) {
   const [copied, setCopied] = useState(false);
+  const url = errorPageUrl(id);
   return (
     <span className="problem-id" onClick={(e) => e.stopPropagation()}>
       <code dir="ltr" data-testid="problem-id" title="معرّف الرسالة الثابت: لا يتغير بتحسين نصها">{id}</code>
@@ -146,6 +148,12 @@ function MessageId({ id }: { id: string }) {
         className="problem-copy" title={`نسخ المعرّف ${id}`} data-testid="problem-copy-id"
         onClick={() => void writeText(id).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200); }).catch(() => undefined)}
       >{copied ? "✓" : "⧉"}</button>
+      {url && (
+        <button
+          className="problem-help" title={`صفحة ${id} في فهرس الأخطاء (meemlang.org، في المتصفح)`} data-testid="problem-help"
+          onClick={() => void invoke("open_site_url", { url }).catch(() => undefined)}
+        >شرح</button>
+      )}
     </span>
   );
 }

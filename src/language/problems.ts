@@ -163,3 +163,12 @@ export function splitSourceLine(source: string, column: number, length: number):
   const to = Math.max(from, Math.min(chars.length, from + Math.max(1, length)));
   return [chars.slice(0, from).join(""), chars.slice(from, to).join(""), chars.slice(to).join("")];
 }
+
+/**
+ * صفحة الرسالة في فهرس الأخطاء على موقع اللغة (مرساتها المعرّف نفسه: ‎<h3 id="E0138">‎ في
+ * ‎src/components/ErrorCatalog.astro‎ في مستودع الموقع). null لما ليس معرّفاً بالصيغة E و4 أرقام.
+ */
+export const ERROR_CATALOG_URL = "https://meemlang.org/docs/errors/catalog/";
+export function errorPageUrl(id: string | null | undefined): string | null {
+  return id && /^E\d{4}$/.test(id) ? `${ERROR_CATALOG_URL}#${id}` : null;
+}

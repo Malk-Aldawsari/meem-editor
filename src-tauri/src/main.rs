@@ -3,6 +3,7 @@
 
 mod compiler;
 mod crashlog;
+mod links;
 mod recovery;
 mod debug_input;
 mod files;
@@ -235,6 +236,7 @@ fn main() {
             recovery::recovery_drop,
             recovery::recovery_list,
             recovery::recovery_read,
+            links::open_site_url,
             set_dirty,
             confirm_close,
             e2e_report,

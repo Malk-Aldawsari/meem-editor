@@ -51,3 +51,9 @@ test("صيغ النص منذ 0.8.0: \\r و\\xHH و\\uHHHH تُلوَّن صيغ�
   // والمجمّع يقبل البرنامج نفسه
   assert.equal(check('س = "ا\\x41\\u0628\\r\\q"\nر = \'\\x41\'\nاطبع(س, ر)\n').summary.errors, 0);
 });
+
+test("رابط المعرّف: صفحة الرسالة في فهرس الأخطاء على meemlang.org، ولا رابط لغير المعرّف", async () => {
+  const { errorPageUrl } = await import("../src/language/problems");
+  assert.equal(errorPageUrl("E0138"), "https://meemlang.org/docs/errors/catalog/#E0138");
+  for (const bad of [null, undefined, "", "E138", "E01380", "e0138", "E0138#x", "../E0138"]) assert.equal(errorPageUrl(bad), null, String(bad));
+});

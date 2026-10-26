@@ -798,12 +798,26 @@ const stdlibTests: Test[] = [
     await waitFor("علامة النسخ", () => row.querySelector('[data-testid="problem-copy-id"]')?.textContent === "✓", 3000);
     const copied = await readClipboard();
     check(copied === id, `الحافظة: ${JSON.stringify(copied)} والمعرّف ${id}`);
+    // «شرح»: صفحة المعرّف في فهرس الأخطاء تُطلب من المتصفح الافتراضي (هنا ملف MCE_OPEN_LOG بدل المتصفح)
+    const opened = () => invoke<{ content: string }>("read_file", { name: ".open-log" }).then((f) => f.content, () => "");
+    const before = await opened();
+    row.querySelector<HTMLElement>('[data-testid="problem-help"]')!.click();
+    const want = `url https://meemlang.org/docs/errors/catalog/#${id}`;
+    let got = "";
+    for (let i = 0; i < 30 && !(got = await opened()).trim().endsWith(want); i++) await sleep(100);
+    check(got.trim().endsWith(want), `ما طُلب فتحه: ${JSON.stringify(got.slice(before.length))}`);
+    // وغير meemlang.org يُرفض في Rust ولا يُفتح
+    for (const bad of ["https://evil.example/", "http://meemlang.org/", "https://meemlang.org.evil.example/", "file:///etc/passwd"]) {
+      const err = await invoke("open_site_url", { url: bad }).then(() => "", (e) => String(e));
+      check(err.includes("لا يفتح المحرر إلا روابط"), `${bad}: ${err || "فُتح"}`);
+    }
+    check((await opened()).trim().endsWith(want), `فُتح رابط مرفوض: ${await opened()}`);
     check(!document.querySelector('[data-testid="problems-deprecated"]') && !document.body.textContent!.includes("صيغة مهجورة"), "واجهة المهجور ما زالت");
     await shot("s1-message-id");
     await click("problems");
     await setEditorText(original);
     await waitProblems(0, 0, 15000);
-    return `${id} نُسخ إلى الحافظة`;
+    return `${id} نُسخ إلى الحافظة، و«شرح» طلب ${want.slice(4)}`;
   }],
 
   ["مدخل ليس UTF-8 (0.6.0): نصف زوج بديل في المحرر لا يُسقط المحرر، والفحص يعمل بعده", async () => {
