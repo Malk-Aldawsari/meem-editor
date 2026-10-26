@@ -34,6 +34,11 @@ shot() {
 }
 
 setxkbmap -display "$DISPLAY" us
+# أول حاوية من صورة جديدة بـ --userns=keep-id يهيّئ لها podman طبقات الصورة مرة واحدة (4–10 ث بحسب حجمها؛ قيس في
+# 2026-10-26: 4.75 ث ثم 0.65 ث). هذا من بيئة الاختبار لا من المحرر، فيُقاس وحده قبل زمن ظهور النافذة.
+t0=$(date +%s.%N)
+podman run --rm --read-only --userns=keep-id --network=host "${IMAGE:?}" true >/dev/null 2>&1
+say "container-first-use: $(echo "$(date +%s.%N) - $t0" | bc | xargs printf '%.2f') s (podman، لا المحرر)"
 # أول تشغيل بمجلد منزل فارغ تماماً: ما الذي ينشئه المحرر بنفسه (الإعدادات والبيانات)؟
 t0=$(date +%s.%N)
 (CLEAN="$W" "$HERE/run-distro.sh" > "$W/app-fresh.log" 2>&1 &)
