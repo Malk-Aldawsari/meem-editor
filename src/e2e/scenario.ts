@@ -8,6 +8,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { readText as readClipboard } from "@tauri-apps/plugin-clipboard-manager";
 import type { Settings } from "../types";
+import { SHORTCUTS } from "../shortcuts";
 import { undo } from "@codemirror/commands";
 import { acceptCompletion, completionStatus, currentCompletions, setSelectedCompletion, startCompletion } from "@codemirror/autocomplete";
 import { ensureSyntaxTree } from "@codemirror/language";
@@ -227,6 +228,28 @@ async function typeText(text: string) {
     await sleep(15);
   }
   await sleep(60);
+}
+
+// ------------------------------------------------------------ لاختبارات الاختصارات
+const SHORTCUT_SAMPLE = "س = 1\nص = س + 1\nاطبع(س، ص)\n";
+let shortcutOriginal = "";
+/** ضغطة مفتاح في المحرر (keymap في CodeMirror يقرأ key والمعدّلات). */
+async function editorKey(key: string, mods: KeyboardEventInit = {}) {
+  hooks().view()!.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...mods }));
+  await sleep(80);
+}
+/** ضغطة مفتاح في حقل من لوحة البحث. */
+async function fieldKey(field: HTMLElement, key: string, mods: KeyboardEventInit = {}) {
+  // لوحة البحث تعرف Enter بـ keyCode (13)
+  const keyCode = key === "Enter" ? 13 : key === "Escape" ? 27 : 0;
+  field.dispatchEvent(new KeyboardEvent("keydown", { key, keyCode, which: keyCode, bubbles: true, cancelable: true, ...mods }));
+  await sleep(80);
+}
+/** يكتب في حقل من لوحة البحث (تقرأه اللوحة عند change وkeyup). */
+function setSearchField(field: HTMLInputElement, text: string) {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, text);
+  field.dispatchEvent(new Event("change", { bubbles: true }));
+  field.dispatchEvent(new KeyboardEvent("keyup", { key: "x", bubbles: true }));
 }
 
 function cursorToEnd() {
@@ -818,6 +841,111 @@ const stdlibTests: Test[] = [
     await setEditorText(original);
     await waitProblems(0, 0, 15000);
     return `${id} نُسخ إلى الحافظة، و«شرح» طلب ${want.slice(4)}`;
+  }],
+
+  // ------------------------------------------------------------ البحث والاستبدال والاختصارات
+
+  ["اختصارات 1: Ctrl+F لوحة بحث بعبارات عربية، وEnter ينتقل بين المطابقات، وEscape يغلقها", async () => {
+    await openFile("ا.م");
+    shortcutOriginal = editorText();
+    await setEditorText(SHORTCUT_SAMPLE);
+    const view = hooks().view()!;
+    // المؤشر بعد المطابقة الأولى: Enter ينتقل إلى الثانية ثم الثالثة، وShift+Enter يعود
+    view.dispatch({ selection: { anchor: SHORTCUT_SAMPLE.indexOf("س") + 1 } });
+    view.focus();
+    await editorKey("f", { ctrlKey: true });
+    const panel = await waitFor("لوحة البحث", () => document.querySelector<HTMLElement>(".cm-search"), 3000);
+    const field = panel.querySelector<HTMLInputElement>("input[main-field]")!;
+    check(document.activeElement === field, "المؤشر ليس في حقل البحث");
+    check(field.placeholder === "بحث" && panel.querySelector<HTMLInputElement>("input[name=replace]")!.placeholder === "استبدال", "عبارات الحقول");
+    for (const label of ["التالي", "السابق", "الكل", "استبدل الكل", "مطابقة الحالة", "تعبير نمطي", "كلمة كاملة"]) {
+      check(panel.textContent!.includes(label), `«${label}» ليس في اللوحة: ${panel.textContent}`);
+    }
+    await shot("k1-search-panel");
+    setSearchField(field, "س");
+    const first = SHORTCUT_SAMPLE.indexOf("س");
+    const second = SHORTCUT_SAMPLE.indexOf("س", first + 1);
+    const third = SHORTCUT_SAMPLE.indexOf("س", second + 1);
+    await fieldKey(field, "Enter");
+    check(view.state.selection.main.from === second, `Enter: ${view.state.selection.main.from} لا ${second}`);
+    await fieldKey(field, "Enter");
+    check(view.state.selection.main.from === third, `Enter الثاني: ${view.state.selection.main.from} لا ${third}`);
+    await fieldKey(field, "Enter", { shiftKey: true });
+    check(view.state.selection.main.from === second, `Shift+Enter: ${view.state.selection.main.from} لا ${second}`);
+    await fieldKey(field, "Escape");
+    await waitFor("إغلاق لوحة البحث", () => !document.querySelector(".cm-search"), 3000);
+    return `«س»: ${second} ثم ${third} ثم ${second}`;
+  }],
+
+  ["اختصارات 2: Ctrl+H يفتح البحث والمؤشر في حقل الاستبدال، و«استبدل الكل»، وCtrl+Z وCtrl+Y", async () => {
+    const view = hooks().view()!;
+    view.focus();
+    await editorKey("h", { ctrlKey: true });
+    const panel = await waitFor("لوحة البحث", () => document.querySelector<HTMLElement>(".cm-search"), 3000);
+    const replace = panel.querySelector<HTMLInputElement>("input[name=replace]")!;
+    check(document.activeElement === replace, `المؤشر في ${(document.activeElement as HTMLInputElement)?.name ?? document.activeElement?.tagName}`);
+    setSearchField(panel.querySelector<HTMLInputElement>("input[main-field]")!, "س");
+    setSearchField(replace, "قيمة");
+    panel.querySelector<HTMLButtonElement>("button[name=replaceAll]")!.click();
+    await sleep(100);
+    const replaced = SHORTCUT_SAMPLE.split("س").join("قيمة");
+    check(editorText() === replaced, `بعد «استبدل الكل»: ${editorText()}`);
+    await fieldKey(replace, "Escape");
+    await waitFor("إغلاق لوحة البحث", () => !document.querySelector(".cm-search"), 3000);
+    view.focus();
+    await editorKey("z", { ctrlKey: true });
+    check(editorText() === SHORTCUT_SAMPLE, `Ctrl+Z: ${editorText()}`);
+    await editorKey("y", { ctrlKey: true });
+    check(editorText() === replaced, `Ctrl+Y: ${editorText()}`);
+    await editorKey("z", { ctrlKey: true });
+    check(editorText() === SHORTCUT_SAMPLE, "Ctrl+Z الثاني");
+    return `${SHORTCUT_SAMPLE.split("س").length - 1} استبدالات في تعديل واحد`;
+  }],
+
+  ["اختصارات 3: Ctrl+/ وCtrl+S وCtrl+` وCtrl+W، وF1 نافذة الاختصارات بكل ما فيها", async () => {
+    const view = hooks().view()!;
+    // Ctrl+/ يعلّق السطر الأول ثم يعيده
+    view.dispatch({ selection: { anchor: 0 } });
+    view.focus();
+    const line1 = () => view.state.doc.line(1).text;
+    const before = line1();
+    await editorKey("/", { ctrlKey: true });
+    check(line1() !== before && line1().includes(before), `بعد Ctrl+/: ${line1()}`);
+    await editorKey("/", { ctrlKey: true });
+    check(line1() === before, `بعد Ctrl+/ الثاني: ${line1()}`);
+    // Ctrl+S: المحتوى الأصلي يعود ويُحفظ
+    await setEditorText(shortcutOriginal);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", code: "KeyS", ctrlKey: true, bubbles: true, cancelable: true }));
+    for (let i = 0; i < 40 && (await diskContent("ا.م")) !== shortcutOriginal; i++) await sleep(100);
+    check((await diskContent("ا.م")) === shortcutOriginal, "Ctrl+S لم يحفظ");
+    await waitFor("لا تعديل غير محفوظ", () => (q("save") as HTMLButtonElement | null)?.disabled, 3000);
+    // Ctrl+`: الطرفية تُخفى ثم تُظهر
+    const hidden = () => q("terminal-panel")?.hidden ?? true;
+    const was = hidden();
+    const backquote = () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "`", code: "Backquote", ctrlKey: true, bubbles: true, cancelable: true }));
+    backquote();
+    await waitFor("تبديل الطرفية", () => hidden() !== was, 3000);
+    backquote();
+    await waitFor("إعادة الطرفية", () => hidden() === was, 3000);
+    // Ctrl+W يغلق التبويب (محفوظ: بلا سؤال)
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", code: "KeyW", ctrlKey: true, bubbles: true, cancelable: true }));
+    await waitFor("إغلاق التبويب", () => !q("tab-ا.م"), 3000);
+    check(!q("close-tab-modal"), "سؤال عند إغلاق ملف محفوظ");
+    // F1
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "F1", code: "F1", bubbles: true, cancelable: true }));
+    const modal = await waitFor("نافذة الاختصارات", () => q("shortcuts-modal"), 3000);
+    const rows = modal.querySelectorAll('[data-testid="shortcut"]').length;
+    const total = SHORTCUTS.reduce((n, g) => n + g.items.length, 0);
+    check(rows === total, `صفوف ${rows} من ${total}`);
+    for (const k of ["Ctrl+F", "Ctrl+H", "Ctrl+S", "Ctrl+W", "Ctrl+`", "Ctrl+/", "F1"]) check(modal.textContent!.includes(k), `${k} ليس في النافذة`);
+    await shot("k3-shortcuts");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await waitFor("إغلاق نافذة الاختصارات", () => !q("shortcuts-modal"), 3000);
+    q("shortcuts")!.click();
+    await waitFor("الزر يفتح النافذة", () => q("shortcuts-modal"), 3000);
+    q("shortcuts-close")!.click();
+    await waitFor("إغلاق", () => !q("shortcuts-modal"), 3000);
+    return `${total} اختصاراً في النافذة`;
   }],
 
   ["مدخل ليس UTF-8 (0.6.0): نصف زوج بديل في المحرر لا يُسقط المحرر، والفحص يعمل بعده", async () => {

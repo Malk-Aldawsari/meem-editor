@@ -3,6 +3,7 @@ import CodeMirror, { ReactCodeMirrorRef } from "@uiw/react-codemirror";
 import { vscodeDark } from "@uiw/codemirror-theme-vscode";
 import { historyField } from "@codemirror/commands";
 import { bidiIsolation } from "../language/bidi";
+import { searchSetup } from "./editorKeys";
 import { lintGutter, linter, setDiagnostics } from "@codemirror/lint";
 import { EditorView } from "@codemirror/view";
 import { LanguageTables } from "../language/info";
@@ -81,6 +82,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         // linter(null): حالة العلامات جزء ثابت من الإعداد، فلا تُمحى حين يعيد المكوّن تهيئة إضافاته
         linter(null),
         lintGutter(),
+        searchSetup(),
       ];
     }, [tables, services]);
 

@@ -460,3 +460,10 @@ select.field-input {
 /* حدّ أخطاء الواجهة: بدل نافذة فارغة */
 .crash-screen { padding: 40px; color: #ddd; background: #1e1e1e; height: 100vh; box-sizing: border-box; }
 .crash-screen h2 { margin-top: 0; }
+
+/* نافذة اختصارات لوحة المفاتيح */
+.shortcuts-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.shortcuts-table td { padding: 3px 6px; border-bottom: 1px solid #333; vertical-align: top; }
+.shortcuts-table td:first-child { white-space: nowrap; width: 1%; }
+.shortcuts-group { text-align: start; color: #9cdcfe; font-weight: 600; padding: 10px 6px 4px; }
+.shortcuts-table kbd { font-family: inherit; font-size: 12px; background: #2d2d2d; border: 1px solid #4a4a4a; border-radius: 3px; padding: 0 5px; }

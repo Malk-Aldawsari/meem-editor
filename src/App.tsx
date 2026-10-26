@@ -23,6 +23,7 @@ import { Notice } from "./components/Notice";
 import { DEFAULT_TERMINAL_FONT, DEFAULT_TERMINAL_FONT_SIZE, TerminalPanel, TerminalPanelHandle } from "./terminal/TerminalPanel";
 import { shellQuote } from "./terminal/keys";
 import { TERMINAL_HEIGHT, clampTerminalHeight } from "./terminal/layout";
+import { SHORTCUTS } from "./shortcuts";
 import "./styles/editor.css";
 
 const IDLE: RunStatus = { kind: "idle", label: "جاهز" };
@@ -49,6 +50,7 @@ type ModalState =
   | { type: "switch-project" }
   | { type: "settings" }
   | { type: "about" }
+  | { type: "shortcuts" }
   | { type: "build"; target: string }
   | { type: "preset" }
   | { type: "crashed"; logDir: string; since: string };
@@ -930,6 +932,12 @@ export default function App() {
         toggleTerminal();
         return;
       }
+      // F1: نافذة الاختصارات (إن لم تكن نافذة أخرى مفتوحة)
+      if (e.key === "F1" && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        setModal((m) => m ?? { type: "shortcuts" });
+        return;
+      }
       // داخل الطرفية Ctrl+S للبرنامج الجاري فيها لا للمحرر
       if ((e.target as HTMLElement | null)?.closest?.(".tbox")) return;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "s") {
@@ -1034,6 +1042,7 @@ export default function App() {
             onStop={handleStop}
             onSettings={() => setModal({ type: "settings" })}
             onAbout={() => setModal({ type: "about" })}
+            onShortcuts={() => setModal({ type: "shortcuts" })}
             terminalHidden={termHidden}
             onToggleTerminal={toggleTerminal}
             onPreset={() => setModal({ type: "preset" })}
@@ -1315,6 +1324,25 @@ export default function App() {
       )}
 
       {modal?.type === "about" && <AboutModal onClose={cancelModal} />}
+
+      {modal?.type === "shortcuts" && (
+        <Modal title="اختصارات لوحة المفاتيح" testId="shortcuts-modal" onCancel={cancelModal} actions={[{ label: "إغلاق", testId: "shortcuts-close", onClick: cancelModal }]}>
+          <table className="shortcuts-table">
+            <tbody>
+              {SHORTCUTS.map(({ group, items }) => [
+                <tr key={group}><th colSpan={2} className="shortcuts-group">{group}</th></tr>,
+                ...items.map((s) => (
+                  <tr key={`${group}-${s.what}`} data-testid="shortcut">
+                    <td>{s.keys.map((k, i) => <span key={k}>{i > 0 && " أو "}<kbd dir="ltr">{k}</kbd></span>)}</td>
+                    <td>{s.what}</td>
+                  </tr>
+                )),
+              ])}
+            </tbody>
+          </table>
+          <p className="field-hint">لوحة البحث (Ctrl+F) فيها الاستبدال أيضاً، وخيارات مطابقة الحالة والتعبير النمطي والكلمة الكاملة.</p>
+        </Modal>
+      )}
 
       {modal?.type === "build" && (
         <BuildModal target={modal.target} extension={extension} onBuild={(output, flags) => void startBuild(modal.target, output, flags)} onCancel={cancelModal} />
