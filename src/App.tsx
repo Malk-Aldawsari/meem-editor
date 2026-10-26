@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { Header } from "./components/Header";
 import { CodeEditor, CodeEditorHandle } from "./components/CodeEditor";
 import { Tabs } from "./components/Tabs";
@@ -49,7 +50,8 @@ type ModalState =
   | { type: "settings" }
   | { type: "about" }
   | { type: "build"; target: string }
-  | { type: "preset" };
+  | { type: "preset" }
+  | { type: "crashed"; logDir: string; since: string };
 
 export default function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -782,6 +784,10 @@ export default function App() {
       p.then((un) => (disposed ? un() : unlisteners.push(un)));
 
     track(listen("close-requested", () => setModal({ type: "close" })));
+    // أُغلق المحرر في التشغيل السابق على نحو غير متوقع (علامة التشغيل باقية): يُخبر المستخدم ويُدلّ على السجل
+    invoke<{ unexpected: boolean; previous_start: string; log_dir: string }>("crash_status")
+      .then((s) => { if (!disposed && s.unexpected) setModal({ type: "crashed", logDir: s.log_dir, since: s.previous_start }); })
+      .catch(() => undefined);
     track(listen<EnvInfo>("compiler-status", (event) => void applyEnv(event.payload)));
 
     return () => {
@@ -1133,6 +1139,26 @@ export default function App() {
           ]}
         >
           <p>في مجلد المشروع ملف باسم «{modal.name}». لم يُكتب شيء. هل تريد استبداله بمحتوى المحرر؟</p>
+        </Modal>
+      )}
+
+      {modal?.type === "crashed" && (
+        <Modal
+          title="أُغلق المحرر على نحو غير متوقع"
+          testId="crashed-modal"
+          onCancel={cancelModal}
+          actions={[
+            { label: "فتح مجلد السجل", kind: "primary", testId: "crashed-open-log", onClick: () => void invoke("open_log_dir").catch(fail) },
+            { label: "نسخ المسار", testId: "crashed-copy-path", onClick: () => void writeText(modal.logDir).catch(fail) },
+            { label: "إغلاق", testId: "crashed-close", onClick: cancelModal },
+          ]}
+        >
+          <p>
+            لم ينتهِ التشغيل السابق{modal.since ? <> (بدأ <bdi dir="ltr" data-testid="crashed-since">{modal.since.replace("T", " ").replace("Z", " UTC")}</bdi>)</> : null}
+            {" "}إغلاقاً سليماً: عطل، أو أُوقف المحرر، أو انقطع الجهاز.
+          </p>
+          <p>كُتب ما عُرف عنه في سجل المحرر على هذا الجهاز وحده (لا يُرسل شيء). مجلد السجل:</p>
+          <p><code dir="ltr" data-testid="crashed-log-dir">{modal.logDir}</code></p>
         </Modal>
       )}
 

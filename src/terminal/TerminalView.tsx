@@ -578,6 +578,7 @@ export function TerminalView({ id, screen, fontFamily, fontSize, extension, onLi
       tabIndex={-1}
       style={{ fontSize, fontFamily }}
       data-testid="terminal-view"
+      data-mouse={screen?.mouse ?? ""}
       onKeyDown={onKeyDown}
       onMouseDown={(e) => { pressed.current = e.button; if (report(e, "press", e.button)) return; }}
       onMouseUp={(e) => {

@@ -23,7 +23,7 @@ unset XAUTHORITY WAYLAND_DISPLAY
 export GDK_BACKEND=x11
 # الخادم الافتراضي بلا تسريع رسوميات: تصيير برمجي، وإلا بقيت نافذة WebKit فارغة
 export LIBGL_ALWAYS_SOFTWARE=1
-MODE=full; if [ "$1" = "--no-meem" ]; then MODE=nomeem; shift; elif [ "$1" = "--rtl" ]; then MODE=rtl; shift; elif [ "$1" = "--explorer" ]; then MODE=explorer; shift; elif [ "$1" = "--bundle" ]; then MODE=bundle; shift; elif [ "$1" = "--problems" ]; then MODE=problems; shift; elif [ "$1" = "--terminal" ]; then MODE=terminal; shift; elif [ "$1" = "--build" ]; then MODE=build; shift; elif [ "$1" = "--bidi" ]; then MODE=bidi; shift; elif [ "$1" = "--stdlib" ]; then MODE=stdlib; shift; fi
+MODE=full; if [ "$1" = "--no-meem" ]; then MODE=nomeem; shift; elif [ "$1" = "--rtl" ]; then MODE=rtl; shift; elif [ "$1" = "--explorer" ]; then MODE=explorer; shift; elif [ "$1" = "--bundle" ]; then MODE=bundle; shift; elif [ "$1" = "--problems" ]; then MODE=problems; shift; elif [ "$1" = "--terminal" ]; then MODE=terminal; shift; elif [ "$1" = "--build" ]; then MODE=build; shift; elif [ "$1" = "--bidi" ]; then MODE=bidi; shift; elif [ "$1" = "--stdlib" ]; then MODE=stdlib; shift; elif [ "$1" = "--crash" ]; then MODE=crash; shift; fi
 W="${1:-$(mktemp -d)}"
 # مجلد العمل يُفرَّغ قبل كل تشغيل: لا نقبل إلا مجلداً أنشأه هذا السكربت (فيه العلامة) أو مجلداً بلا proj
 if [ -e "$W/proj" ] && [ ! -e "$W/.mce-e2e" ]; then
@@ -86,10 +86,29 @@ mkdir -p "$W/fake" && printf '#!/bin/sh\necho \047{"name": "meem", "version": "9
 printf 'قبل-الاختبار' | xclip -i -selection clipboard 2>/dev/null
 
 cd "$EDITOR_ROOT" || exit 1
-("$HERE/orchestrate.sh" "$W" > /dev/null 2>&1 &)
-VITE_E2E_ZSH="${MCE_E2E_ZSH:-}" MCE_TRASH_DIR="$W/trash" MCE_CONFIG_DIR="$W/cfg" MCE_E2E_LOG="$W/e2e.log" VITE_E2E=1 VITE_E2E_PROJECT="$W/proj" VITE_E2E_MODE="$MODE" VITE_E2E_FAKE_MEEM="$W/fake/meem" VITE_E2E_BUNDLE="$BUNDLE" VITE_E2E_SLOW_MEEM="$W/slow/meem" VITE_E2E_BROKEN_MEEM="$W/broken/meem" VITE_E2E_BUILD_MEEM="$W/withbuild/meem" VITE_E2E_LOGGED_MEEM="$W/logged/meem" VITE_E2E_OLD_MEEM="$W/old/meem" \
-  timeout 1300 npm run tauri dev > "$W/tauri.log" 2>&1
-echo "tauri dev exit=$?  (مجلد العمل: $W)"
+# بيانات المحرر المحلية (السجل ونسخ الاستعادة وبيانات الواجهة) في مجلد العمل لا في ‎~/.local/share/meem-editor‎،
+# وما يُفتح خارج المحرر (رابط أو مجلد) يُكتب في ملف بدل أن يُفتح متصفح أو مدير ملفات
+rm -rf "$W/data"; mkdir -p "$W/data"
+launch() {   # launch وضع مهلة
+  "$HERE/orchestrate.sh" "$W" > /dev/null 2>&1 &
+  local orchestrator=$!
+  VITE_E2E_ZSH="${MCE_E2E_ZSH:-}" MCE_TRASH_DIR="$W/trash" MCE_CONFIG_DIR="$W/cfg" MCE_E2E_LOG="$W/e2e.log" VITE_E2E=1 VITE_E2E_PROJECT="$W/proj" VITE_E2E_MODE="$1" VITE_E2E_FAKE_MEEM="$W/fake/meem" VITE_E2E_BUNDLE="$BUNDLE" VITE_E2E_SLOW_MEEM="$W/slow/meem" VITE_E2E_BROKEN_MEEM="$W/broken/meem" VITE_E2E_BUILD_MEEM="$W/withbuild/meem" VITE_E2E_LOGGED_MEEM="$W/logged/meem" VITE_E2E_OLD_MEEM="$W/old/meem" \
+    MCE_DATA_DIR="$W/data" MCE_OPEN_LOG="$W/proj/.open-log" VITE_E2E_DATA="$W/data" \
+    timeout "$2" npm run tauri dev > "$W/tauri-$1.log" 2>&1
+  echo "tauri dev ($1) exit=$?  (مجلد العمل: $W)"
+  # المرحلة التي تنتهي بعطل مقصود لا تبلغ DONE: يُوقف منسّقها هنا
+  kill "$orchestrator" 2>/dev/null
+}
+if [ "$MODE" = crash ]; then
+  # المرحلة 1: عمل غير محفوظ ثم عطل مقصود ينهي العملية؛ المرحلة 2: البدء التالي يكتشفه (الإعدادات والبيانات نفسها)
+  export MEEM_ALLOW_TEST_CRASH=1
+  launch crash1 400
+  launch crash2 400
+  unset MEEM_ALLOW_TEST_CRASH
+else
+  launch "$MODE" 1300
+fi
+cp "$W/tauri-$MODE.log" "$W/tauri.log" 2>/dev/null || cp "$W/tauri-crash2.log" "$W/tauri.log" 2>/dev/null
 sleep 5
 echo "PASS=$(grep -ac '^PASS' "$W/e2e.log")"
 if grep -q "^BLANK-WINDOW" "$W/outside.log" 2>/dev/null; then

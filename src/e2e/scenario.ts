@@ -1496,6 +1496,12 @@ export async function runScenario() {
     await waitFor("تحميل المشروع", () => q("file-ا.م"));
     return void (await bidiOnly());
   }
+  if (import.meta.env.VITE_E2E_MODE === "crash1" || import.meta.env.VITE_E2E_MODE === "crash2") {
+    await hooks().openProject(project);
+    await waitFor("تحميل المشروع", () => q("file-ا.م"));
+    const crash = await import("./crash");
+    return void (await (import.meta.env.VITE_E2E_MODE === "crash1" ? crash.crashPhase1() : crash.crashPhase2()));
+  }
   if (import.meta.env.VITE_E2E_MODE === "stdlib") {
     await hooks().openProject(project);
     await waitFor("تحميل المشروع", () => q("file-ا.م"));

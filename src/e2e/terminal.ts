@@ -322,7 +322,8 @@ export const terminalTests: Test[] = [
   ["طرفية: تقارير الفأرة للبرنامج الذي يطلبها (الشاشة البديلة: شبكة يسارية)", async () => {
     await clear();
     await send("printf '\\033[?1049h\\033[H\\033[?1000h\\033[?1006h'; cat -v\r");
-    await waitFor("وضع الفأرة", () => term().screen()?.mouse === "cs", 5000);
+    // الحالة في المرجع تسبق الرسم؛ معالج الفأرة يقرأ ما رُسم، فالانتظار على السمة المرسومة
+    await waitFor("وضع الفأرة", () => q("terminal-view")?.dataset.mouse === "cs", 5000);
     const view = q("terminal-view")!.querySelector(".tscreen")!.getBoundingClientRect();
     const cw = document.querySelector<HTMLElement>(".tprobe")!.getBoundingClientRect().width / 20;
     const init = { clientX: view.left + cw * 10.5, clientY: view.top + 8, button: 0, bubbles: true, cancelable: true };

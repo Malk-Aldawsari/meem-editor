@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod compiler;
+mod crashlog;
 mod debug_input;
 mod files;
 mod language;
@@ -122,12 +123,33 @@ mod tests {
     }
 }
 
+/// يفتح رابطاً في المتصفح الافتراضي للنظام أو مجلداً في مدير ملفاته (خارج المحرر). MCE_OPEN_LOG (للاختبارات): يُكتب
+/// المطلوب في ذلك الملف بدل الفتح، فلا يُفتح متصفح ولا مدير ملفات أثناء الاختبار.
+pub fn open_external(target: &str, is_url: bool) -> Result<(), String> {
+    if let Ok(log) = std::env::var("MCE_OPEN_LOG") {
+        if !log.is_empty() {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&log).map_err(|e| e.to_string())?;
+            return writeln!(f, "{} {target}", if is_url { "url" } else { "path" }).map_err(|e| e.to_string());
+        }
+    }
+    let result = if is_url {
+        tauri_plugin_opener::open_url(target, None::<&str>)
+    } else {
+        tauri_plugin_opener::open_path(target, None::<&str>)
+    };
+    result.map_err(|e| format!("تعذّر الفتح: {e}"))
+}
+
 fn main() {
     prepare_webkit();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
+            // أولاً: السجل وملتقط الأعطال، وهل انتهى التشغيل السابق على نحو غير متوقع
+            let start = crashlog::install(app.handle());
+            app.manage(crashlog::CrashState(Mutex::new(start)));
             let loaded = settings::load(app.handle());
             app.manage(AppState {
                 settings: Mutex::new(loaded),
@@ -145,8 +167,8 @@ fn main() {
             let mut window = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
                 .title("محرر ميم")
                 .inner_size(800.0, 600.0);
-            if let Ok(local) = app.path().local_data_dir() {
-                window = window.data_directory(local.join(settings::CONFIG_DIR_NAME));
+            if let Some(dir) = crashlog::data_dir_for(app.handle()) {
+                window = window.data_directory(dir);
             }
             window.build()?;
             Ok(())
@@ -203,6 +225,11 @@ fn main() {
             tree::tree_find,
             tree::tree_reveal,
             tree::tree_watch,
+            crashlog::crash_status,
+            crashlog::log_frontend_error,
+            crashlog::crash_log_tail,
+            crashlog::open_log_dir,
+            crashlog::debug_crash,
             set_dirty,
             confirm_close,
             e2e_report,
@@ -214,6 +241,7 @@ fn main() {
         if let RunEvent::Exit = event {
             // لا نترك صدفة ولا برنامجاً يتيماً بعد إغلاق المحرر
             app_handle.state::<AppState>().terminals.kill_all();
+            crashlog::finish();
         }
     });
 }
