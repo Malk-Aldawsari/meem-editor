@@ -3,7 +3,8 @@
 //! البدء التالي بعد إغلاق غير متوقع تعرض الواجهة كل نسخة لتُستعاد أو تُتجاهل. تُحذف النسخة بعد حفظ الملف، ويُفرَّغ
 //! المجلد كله عند الإغلاق السليم.
 //!
-//! النسخة ملف JSON واحد لكل (مشروع، ملف): المسار الكامل للمشروع، واسم الملف فيه، والمحتوى، ووقت النسخ. اسم ملفها
+//! النسخة ملف JSON واحد لكل (مشروع، ملف): المسار الكامل للمشروع، واسم الملف فيه، والمحتوى، و«الإدخال الجاهز» (ملف
+//! ‎.in‎) إن عُدّل ولم يُحفظ، ووقت النسخ. اسم ملفها
 //! تجزئة للزوج (لا يقبل نظام الملفات كل الأسماء العربية والمسارات المتداخلة اسمَ ملف واحداً).
 
 use std::fs;
@@ -20,6 +21,9 @@ pub struct Copy {
     pub project: String,
     pub name: String,
     pub content: String,
+    /// «الإدخال الجاهز» المعدّل غير المحفوظ (null: لم يتغيّر عمّا في ملف ‎.in‎). نسخ أقدم بلا هذا الحقل تُقرأ كذلك.
+    #[serde(default)]
+    pub input: Option<String>,
     /// ثواني يونكس، ونصها.
     pub saved_at: u64,
     pub saved_at_text: String,
@@ -31,6 +35,8 @@ pub struct Entry {
     pub name: String,
     pub saved_at_text: String,
     pub bytes: usize,
+    /// في النسخة «إدخال جاهز» غير محفوظ.
+    pub has_input: bool,
     /// الملف ما زال على القرص في المشروع.
     pub exists: bool,
 }
@@ -45,11 +51,11 @@ fn key(project: &str, name: &str) -> String {
     format!("{h:016x}.json")
 }
 
-pub fn save(dir: &Path, project: &str, name: &str, content: &str) -> Result<(), String> {
+pub fn save(dir: &Path, project: &str, name: &str, content: &str, input: Option<&str>) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let copy = Copy {
-        project: project.into(), name: name.into(), content: content.into(), saved_at: secs,
+        project: project.into(), name: name.into(), content: content.into(), input: input.map(Into::into), saved_at: secs,
         saved_at_text: crate::crashlog::iso_time(secs),
     };
     let text = serde_json::to_string(&copy).map_err(|e| e.to_string())?;
@@ -102,9 +108,15 @@ fn project(state: &State<AppState>) -> Result<String, String> {
 
 /// نسخة لملف معدّل غير محفوظ (من المؤقت الدوري أو عند فقدان التركيز).
 #[tauri::command]
-pub fn recovery_save(app: AppHandle, state: State<AppState>, name: String, content: String) -> Result<(), String> {
+pub fn recovery_save(
+    app: AppHandle,
+    state: State<AppState>,
+    name: String,
+    content: String,
+    input: Option<String>,
+) -> Result<(), String> {
     crate::files::validate_name(&name)?;
-    save(&recovery_dir(&app)?, &project(&state)?, &name, &content)
+    save(&recovery_dir(&app)?, &project(&state)?, &name, &content, input.as_deref())
 }
 
 /// حُفظ الملف أو تُخلّي عن تعديله: لا حاجة لنسخته.
@@ -121,14 +133,28 @@ pub fn recovery_list(app: AppHandle, state: State<AppState>) -> Result<Vec<Entry
     let root = PathBuf::from(&project);
     Ok(list(&recovery_dir(&app)?, &project)
         .into_iter()
-        .map(|c| Entry { exists: root.join(&c.name).is_file(), bytes: c.content.len(), saved_at_text: c.saved_at_text, name: c.name })
+        .map(|c| Entry {
+            exists: root.join(&c.name).is_file(),
+            bytes: c.content.len(),
+            has_input: c.input.is_some(),
+            saved_at_text: c.saved_at_text,
+            name: c.name,
+        })
         .collect())
 }
 
-/// محتوى نسخة لتُستعاد في المحرر.
+/// ما يُستعاد في المحرر: المحتوى، و«الإدخال الجاهز» إن نُسخ.
+#[derive(Serialize)]
+pub struct Restored {
+    pub content: String,
+    pub input: Option<String>,
+}
+
 #[tauri::command]
-pub fn recovery_read(app: AppHandle, state: State<AppState>, name: String) -> Result<String, String> {
-    read(&recovery_dir(&app)?, &project(&state)?, &name).map(|c| c.content).ok_or_else(|| format!("لا نسخة لـ {name}"))
+pub fn recovery_read(app: AppHandle, state: State<AppState>, name: String) -> Result<Restored, String> {
+    read(&recovery_dir(&app)?, &project(&state)?, &name)
+        .map(|c| Restored { content: c.content, input: c.input })
+        .ok_or_else(|| format!("لا نسخة لـ {name}"))
 }
 
 /// الإغلاق السليم: يُفرَّغ المجلد كله.
@@ -152,15 +178,18 @@ mod tests {
     fn copies_round_trip_with_arabic_paths_and_are_per_project() {
         let dir = temp("arabic");
         let (p1, p2) = ("/مشاريع/الأول", "/مشاريع/الثاني");
-        save(&dir, p1, "مجلد فرعي/ملف عربي.م", "اطبع(\"سلام\")\n").unwrap();
-        save(&dir, p1, "ا.م", "١").unwrap();
-        save(&dir, p2, "ا.م", "٢").unwrap();
+        save(&dir, p1, "مجلد فرعي/ملف عربي.م", "اطبع(\"سلام\")\n", Some("أحمد\n٣\n")).unwrap();
+        save(&dir, p1, "ا.م", "١", None).unwrap();
+        save(&dir, p2, "ا.م", "٢", None).unwrap();
         let names: Vec<String> = list(&dir, p1).into_iter().map(|c| c.name).collect();
         assert_eq!(names, ["ا.م", "مجلد فرعي/ملف عربي.م"]);
-        assert_eq!(read(&dir, p1, "مجلد فرعي/ملف عربي.م").unwrap().content, "اطبع(\"سلام\")\n");
+        let arabic = read(&dir, p1, "مجلد فرعي/ملف عربي.م").unwrap();
+        assert_eq!(arabic.content, "اطبع(\"سلام\")\n");
+        assert_eq!(arabic.input.as_deref(), Some("أحمد\n٣\n"), "الإدخال الجاهز يُنسخ معه");
+        assert_eq!(read(&dir, p1, "ا.م").unwrap().input, None);
         assert_eq!(read(&dir, p2, "ا.م").unwrap().content, "٢", "مشروعان باسم ملف واحد لا يتداخلان");
         // نسخة أحدث تحل محل الأقدم
-        save(&dir, p1, "ا.م", "١ معدّل").unwrap();
+        save(&dir, p1, "ا.م", "١ معدّل", None).unwrap();
         assert_eq!(read(&dir, p1, "ا.م").unwrap().content, "١ معدّل");
         assert_eq!(list(&dir, p1).len(), 2);
         drop_copy(&dir, p1, "ا.م");
@@ -175,10 +204,21 @@ mod tests {
     fn a_large_file_is_copied_whole() {
         let dir = temp("large");
         let big: String = "س = 1 # تعليق طويل بالعربية\n".repeat(200_000); // نحو 6 ميغابايت
-        save(&dir, "/مشروع", "كبير.م", &big).unwrap();
+        save(&dir, "/مشروع", "كبير.م", &big, None).unwrap();
         let back = read(&dir, "/مشروع", "كبير.م").unwrap();
         assert_eq!(back.content.len(), big.len());
         assert!(back.content == big);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn copies_written_before_the_input_field_still_read() {
+        let dir = temp("old");
+        fs::create_dir_all(&dir).unwrap();
+        let old = r#"{"project":"/م","name":"ا.م","content":"١","saved_at":1,"saved_at_text":"1970-01-01T00:00:01Z"}"#;
+        fs::write(dir.join(key("/م", "ا.م")), old).unwrap();
+        let copy = read(&dir, "/م", "ا.م").unwrap();
+        assert_eq!((copy.content.as_str(), copy.input), ("١", None));
         let _ = fs::remove_dir_all(dir);
     }
 }

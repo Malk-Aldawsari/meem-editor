@@ -30,6 +30,8 @@ export interface RecoveryEntry {
   name: string;
   saved_at_text: string;
   bytes: number;
+  /** في النسخة «إدخال جاهز» (ملف .in) معدّل غير محفوظ. */
+  has_input: boolean;
   /** الملف ما زال على القرص. */
   exists: boolean;
 }

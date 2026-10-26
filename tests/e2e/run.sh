@@ -88,12 +88,14 @@ printf 'قبل-الاختبار' | xclip -i -selection clipboard 2>/dev/null
 cd "$EDITOR_ROOT" || exit 1
 # بيانات المحرر المحلية (السجل ونسخ الاستعادة وبيانات الواجهة) في مجلد العمل لا في ‎~/.local/share/meem-editor‎،
 # وما يُفتح خارج المحرر (رابط أو مجلد) يُكتب في ملف بدل أن يُفتح متصفح أو مدير ملفات
-rm -rf "$W/data"; mkdir -p "$W/data"
+# وذاكرة WebKit (WebKitCache) لا تتبع MCE_DATA_DIR: كانت تُكتب في ‎~/.local/share/meem-editor‎ الحقيقي، فمجلدا XDG هنا أيضاً
+rm -rf "$W/data" "$W/xdg"; mkdir -p "$W/data" "$W/xdg/data" "$W/xdg/cache"
 launch() {   # launch وضع مهلة
   "$HERE/orchestrate.sh" "$W" > /dev/null 2>&1 &
   local orchestrator=$!
   VITE_E2E_ZSH="${MCE_E2E_ZSH:-}" MCE_TRASH_DIR="$W/trash" MCE_CONFIG_DIR="$W/cfg" MCE_E2E_LOG="$W/e2e.log" VITE_E2E=1 VITE_E2E_PROJECT="$W/proj" VITE_E2E_MODE="$1" VITE_E2E_FAKE_MEEM="$W/fake/meem" VITE_E2E_BUNDLE="$BUNDLE" VITE_E2E_SLOW_MEEM="$W/slow/meem" VITE_E2E_BROKEN_MEEM="$W/broken/meem" VITE_E2E_BUILD_MEEM="$W/withbuild/meem" VITE_E2E_LOGGED_MEEM="$W/logged/meem" VITE_E2E_OLD_MEEM="$W/old/meem" \
     MCE_DATA_DIR="$W/data" MCE_OPEN_LOG="$W/proj/.open-log" VITE_E2E_DATA="$W/data" \
+    XDG_DATA_HOME="$W/xdg/data" XDG_CACHE_HOME="$W/xdg/cache" \
     timeout "$2" npm run tauri dev > "$W/tauri-$1.log" 2>&1
   echo "tauri dev ($1) exit=$?  (مجلد العمل: $W)"
   # المرحلة التي تنتهي بعطل مقصود لا تبلغ DONE: يُوقف منسّقها هنا

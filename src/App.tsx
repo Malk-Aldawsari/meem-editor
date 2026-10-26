@@ -663,13 +663,15 @@ export default function App() {
     invoke("set_dirty", { dirty: anyDirty }).catch(() => {});
   }, [anyDirty]);
 
-  // استعادة ما لم يُحفظ: كل ملف معدّل غير محفوظ يُنسخ إلى مجلد الاستعادة كل 10 ثوانٍ وعند فقدان النافذة التركيز
-  // (إن تغيّر منذ آخر نسخة)، ونسخته تُحذف حين يُحفظ أو يُتخلّى عنه أو يُغلق تبويبه
+  // استعادة ما لم يُحفظ: كل ملف معدّل غير محفوظ (محتواه أو «إدخاله الجاهز») يُنسخ إلى مجلد الاستعادة كل 10 ثوانٍ وعند
+  // فقدان النافذة التركيز (إن تغيّر منذ آخر نسخة)، ونسخته تُحذف حين يُحفظ أو يُتخلّى عنه أو يُغلق تبويبه
+  const unsaved = (doc: Doc) => isDirty(doc) || doc.input !== doc.savedInput;
+  const copyKey = (doc: Doc) => `${doc.content}\u0000${doc.input !== doc.savedInput ? doc.input : ""}`;
   const dropCleanCopies = useCallback(() => {
     const sent = recoverySent.current;
     for (const name of [...sent.keys()]) {
       const doc = docsRef.current[name];
-      if (doc && isDirty(doc)) continue;
+      if (doc && unsaved(doc)) continue;
       sent.delete(name);
       invoke("recovery_drop", { name }).catch(() => undefined);
     }
@@ -677,10 +679,12 @@ export default function App() {
   const copyUnsaved = useCallback(() => {
     const sent = recoverySent.current;
     for (const doc of Object.values(docsRef.current)) {
-      if (!isDirty(doc) || sent.get(doc.name) === doc.content) continue;
+      const key = copyKey(doc);
+      if (!unsaved(doc) || sent.get(doc.name) === key) continue;
       const { name, content } = doc;
-      sent.set(name, content);
-      invoke("recovery_save", { name, content }).catch(() => { if (sent.get(name) === content) sent.delete(name); });
+      const input = doc.input !== doc.savedInput ? doc.input : null;
+      sent.set(name, key);
+      invoke("recovery_save", { name, content, input }).catch(() => { if (sent.get(name) === key) sent.delete(name); });
     }
     dropCleanCopies();
   }, [dropCleanCopies]);
@@ -702,24 +706,26 @@ export default function App() {
     setRecovery((queue) => queue.slice(1));
     const { name } = entry;
     try {
-      const content = await invoke<string>("recovery_read", { name });
+      const copy = await invoke<{ content: string; input: string | null }>("recovery_read", { name });
+      const { content } = copy;
       const open = docsRef.current[name];
+      let restored: Doc;
       if (open) {
         editorStates.current.delete(name);
-        updateDoc(name, { content, revision: open.revision + 1 });
-        docsRef.current = { ...docsRef.current, [name]: { ...open, content, revision: open.revision + 1 } };
+        restored = { ...open, content, input: copy.input ?? open.input, revision: open.revision + 1 };
+        updateDoc(name, { content, input: restored.input, revision: restored.revision });
       } else {
         const disk = entry.exists ? await invoke<LoadedFile>("read_file", { name }).catch(() => null) : null;
-        const input = disk?.input ?? "";
-        const doc: Doc = {
+        const savedInput = disk?.input ?? "";
+        restored = {
           name, content, saved: disk?.content ?? "", stamp: disk?.stamp ?? null, replaceExisting: false,
-          input, savedInput: input, revision: 0, missing: !disk,
+          input: copy.input ?? savedInput, savedInput, revision: 0, missing: !disk,
         };
-        docsRef.current = { ...docsRef.current, [name]: doc };
-        setDocs((prev) => ({ ...prev, [name]: doc }));
+        setDocs((prev) => ({ ...prev, [name]: restored }));
       }
-      // النسخة تبقى حتى يُحفظ الملف (أو يُتخلّى عنه)
-      recoverySent.current.set(name, content);
+      docsRef.current = { ...docsRef.current, [name]: restored };
+      // النسخة تبقى حتى يُحفظ الملف وإدخاله (أو يُتخلّى عنهما)
+      recoverySent.current.set(name, copyKey(restored));
       await selectFile(name);
     } catch (err) {
       fail(err);
@@ -1261,6 +1267,7 @@ export default function App() {
             {" "}({formatBytes(recovery[0].bytes)}).
           </p>
           {!recovery[0].exists && <p>الملف لم يعد في المشروع؛ الاستعادة تفتحه بالمحتوى المنسوخ، والحفظ يعيد إنشاءه.</p>}
+          {recovery[0].has_input && <p data-testid="recovery-has-input">ومعه «إدخال جاهز» (ملف .in) معدّل لم يُحفظ، يُستعاد كذلك.</p>}
           <p>الاستعادة تفتح الملف بهذه التعديلات دون حفظها. التجاهل يحذف النسخة.{recovery.length > 1 ? ` (ملفات أخرى بعده: ${recovery.length - 1})` : ""}</p>
         </Modal>
       )}
