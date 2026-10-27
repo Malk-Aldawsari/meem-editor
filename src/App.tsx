@@ -1507,6 +1507,9 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
         />
       </div>
       <p className="field-hint">الطرفية تحتاج خطاً ثابت العرض فيه حروف عربية بعرض الخلية نفسه، مثل DejaVu Sans Mono.</p>
+      <p className="field-hint" data-testid="settings-ui-font">
+        خط الواجهة والمحرر: Cairo، مضمَّن في المحرر (لا يُنزَّل من الشبكة)، برخصة SIL Open Font License 1.1؛ نصها في «حول».
+      </p>
 
       <label className="field-label" htmlFor="set-meem">مجمّع مخصص، للتطوير (مسار منفِّذ meem؛ فارغ = المجمّع المضمَّن في المحرر):</label>
       <input
@@ -1526,10 +1529,10 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
 
 const ORIGIN_LABEL: Record<string, string> = { env: " (نسخة تطوير: من MEEM_BUNDLE)", pinned: " (نسخة تطوير: من ‎../.bundles‎)", resources: "" };
 
-interface Component { name: string; version: string; license: string; kind: "npm" | "rust"; url: string; texts: string[] }
+interface Component { name: string; version: string; license: string; kind: "npm" | "rust" | "font"; url: string; texts: string[] }
 interface ThirdParty { generated: string; components: Component[]; texts: Record<string, string> }
 /** المكوّنات التي تُبرز أولاً في القائمة. */
-const MAIN_COMPONENTS = ["tauri", "wry", "tao", "react", "react-dom", "@codemirror/view", "@codemirror/state", "@codemirror/language", "@tauri-apps/api", "alacritty_terminal", "portable-pty", "notify", "trash"];
+const MAIN_COMPONENTS = ["Cairo (خط)", "tauri", "wry", "tao", "react", "react-dom", "@codemirror/view", "@codemirror/state", "@codemirror/language", "@tauri-apps/api", "alacritty_terminal", "portable-pty", "notify", "trash"];
 
 /** رخص مكوّنات المحرر نفسه (Tauri، React، CodeMirror، وحزم Rust و npm التي تدخل التطبيق): تُحمَّل عند الطلب. */
 function EditorLicenses() {
@@ -1564,7 +1567,8 @@ function EditorLicenses() {
         <>
           <p className="field-hint" data-testid="about-components-count">
             {data.components.filter((c) => c.kind === "rust").length} حزمة Rust و {data.components.filter((c) => c.kind === "npm").length} حزمة npm تدخل التطبيق
-            (Tauri، React، CodeMirror وغيرها). انقر مكوّناً لنص رخصته كما في حزمته.
+            (Tauri، React، CodeMirror وغيرها)، وخط Cairo مضمَّناً في المحرر (رخصة OFL 1.1؛ لا يُطلب من الشبكة). انقر
+            مكوّناً لنص رخصته كما في حزمته.
           </p>
           <input
             className="field-input" dir="ltr" value={filter} placeholder="ابحث باسم مكوّن أو رخصة…" spellCheck={false}

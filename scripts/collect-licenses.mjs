@@ -1,5 +1,6 @@
 // يجمع رخص مكوّنات المحرر نفسه لنافذة «حول»: حزم npm التي تدخل الواجهة (اعتماديات الإنتاج وما تعتمد عليه)،
-// وحزم Rust التي تدخل المنفِّذ (cargo metadata لمنصة البناء، بلا اعتماديات البناء والتطوير). لكل مكوّن: اسمه،
+// وحزم Rust التي تدخل المنفِّذ (cargo metadata لمنصة البناء، بلا اعتماديات البناء والتطوير)، والخطوط المضمَّنة
+// (src/fonts/، بنص رخصتها بجوارها). لكل مكوّن: اسمه،
 // إصداره، رخصته، ونص ملف رخصته كما في حزمته. النصوص المتطابقة تُخزَّن مرة واحدة.
 // الناتج: public/third-party-licenses.json (خارج git؛ يُولَّد قبل dev و build).
 import { execFileSync } from "node:child_process";
@@ -83,8 +84,22 @@ function rustComponents() {
   }));
 }
 
+// ---------------------------------------------------------------- الخطوط المضمَّنة في الواجهة (لا تُطلب من الشبكة)
+function fontComponents() {
+  const text = (file) => {
+    const body = readFileSync(join(root, "src", "fonts", file), "utf-8");
+    const key = createHash("sha1").update(body.replace(/\s+/g, " ").trim()).digest("hex").slice(0, 12);
+    texts[key] ??= body;
+    return key;
+  };
+  return [{
+    name: "Cairo (خط)", version: "2.051", license: "OFL-1.1", kind: "font",
+    url: "https://github.com/Gue3bara/Cairo", texts: [text("Cairo-OFL.txt")],
+  }];
+}
+
 const byName = (a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version);
-const components = [...npmComponents().sort(byName), ...rustComponents().sort(byName)];
+const components = [...fontComponents(), ...npmComponents().sort(byName), ...rustComponents().sort(byName)];
 const used = new Set(components.flatMap((c) => c.texts));
 for (const key of Object.keys(texts)) if (!used.has(key)) delete texts[key];
 const target = join(root, "public", "third-party-licenses.json");
@@ -92,4 +107,4 @@ mkdirSync(dirname(target), { recursive: true });
 writeFileSync(target, JSON.stringify({ generated: new Date().toISOString().slice(0, 10), components, texts }));
 const count = (kind) => components.filter((c) => c.kind === kind).length;
 const missing = components.filter((c) => c.texts.length === 0).length;
-console.log(`رخص المكوّنات: npm ${count("npm")}، Rust ${count("rust")}، نصوص مختلفة ${Object.keys(texts).length}، بلا ملف رخصة في حزمته ${missing} → ${target}`);
+console.log(`رخص المكوّنات: خطوط ${count("font")}، npm ${count("npm")}، Rust ${count("rust")}، نصوص مختلفة ${Object.keys(texts).length}، بلا ملف رخصة في حزمته ${missing} → ${target}`);

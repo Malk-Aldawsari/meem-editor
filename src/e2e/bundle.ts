@@ -99,7 +99,9 @@ export const bundleTests: Test[] = [
     const components = [...q("about-components")!.querySelectorAll("button")];
     check(components.length > 200 && /\d+ حزمة Rust و \d+ حزمة npm/.test(count), `المكوّنات: ${components.length} — ${count}`);
     check(["tauri", "react", "@codemirror/view", "alacritty_terminal"].every((name) => q(`component-${name}`)), "مكوّن رئيسي ناقص");
-    check(components[0].textContent!.includes("tauri"), `أول القائمة: ${components[0].textContent}`);
+    // الخط المضمَّن أولاً ثم tauri
+    check(components[0].textContent!.includes("Cairo") && components[1].textContent!.includes("tauri"),
+      `أول القائمة: ${components[0].textContent} ثم ${components[1].textContent}`);
     q("component-react")!.click();
     await waitFor("نص رخصة React", () => /MIT License[\s\S]*Permission is hereby granted/.test(q("about-component-license")?.textContent ?? ""), 5000);
     q("about-component-license")!.scrollIntoView({ block: "end" });

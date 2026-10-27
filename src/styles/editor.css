@@ -1,4 +1,12 @@
-@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap');
+/* خط Cairo مضمَّن (src/fonts/، رخصة OFL 1.1 في Cairo-OFL.txt وفي «حول»): لا يُطلب شيء من الشبكة. الملف متغيّر
+   الوزن (200–1000)، كما نُشر في google/fonts (ofl/cairo/Cairo[slnt,wght].ttf، الإصدار 2.051). */
+@font-face {
+  font-family: 'Cairo';
+  src: url('../fonts/Cairo-Variable.ttf') format('truetype');
+  font-weight: 200 1000;
+  font-style: normal;
+  font-display: block;
+}
 
 body, #root {
   margin: 0;

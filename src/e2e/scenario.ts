@@ -948,6 +948,34 @@ const stdlibTests: Test[] = [
     return `${total} اختصاراً في النافذة`;
   }],
 
+  ["خط Cairo مضمَّن: يُحمَّل من ملف محلي، ولا طلب إلى الشبكة، ورخصته OFL في «حول» وذكره في الإعدادات", async () => {
+    await document.fonts.ready;
+    const cairo = [...document.fonts].filter((f) => f.family.replace(/['"]/g, "") === "Cairo");
+    check(cairo.length > 0 && cairo.every((f) => f.status === "loaded"), `خط Cairo: ${cairo.map((f) => f.status).join("،") || "غائب"}`);
+    check(document.fonts.check("16px Cairo", "ميم"), "Cairo لا يرسم الحروف العربية");
+    const resources = performance.getEntriesByType("resource").map((r) => r.name);
+    const external = resources.filter((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1|tauri\.localhost)|tauri:|ipc:|asset:|data:|blob:)/.test(u));
+    check(external.length === 0, `طلبات خارجية: ${external.join("، ")}`);
+    const font = resources.find((u) => /Cairo-Variable[^/]*\.ttf/.test(u));
+    check(Boolean(font), `ملف الخط ليس بين الموارد: ${resources.filter((u) => /\.(ttf|woff2?)/.test(u)).join("، ") || "لا خطوط"}`);
+    // «حول»: المكوّن ونص رخصته
+    await click("about");
+    const item = await waitFor("Cairo في رخص المكوّنات", () => q("component-Cairo (خط)"), 8000);
+    check(item.textContent!.includes("OFL-1.1"), item.textContent!);
+    item.click();
+    const text = await waitFor("نص الرخصة", () => q("about-component-license")?.textContent, 3000);
+    check(text.includes("SIL Open Font License") && text.includes("Cairo Project Authors"), text.slice(0, 200));
+    await shot("f1-about-cairo-license");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await waitFor("إغلاق «حول»", () => !q("about-modal"), 3000);
+    await click("settings");
+    const hint = await waitFor("ذكر الخط في الإعدادات", () => q("settings-ui-font"), 3000);
+    check(hint.textContent!.includes("Cairo") && hint.textContent!.includes("Open Font License"), hint.textContent!);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await waitFor("إغلاق الإعدادات", () => !q("settings-modal"), 3000);
+    return `${font!.replace(/^.*\//, "")}، ${resources.length} مورداً كلها محلية`;
+  }],
+
   ["مدخل ليس UTF-8 (0.6.0): نصف زوج بديل في المحرر لا يُسقط المحرر، والفحص يعمل بعده", async () => {
     await openFile("ا.م");
     const original = editorText();
