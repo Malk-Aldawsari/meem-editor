@@ -1,11 +1,11 @@
 {
-  "version": "0.8.0",
+  "version": "0.9.0",
   "contract": 2,
-  "commit": "36cff0b20e660dd924f855250024020a5899b4e5",
+  "commit": "0a4bf356e6b4317bcee2ccba46878bd34ff123b2",
   "dirty": false,
-  "name": "meem-0.8.0-36cff0b2-linux-x86_64",
-  "archive": "meem-0.8.0-linux-x86_64.tar.xz",
-  "archive_sha256": "a14e8567c1b30863d616fe2b1a0e594b6d718c82a6decd4aec19fb82dde6ec16",
-  "archive_size": 47280532,
-  "tree_sha256": "2454f01e622a975d19da7a04f9cb9f5b43707661b4d5bba8ff80aa91a2625fd1"
+  "name": "meem-0.9.0-0a4bf356-linux-x86_64",
+  "archive": "meem-0.9.0-linux-x86_64.tar.xz",
+  "archive_sha256": "ba6c8064afbee36f4571995b3ca9bbb6137e0afb3a9ca2cee17c22db7610ce21",
+  "archive_size": 47289700,
+  "tree_sha256": "5ae8a2f397165978fb0dfc1ba12953b53c8f739c489b4a96c56137af8e7b8f91"
 }
