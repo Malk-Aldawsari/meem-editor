@@ -1,9 +1,15 @@
 # حاوية نظيفة لتجربة حزمة المحرر على توزيعة بعينها (BASE: ubuntu:22.04 أو debian:12): بلا بايثون ولا مجمّعات.
-# حزمة deb تُثبَّت بـ apt كما يثبّتها المستخدم (تُحلّ اعتمادياتها من مستودعات التوزيعة)، ومعها خطوط وFUSE لملف AppImage.
+# حزمة deb تُثبَّت بـ apt كما يثبّتها المستخدم (تُحلّ اعتمادياتها من مستودعات التوزيعة)، ومعها خطوط وFUSE لملف AppImage،
+# وما في سطح مكتب عادي لربط الملفات: desktop-file-utils (mimeinfo.cache) وxdg-utils (xdg-mime) وgio (libglib2.0-bin).
 ARG BASE=docker.io/library/ubuntu:22.04
 FROM ${BASE}
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
+# أولاً ما يكون في النظام قبل المحرر (خطوط، FUSE، وأدوات ربط الملفات)، ثم المحرر وحده: فيرى postinst الأدوات موجودة
+# كما على جهاز المستخدم، وتُخزَّن الخطوة الأولى (مستودع Debian بطيء) لإعادة البناء
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      fonts-noto-core fonts-dejavu-core fuse3 libfuse2 dbus-x11 xauth \
+      desktop-file-utils xdg-utils libglib2.0-bin \
+    && rm -rf /var/lib/apt/lists/*
 COPY editor.deb /tmp/editor.deb
 RUN apt-get update && apt-get install -y --no-install-recommends /tmp/editor.deb \
-      fonts-noto-core fonts-dejavu-core fuse3 libfuse2 dbus-x11 xauth \
     && rm -f /tmp/editor.deb && rm -rf /var/lib/apt/lists/*

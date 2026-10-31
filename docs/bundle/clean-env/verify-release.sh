@@ -105,6 +105,8 @@ say "second-launch: $(podman exec -w /proj mce-distro-run sh -c "timeout 20 $STA
 sleep 3; shot v1e-opened-by-second-launch
 if [ -z "${APPIMAGE:-}" ]; then
   say "mime-default: $(podman exec mce-distro-run sh -c 'grep -h "text/x-meem" /usr/share/applications/mimeinfo.cache 2>/dev/null || echo "لا mimeinfo.cache (desktop-file-utils غير مثبَّت)"; grep -h "^MimeType" /usr/share/applications/meem-editor.desktop' 2>&1 | tr '\n' ' ')"
+  # بلا سطح مكتب يستعمل xdg-mime الأداة file (لا تعرف shared-mime-info)، وفي GNOME يستعمل gio (يقرأ قاعدة MIME)
+  say "xdg-mime: filetype=$(podman exec -w /proj mce-distro-run sh -c 'xdg-mime query filetype /proj/تعداد.م 2>&1')، وفي GNOME=$(podman exec -w /proj -e XDG_CURRENT_DESKTOP=GNOME mce-distro-run sh -c 'xdg-mime query filetype /proj/تعداد.م 2>&1')، default=$(podman exec mce-distro-run sh -c 'xdg-mime query default text/x-meem 2>&1')"
   say "license-doc: $(podman exec mce-distro-run sh -c 'ls /usr/share/doc/meem-editor/ | tr "\n" " "; head -1 /usr/share/doc/meem-editor/LICENSE' 2>&1 | tr '\n' ' ')"
 else
   say "license-doc: $(podman exec mce-distro-run sh -c 'ls /tmp/.mount_*/usr/share/doc/meem-editor/ | tr "\n" " "' 2>&1)"
@@ -165,4 +167,19 @@ xw close >/dev/null; sleep 4
 say "folders: $(cd "$W/home" && find .config .local/share .cache -maxdepth 1 -mindepth 1 2>/dev/null | sort | tr '\n' ' ')"
 say "settings-file: $([ -f "$W/home/.config/meem-editor/settings.json" ] && echo ".config/meem-editor/settings.json" || echo 'غائب')، $([ "$(md5sum < "$W/home/.config/meem-editor/settings.json")" != "$seeded" ] && echo 'كتب فيه المحرر' || echo 'لم يكتب فيه المحرر')"
 podman rm -f mce-distro-run >/dev/null 2>&1
+
+# 0.4.0: بدء المحرر بملف ممرَّر (لا مثيلاً ثانياً): المشروع المحفوظ مجلد آخر والملف خارجه، فيصير مجلد الملف المشروعَ
+# (يُكتب في الإعدادات) ويُفتح الملف؛ وسجل المحرر يذكر عدد الملفات الممرَّرة عند البدء
+mkdir -p "$W/proj/مجلد_اخر"
+printf '{\n  "project_dir": "/proj/مجلد_اخر"\n}\n' > "$W/home/.config/meem-editor/settings.json"
+START=/usr/bin/meem-editor; [ -n "${APPIMAGE:-}" ] && START=/opt/editor.AppImage
+(CLEAN="$W" "$HERE/run-distro.sh" "$START" /proj/مثال_خطأ.م > "$W/app-arg.log" 2>&1 &)
+for _ in $(seq 1 240); do xw id >/dev/null && break; sleep 0.05; done
+if xw id >/dev/null; then
+  sleep 3; xw resize 1340 730 >/dev/null; sleep 2; xw resize 1340 730 >/dev/null; sleep 6
+  shot v10-started-with-file
+  xw close >/dev/null; sleep 4
+fi
+podman rm -f mce-distro-run >/dev/null 2>&1
+say "start-with-file: $(grep -o '"project_dir": *"[^"]*"' "$W/home/.config/meem-editor/settings.json")، السجل: $(grep -h 'ملفات ممرَّرة عند البدء' "$W/home/.local/share/meem-editor/logs/meem-editor.log" 2>/dev/null | tail -1 | sed 's/^.*\] //')"
 say "done"
