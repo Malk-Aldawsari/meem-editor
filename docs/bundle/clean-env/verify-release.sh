@@ -90,7 +90,7 @@ else
 fi
 # 0.4.0: مثيل واحد وفتح ملف ممرَّر: تشغيل ثانٍ بملف .م والمحرر يعمل يرسله إليه ويخرج، والملف يُفتح في النافذة نفسها
 START=/usr/bin/meem-editor; [ -n "${APPIMAGE:-}" ] && START=/opt/editor.AppImage
-say "second-launch: $(podman exec -w /proj mce-distro-run sh -c "timeout 20 $START /proj/تعداد.م; echo rc=\$?" 2>&1 | tail -1)، النوافذ: $(DISPLAY=$DISPLAY /usr/bin/python3 -c '
+count_windows() { DISPLAY=$DISPLAY /usr/bin/python3 -c '
 from Xlib import display
 d=display.Display(); n=0
 def walk(w):
@@ -99,7 +99,9 @@ def walk(w):
         if "meem-editor" in (w.get_wm_class() or ()) and w.get_wm_protocols(): n+=1
         for c in w.query_tree().children: walk(c)
     except Exception: pass
-walk(d.screen().root); print(n)' 2>&1)"
+walk(d.screen().root); print(n)' 2>&1; }
+before_windows=$(count_windows)
+say "second-launch: $(podman exec -w /proj mce-distro-run sh -c "timeout 20 $START /proj/تعداد.م; echo rc=\$?" 2>&1 | tail -1)، نوافذ المحرر (WM_CLASS) قبل ${before_windows} وبعد $(count_windows)"
 sleep 3; shot v1e-opened-by-second-launch
 if [ -z "${APPIMAGE:-}" ]; then
   say "mime-default: $(podman exec mce-distro-run sh -c 'grep -h "text/x-meem" /usr/share/applications/mimeinfo.cache 2>/dev/null || echo "لا mimeinfo.cache (desktop-file-utils غير مثبَّت)"; grep -h "^MimeType" /usr/share/applications/meem-editor.desktop' 2>&1 | tr '\n' ' ')"
@@ -110,8 +112,8 @@ fi
 say "meem-in-package: $(podman exec mce-distro-run sh -c 'for m in /usr/lib/meem-editor/meem/meem /tmp/.mount_*/usr/lib/meem-editor/meem/meem; do [ -x "$m" ] && exec "$m" --version; done; echo غير موجود' 2>&1 | head -1)"
 
 # مثال الأخطاء ثم التعداد بزر التشغيل (الشجرة مرتّبة: اخطاء_جرب_والا، تعداد، كتابة)
-xi click 1240 93; sleep 2; xi click 762 22; sleep 9; shot v3-run-errors
-xi click 1240 117; sleep 2; xi click 762 22; sleep 9; shot v4-run-enum
+xi click 1240 93; sleep 2; xi click 802 22; sleep 9; shot v3-run-errors
+xi click 1240 117; sleep 2; xi click 802 22; sleep 9; shot v4-run-enum
 
 # الخرج نفسه بمجمّع الحزمة في الحاوية نفسها (الطرفية في وضع التطوير يلحق بها --debug-mem تقرير الذاكرة فيدفع الخرج)
 for ex in اخطاء_جرب_والا تعداد; do
@@ -143,7 +145,7 @@ xi click 1020 717; sleep 1
 
 # بناء مستقل لمثال التعداد (الاسم الافتراضي: تعداد)، ثم تشغيله في الحاوية نفسها
 xi click 1240 117; sleep 2
-xi click 715 22; sleep 2; xi key Return; sleep 1
+xi click 578 22; sleep 2; xi key Return; sleep 1
 for _ in $(seq 1 120); do [ -x "$W/proj/تعداد" ] && break; sleep 1; done
 sleep 2; shot v5-built
 if [ -x "$W/proj/تعداد" ]; then
