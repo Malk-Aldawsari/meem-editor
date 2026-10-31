@@ -1238,7 +1238,8 @@ export default function App() {
         projectDir={settings?.project_dir ?? null}
         env={env}
         status={status}
-        problems={activeDoc && problems?.name === activeDoc.name ? countProblems(problems.items) : null}
+        // ما تعرضه القائمة نفسها: نتيجة الفحص وأخطاء آخر تشغيل (رمز 3)، فلا «✓ لا أخطاء» والقائمة فيها خطأ تشغيل
+        problems={activeDoc && (problems?.name === activeDoc.name || runtimeProblems?.name === activeDoc.name) ? countProblems(shownProblems) : null}
         mainFile={mainFile}
         onToggleProblems={() => setProblemsOpen((v) => !v)}
       />

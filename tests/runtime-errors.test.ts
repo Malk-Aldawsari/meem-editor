@@ -60,3 +60,15 @@ test("مخرجات آخر تشغيل: ما بعد صدى الأمر الأخير
   // برنامج يطبع نصاً يشبه الخطأ في وسط سطر: لا يُعدّ (السطر يجب أن يبدأ بالوسم)
   assert.equal(parseRuntimeErrors(["قال: [خطأ تشغيل E0429] سطر 1:1 - مزحة"], "ا.م").length, 0);
 });
+
+test("خطأ تشغيل بلا موضع (E0342 تجاوز عمق العودية): يُعدّ للملف كله", { skip: !HAS_PROGRAMS || !detectorDefault() }, () => {
+  const { code, lines } = run("امان", "عودية_بلا_نهاية");
+  assert.equal(code, 3);
+  const problems = parseRuntimeErrors(lines, "امان/عودية_بلا_نهاية.م");
+  assert.equal(problems.length, 1);
+  const [p] = problems;
+  assert.equal(p.diag.id, "E0342");
+  assert.equal(p.file, "امان/عودية_بلا_نهاية.م");
+  assert.deepEqual([p.diag.line, p.diag.column, p.diag.severity], [0, 0, "error"]);
+  assert.ok(p.diag.message.startsWith("تجاوز عمق العودية"), p.diag.message);
+});

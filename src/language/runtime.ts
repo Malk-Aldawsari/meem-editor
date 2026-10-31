@@ -8,6 +8,8 @@ import type { CompilerDiagnostic } from "./diagnostics";
 import { Problem, RelatedLocation, baseName, dirOf, resolvePath } from "./problems";
 
 const HEAD = /^\[خطأ تشغيل(?: (E\d{4}))?\] (?:سطر (\d+):(\d+)|(.+?):(\d+):(\d+)) - (.+)$/;
+// خطأ تشغيل بلا موضع (E0342 تجاوز عمق العودية: «[خطأ تشغيل E0342] تجاوز عمق العودية: …»): للملف كله
+const BARE = /^\[خطأ تشغيل(?: (E\d{4}))?\] (.+)$/;
 const PLACES = /\s*\(أُنشئت في (.+?) وحُرّرت في (.+?)\)\s*$/;
 const PLACE = /^(?:السطر (\d+)|(.+):(\d+))$/;
 
@@ -25,12 +27,24 @@ function place(main: string, text: string, kind: string): RelatedLocation | null
   return { kind, file: fileIn(main, m[2]), label: m[2], line: Number(m[3]), column: 1 };
 }
 
+function bareProblem(main: string, id: string | undefined, message: string): Problem {
+  const diag: CompilerDiagnostic = {
+    id: id ?? null, severity: "error", phase: "runtime", phase_label: "خطأ تشغيل", message,
+    line: 0, column: 0, length: 0, hint: null, notes: [], file: baseName(main), path: null,
+  };
+  return { main, file: main, label: baseName(main), diag, related: [] };
+}
+
 /** أخطاء التشغيل في أسطر المخرجات (أسطر منطقية كاملة). main: الملف المشغَّل باسمه في المشروع. */
 export function parseRuntimeErrors(lines: string[], main: string): Problem[] {
   const out: Problem[] = [];
   for (const raw of lines) {
     const m = HEAD.exec(raw.trim());
-    if (!m) continue;
+    if (!m) {
+      const bare = BARE.exec(raw.trim());
+      if (bare) out.push(bareProblem(main, bare[1], bare[2]));
+      continue;
+    }
     const [, id, line, column, printedFile, fileLine, fileColumn, rest] = m;
     const related: RelatedLocation[] = [];
     let message = rest;

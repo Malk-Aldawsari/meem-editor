@@ -123,7 +123,12 @@ pub fn release(socket: &Path) {
 /// الملفات الممرَّرة لأول تشغيل، مرة واحدة (بعد أن تحمّل الواجهة مشروعها).
 #[tauri::command]
 pub fn take_open_files(pending: tauri::State<PendingFiles>) -> Vec<String> {
-    std::mem::take(&mut *pending.0.lock().unwrap())
+    let files = std::mem::take(&mut *pending.0.lock().unwrap());
+    if !files.is_empty() {
+        // العدد وحده (لا مسارات ولا محتوى في السجل)
+        crate::crashlog::log("معلومة", "البدء", &format!("ملفات ممرَّرة عند البدء: {}", files.len()));
+    }
+    files
 }
 
 /// ما يفعله المحرر بمسار وصله: ملف داخل المشروع المفتوح (name نسبي فيه)، أو ملف خارجه، أو مجلد.

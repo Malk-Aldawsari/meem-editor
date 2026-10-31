@@ -700,6 +700,10 @@ const stdlibTests: Test[] = [
     const started = Date.now();
     await runAndWaitStart();
     check((await waitExit(60000)) === "runtime", "رمز الخروج ليس 3");
+    // خطأ تشغيل بلا موضع (E0342): في القائمة وفي العدّاد للملف كله
+    await waitFor("العدّاد يحسب تجاوز المكدس", () => problemsCount()?.[0] === 1, 5000).catch(() => {
+      throw new Error(`العدّاد بعد تجاوز المكدس: ${problemsCount()}`);
+    });
     const seconds = ((Date.now() - started) / 1000).toFixed(1);
     const text = terminal();
     // الوسم بمعرّف الرسالة منذ 0.8.0: [خطأ تشغيل E0xxx]
@@ -981,6 +985,11 @@ const stdlibTests: Test[] = [
     check(places[0].textContent!.replace(/\s+/g, " ").includes("أُنشئت في سطر 2"), places[0].textContent!);
     check(places[1].textContent!.replace(/\s+/g, " ").includes("حُرّرت في سطر 4"), places[1].textContent!);
     check(row.querySelector('[data-testid="problem-id"]')?.textContent === "E0429", "المعرّف");
+    // عدّاد شريط الحالة يحسب خطأ التشغيل كما تعرضه القائمة (لا «✓ لا أخطاء» والقائمة فيها خطأ)
+    await waitFor("العدّاد يحسب خطأ التشغيل", () => problemsCount()?.[0] === 1, 3000).catch(() => {
+      throw new Error(`العدّاد: ${problemsCount()} «${q("problems")?.textContent}»`);
+    });
+    check(!q("problems")!.textContent!.includes("لا أخطاء"), `العدّاد: ${q("problems")!.textContent}`);
     await shot("r1-runtime-e0429-problems");
     places[1].click();
     await waitFor("الانتقال إلى سطر التحرير", () => cursorLineCol()[0] === 4, 3000);
@@ -1011,6 +1020,8 @@ const stdlibTests: Test[] = [
     await waitFor("إلغاء الخيار", () => hooks().settings()?.run_flags?.["--release"] === false, 3000);
     await setEditorText("اطبع(1)\n");
     await click("save");
+    // تعديل الملف يسقط أخطاء التشغيل القديمة: العدّاد يعود إلى الفحص وحده
+    await waitProblems(0, 0, 15000);
     return "--release في الأمر، ولا E0429";
   }],
 
