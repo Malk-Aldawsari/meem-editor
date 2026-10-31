@@ -475,3 +475,13 @@ select.field-input {
 .shortcuts-table td:first-child { white-space: nowrap; width: 1%; }
 .shortcuts-group { text-align: start; color: #9cdcfe; font-weight: 600; padding: 10px 6px 4px; }
 .shortcuts-table kbd { font-family: inherit; font-size: 12px; background: #2d2d2d; border: 1px solid #4a4a4a; border-radius: 3px; padding: 0 5px; }
+
+/* «تشغيل سريع (--release)» بجانب زر التشغيل */
+.fast-run { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #a8a8a8; cursor: pointer; white-space: nowrap; padding: 0 4px; }
+.fast-run input { margin: 0; cursor: pointer; }
+.fast-run.on { color: #f0c674; }
+
+/* خطأ تشغيل: موضعا الإنشاء والتحرير في صف المشكلة */
+.problem-inline-related { display: inline-flex; gap: 6px; margin-inline-start: 8px; flex-shrink: 0; font-size: 12px; }
+.problem-place { color: #d7ba7d; border: 1px solid #5a4a2a; border-radius: 3px; padding: 0 5px; white-space: nowrap; }
+.problem-place.problem-link:hover { color: #fff; border-color: #d7ba7d; }

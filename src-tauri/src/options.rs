@@ -15,6 +15,10 @@ pub const MANAGED: [&str; 11] = [
 /// خيارات تطوير: إن وُجدت في المجمّع فهي مفعّلة افتراضياً في وضع «تطوير» ولا تُمرَّر في «نهائي».
 /// (اسم هنا لا يعني أن الخيار موجود: لا يُمرَّر إلا ما يعلن عنه المجمّع.)
 pub const DEV_ONLY: [&str; 1] = ["--debug-mem"];
+/// «تشغيل سريع» (منذ ميم 0.10.0): بلا كاشف الذاكرة. وجوده يعني أن الكاشف افتراضي في `meem برنامج.م`، فلا يفعّل المحرر
+/// خيارات التطوير افتراضياً (التشغيل الافتراضي كما يفعله meem). ولا يجتمع مع RELEASE_EXCLUDES.
+pub const RELEASE: &str = "--release";
+pub const RELEASE_EXCLUDES: [&str; 2] = ["--debug", "--debug-mem"];
 
 /// خيار «محسّن» في نافذة البناء: يُعرض وحده حين يعلن المجمّع الميزة build-opt، لا ضمن قائمة خيارات البناء.
 pub const OPTIMIZE: &str = "-O";
@@ -34,6 +38,8 @@ pub struct CompilerOption {
     pub flag: String,
     pub description: String,
     pub dev_only: bool,
+    /// مفعّل ما لم يختر المستخدم غير ذلك: خيارات التطوير، إلا مع مجمّع كاشفه افتراضي (فيه --release).
+    pub default_on: bool,
     /// القسم الذي ورد فيه الخيار في نص المساعدة: "run" خيارات التشغيل، "build" خيارات البناء (meem build).
     pub scope: &'static str,
     /// الخيار يأخذ قيمة بعده (--target هدف): لا يُعرض مربّع اختيار.
@@ -80,11 +86,22 @@ pub fn parse_options(usage: &str) -> Vec<CompilerOption> {
             flag: flag.to_string(),
             description: parts.next().unwrap_or("").trim().to_string(),
             dev_only: DEV_ONLY.contains(&flag),
+            default_on: DEV_ONLY.contains(&flag),
             scope,
             takes_value,
         });
     }
-    found
+    with_defaults(found)
+}
+
+/// مجمّع فيه --release كاشفه افتراضي: لا خيار مفعّل افتراضياً، فالتشغيل الافتراضي هو `meem برنامج.م` نفسه.
+fn with_defaults(mut options: Vec<CompilerOption>) -> Vec<CompilerOption> {
+    if options.iter().any(|o| o.flag == RELEASE) {
+        for o in &mut options {
+            o.default_on = false;
+        }
+    }
+    options
 }
 
 /// اسم خيار صالح للتبديل: `--اسم-طويل` بأحرف لاتينية صغيرة (وقد تتبعه قيمة ثابتة: `--cpu=native`)، أو حرف بعد
@@ -127,12 +144,13 @@ pub fn options_from_json(listing: &Value) -> Option<Vec<CompilerOption>> {
             flag: flag.to_string(),
             description: entry.get("description").and_then(Value::as_str).unwrap_or("").to_string(),
             dev_only: DEV_ONLY.contains(&flag),
+            default_on: DEV_ONLY.contains(&flag),
             scope,
             // قيمة اختيارية (--emit-ir[=ملف]): الخيار يصلح بلا قيمة فيُعرض تبديلاً
             takes_value: flag_of("takes_value") && !flag_of("value_optional"),
         });
     }
-    Some(found)
+    Some(with_defaults(found))
 }
 
 pub fn is_final(settings: &Settings) -> bool {
@@ -144,12 +162,19 @@ pub fn enabled(settings: &Settings, option: &CompilerOption) -> bool {
     if option.dev_only && is_final(settings) {
         return false;
     }
-    settings.run_flags.get(&option.flag).copied().unwrap_or(option.dev_only)
+    settings.run_flags.get(&option.flag).copied().unwrap_or(option.default_on)
 }
 
 /// الخيارات التي تُمرَّر فعلاً: المفعّلة من بين ما يدعمه المجمّع الحالي فقط.
+/// و«تشغيل سريع» (--release) يُسقط ما لا يجتمع معه (--debug و--debug-mem): المجمّع يرفض الجمع بينهما.
 pub fn effective_flags(settings: &Settings, supported: &[CompilerOption]) -> Vec<String> {
-    supported.iter().filter(|o| o.scope == "run" && enabled(settings, o)).map(|o| o.flag.clone()).collect()
+    let flags: Vec<String> =
+        supported.iter().filter(|o| o.scope == "run" && enabled(settings, o)).map(|o| o.flag.clone()).collect();
+    if flags.iter().any(|f| f == RELEASE) {
+        flags.into_iter().filter(|f| !RELEASE_EXCLUDES.contains(&f.as_str())).collect()
+    } else {
+        flags
+    }
 }
 
 /// خيارات التشغيل التي تُمرَّر عند بناء ملف تنفيذي: ما فعّله المستخدم صراحةً، بلا خيارات التطوير (كشف الذاكرة
@@ -157,7 +182,8 @@ pub fn effective_flags(settings: &Settings, supported: &[CompilerOption]) -> Vec
 pub fn build_run_flags(settings: &Settings, supported: &[CompilerOption]) -> Vec<String> {
     supported
         .iter()
-        .filter(|o| o.scope == "run" && !o.dev_only && !o.takes_value && settings.run_flags.get(&o.flag).copied().unwrap_or(false))
+        // --release للتشغيل المباشر وحده: البناء بلا كاشف افتراضياً
+        .filter(|o| o.scope == "run" && !o.dev_only && o.flag != RELEASE && !o.takes_value && settings.run_flags.get(&o.flag).copied().unwrap_or(false))
         .map(|o| o.flag.clone())
         .collect()
 }
@@ -253,6 +279,24 @@ mod tests {
         assert_eq!(options[2].description, "معاملة كل تحذير كخطأ يمنع التنفيذ");
         assert!(options.iter().all(|o| !o.dev_only));
         assert!(parse_options("").is_empty());
+    }
+
+    #[test]
+    fn with_release_the_default_run_is_plain_meem_and_release_drops_the_debug_options() {
+        // ميم 0.10.0: الكاشف افتراضي، و--release يلغيه، ولا يجتمع مع --debug ولا --debug-mem
+        let listing = serde_json::json!({"options": [
+            {"name": "--strict", "scope": "run"}, {"name": "--debug-mem", "scope": "run"},
+            {"name": "--debug", "scope": "run"}, {"name": "--release", "scope": "run"},
+        ]});
+        let supported = options_from_json(&listing).unwrap();
+        assert!(supported.iter().all(|o| !o.default_on), "لا خيار مفعّل افتراضياً");
+        assert!(effective_flags(&settings("dev", &[], ""), &supported).is_empty(), "التشغيل الافتراضي: meem برنامج.م");
+        let fast = settings("dev", &[("--release", true), ("--debug-mem", true), ("--debug", true), ("--strict", true)], "");
+        assert_eq!(effective_flags(&fast, &supported), ["--strict", "--release"]);
+        assert!(!build_run_flags(&fast, &supported).contains(&"--release".to_string()), "--release للتشغيل المباشر وحده");
+        // ومجمّع أقدم بلا --release: --debug-mem مفعّل افتراضياً في التطوير كما كان
+        let older = options_from_json(&serde_json::json!({"options": [{"name": "--debug-mem", "scope": "run"}]})).unwrap();
+        assert_eq!(effective_flags(&settings("dev", &[], ""), &older), ["--debug-mem"]);
     }
 
     #[test]

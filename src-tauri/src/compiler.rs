@@ -450,6 +450,9 @@ pub struct About {
     /// نص ملف NOTICE الذي تسلّمه حزمة المجمّع، وأسماء ملفات الرخص بجواره (licenses/).
     pub notice: Option<String>,
     pub licenses: Vec<String>,
+    /// رخصة ميم (نصها العربي، LICENSE في جذر الحزمة المضمَّنة): تشمل المجمّع والمحرر. من المضمَّنة دائماً، ولو
+    /// استُعمل مجمّع مخصص.
+    pub license: Option<String>,
 }
 
 fn compiler_dir(state: &State<AppState>) -> Option<PathBuf> {
@@ -474,6 +477,7 @@ pub fn about_info(app: AppHandle, state: State<AppState>) -> About {
         bundle: read("bundle-info.json").and_then(|text| serde_json::from_str(&text).ok()),
         notice: read("NOTICE"),
         licenses,
+        license: bundled(&app).dir.and_then(|d| std::fs::read_to_string(d.join("LICENSE")).ok()),
     }
 }
 

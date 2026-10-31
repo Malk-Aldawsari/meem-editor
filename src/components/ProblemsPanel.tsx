@@ -78,6 +78,20 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
                   {p.diag.id && <MessageId id={p.diag.id} />}
                   {group.items.length > 1 && <span className="problem-count" title="المشكلة نفسها في أكثر من موضع">×{group.items.length}</span>}
                   <span className="problem-text">{text}</span>
+                  {/* خطأ تشغيل (E0429/E0430): موضعا الإنشاء والتحرير ظاهران في الصف نفسه، وكلٌّ رابط إلى سطره */}
+                  {p.diag.phase === "runtime" && p.related.length > 0 && (
+                    <span className="problem-inline-related" data-testid="problem-runtime-related">
+                      {p.related.map((r, j) => (
+                        <span
+                          key={j} className={`problem-place ${r.file && r.line > 0 ? "problem-link" : ""}`} data-kind={r.kind}
+                          onClick={(e) => { e.stopPropagation(); if (r.file && r.line > 0) onOpen(r.file, r.line, 1); }}
+                        >
+                          {RELATED_LABEL[r.kind] ?? r.kind}{" "}
+                          {r.file === p.file ? <>سطر <span dir="ltr">{r.line}</span></> : <><bdi>{r.label}</bdi>:<span dir="ltr">{r.line}</span></>}
+                        </span>
+                      ))}
+                    </span>
+                  )}
                 </div>
                 {expanded && <Details group={group} onOpen={onOpen} />}
               </div>

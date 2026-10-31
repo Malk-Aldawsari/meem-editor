@@ -3,6 +3,7 @@
 
 mod compiler;
 mod crashlog;
+mod instance;
 mod links;
 mod recovery;
 mod debug_input;
@@ -56,6 +57,28 @@ fn e2e_report(line: String) {
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             let _ = writeln!(f, "{line}");
         }
+    }
+}
+
+/// اختبارات التشغيل الآلي (MCE_E2E_LOG وحده): يشغّل منفِّذ المحرر نفسه مرة ثانية بمسارات، كما يفعل النقر المزدوج على ملف
+/// .م والمحرر يعمل؛ يرجع رمز خروجه (التشغيل الثاني يرسل الملفات إلى هذا ويخرج).
+#[tauri::command(async)]
+fn e2e_launch_second(paths: Vec<String>) -> Result<Option<i32>, String> {
+    if std::env::var_os("MCE_E2E_LOG").is_none() {
+        return Err("لاختبارات التشغيل الآلي وحدها".into());
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut child = std::process::Command::new(exe).args(paths).spawn().map_err(|e| e.to_string())?;
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            return Ok(status.code());
+        }
+        if start.elapsed() > std::time::Duration::from_secs(20) {
+            let _ = child.kill();
+            return Err("التشغيل الثاني لم يخرج خلال 20 ثانية (فتح نافذة ثانية؟)".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
 
@@ -144,14 +167,28 @@ pub fn open_external(target: &str, is_url: bool) -> Result<(), String> {
 }
 
 fn main() {
+    // مثيل واحد: إن كان المحرر يعمل فالملفات الممرَّرة (النقر المزدوج على ملف .م) تُفتح فيه، وهذا التشغيل يخرج
+    let socket = instance::socket_path();
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let files = instance::path_args(std::env::args().skip(1), &cwd);
+    let mut listener = match instance::claim(&socket, &files) {
+        instance::Claim::Forwarded => return,
+        instance::Claim::Primary(listener) => Some(listener),
+        instance::Claim::Unavailable => None,
+    };
+    let primary = listener.is_some();
     prepare_webkit();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .setup(|app| {
+        .setup(move |app| {
             // أولاً: السجل وملتقط الأعطال، وهل انتهى التشغيل السابق على نحو غير متوقع
             let start = crashlog::install(app.handle());
             app.manage(crashlog::CrashState(Mutex::new(start)));
+            app.manage(instance::PendingFiles(Mutex::new(files)));
+            if let Some(listener) = listener.take() {
+                instance::serve(listener, app.handle().clone());
+            }
             let loaded = settings::load(app.handle());
             app.manage(AppState {
                 settings: Mutex::new(loaded),
@@ -211,6 +248,7 @@ fn main() {
             terminal::term_resize,
             terminal::term_scroll,
             terminal::term_search,
+            terminal::term_tail,
             terminal::term_redraw,
             terminal::term_busy,
             terminal::term_close,
@@ -237,6 +275,9 @@ fn main() {
             recovery::recovery_list,
             recovery::recovery_read,
             links::open_site_url,
+            instance::take_open_files,
+            instance::open_targets,
+            e2e_launch_second,
             set_dirty,
             confirm_close,
             e2e_report,
@@ -244,12 +285,15 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
-    app.run(|app_handle, event| {
+    app.run(move |app_handle, event| {
         if let RunEvent::Exit = event {
             // لا نترك صدفة ولا برنامجاً يتيماً بعد إغلاق المحرر
             app_handle.state::<AppState>().terminals.kill_all();
             // إغلاق سليم: لا حاجة لنسخ الاستعادة (ما لم يُحفظ تخلّى عنه المستخدم بنفسه في نافذة الإغلاق)
             recovery::clear_on_exit(app_handle);
+            if primary {
+                instance::release(&socket);
+            }
             crashlog::finish();
         }
     });

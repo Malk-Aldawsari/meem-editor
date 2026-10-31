@@ -31,6 +31,7 @@ interface Hooks {
   view: () => EditorView | null;
   tables: () => LanguageTables;
   problems: () => { name: string; items: Problem[] } | null;
+  settings: () => Settings | null;
 }
 
 export const hooks = () => (window as unknown as { __mce: Hooks }).__mce;
@@ -230,6 +231,9 @@ async function typeText(text: string) {
   await sleep(60);
 }
 
+// برنامج يستعمل قائمة بعد تحريرها عبر اسم آخر: E0429 بموضعي الإنشاء (2) والتحرير (4)
+const USE_AFTER_FREE = "# قائمة تُستعمل بعد تحريرها عبر اسم آخر\nق = [1, 2, 3]\nب = ق\nحرر(ق)\nج = [7, 6, 5]\nاطبع(ب[0], \" \", طول(ب))\n";
+
 // ------------------------------------------------------------ لاختبارات الاختصارات
 const SHORTCUT_SAMPLE = "س = 1\nص = س + 1\nاطبع(س، ص)\n";
 let shortcutOriginal = "";
@@ -285,6 +289,16 @@ const problemsCount = () => {
   const chip = q("problems");
   return chip ? [Number(chip.getAttribute("data-errors")), Number(chip.getAttribute("data-warnings"))] : null;
 };
+
+/** قائمة المشاكل مفتوحة/مغلقة أياً كانت حالتها (المحرر يفتحها وحده بعد خطأ تشغيل، فالنقر الأعمى قد يغلقها). */
+async function openProblems() {
+  if (!q("problems-panel")) await click("problems");
+  await waitFor("ظهور قائمة المشاكل", () => q("problems-panel"), 3000);
+}
+async function closeProblems() {
+  if (q("problems-panel")) await click("problems");
+  await waitFor("إخفاء قائمة المشاكل", () => !q("problems-panel"), 3000);
+}
 
 async function waitProblems(errors: number, warnings: number, timeoutMs = 6000) {
   await waitFor(`نتيجة الفحص ${errors}/${warnings}`, () => {
@@ -650,11 +664,12 @@ const stdlibTests: Test[] = [
     const cases = await only("حالات على كسر");
     check(cases.message.includes("كسر") && cases.message.includes("حالات") && at(cases) === "2:7" && cases.text === "س", `حالات على كسر: ${at(cases)} ${JSON.stringify(cases)}`);
     check(cases.message.includes("قارن بـ"), `تلميح المجمّع غير معروض: ${cases.message}`);
-    await click("problems");
+    await openProblems();
+    const rowsText = () => [...document.querySelectorAll<HTMLElement>('[data-testid="problem"]')].map((r) => r.textContent).join(" | ");
     const row = await waitFor("صف المشكلة", () => {
       const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="problem"]')];
       return rows.length === 1 ? rows[0] : null;
-    });
+    }).catch(() => { throw new Error(`صفوف القائمة ليست صفاً واحداً: ${rowsText()}`); });
     check(row.textContent!.includes("ا.م:2:7"), row.textContent!);
     await shot("n3-cases-on-float");
     // 2) حقل بلا قيمة افتراضية بعد حقل له قيمة: الخطأ عند اسم الحقل
@@ -674,7 +689,7 @@ const stdlibTests: Test[] = [
     await shot("n5-import-not-utf8");
     const refused = await invoke("read_file", { name: "ترميز/مكسور.م" }).then(() => "", (e) => String(e));
     check(refused.includes("UTF-8"), `فتح ملف ليس UTF-8: ${refused}`);
-    await click("problems");
+    await closeProblems();
     return `${cases.message.slice(0, 40)} · ${field.message.slice(0, 40)} · ${encoding.message}`;
   }],
 
@@ -717,7 +732,7 @@ const stdlibTests: Test[] = [
     const details = await waitFor("تفاصيل التشخيص", () => q("problem-details"));
     check(details.textContent!.includes("UTF-8 من المحرر"), `التلميح: ${details.textContent}`);
     await shot("p2-not-utf8-open");
-    await click("problems");
+    await closeProblems();
     return problem.textContent!.slice(0, 90);
   }],
 
@@ -783,7 +798,7 @@ const stdlibTests: Test[] = [
     const misuse = editorDiagnostics().find((d) => d.severity === "error")!;
     const line = hooks().view()!.state.doc.lineAt(misuse.from);
     check(line.number === 3 && misuse.from - line.from === 4 && misuse.message.includes("!عدد") && misuse.message.includes("والا"), `!ن: ${line.number}:${misuse.from - line.from + 1} ${misuse.message}`);
-    await click("problems");
+    await openProblems();
     const row = await waitFor("صف المشكلة", () => document.querySelector<HTMLElement>('[data-testid="problem"]'));
     check(row.textContent!.includes("ا.م:3:5"), row.textContent!);
     (row.querySelector(".problem-main") as HTMLElement).click();
@@ -795,7 +810,7 @@ const stdlibTests: Test[] = [
     const enumError = editorDiagnostics().find((d) => d.severity === "error")!;
     const enumLine = hooks().view()!.state.doc.lineAt(enumError.from).number;
     await shot("q4-enum-missing-case");
-    await click("problems");
+    await closeProblems();
     await setEditorText(original);
     await waitProblems(0, 0, 15000);
     return `!ن عند 3:5؛ التعداد الناقص في السطر ${enumLine}: ${enumError.message.slice(0, 60)}`;
@@ -812,7 +827,7 @@ const stdlibTests: Test[] = [
     await waitFor("تشخيص في المحرر", () => editorDiagnostics().some((d) => d.severity === "error"), 8000);
     const mark = editorDiagnostics().find((d) => d.severity === "error")!;
     check(/^\[خطأ دلالي E\d{4}\] /.test(mark.message), `وسم التلميح: ${mark.message}`);
-    await click("problems");
+    await openProblems();
     const row = await waitFor("صف المشكلة", () => document.querySelector<HTMLElement>('[data-testid="problem"]'));
     const id = row.getAttribute("data-id") ?? "";
     check(/^E\d{4}$/.test(id) && row.querySelector('[data-testid="problem-id"]')?.textContent === id, `المعرّف في الصف: ${row.textContent}`);
@@ -837,7 +852,7 @@ const stdlibTests: Test[] = [
     check((await opened()).trim().endsWith(want), `فُتح رابط مرفوض: ${await opened()}`);
     check(!document.querySelector('[data-testid="problems-deprecated"]') && !document.body.textContent!.includes("صيغة مهجورة"), "واجهة المهجور ما زالت");
     await shot("s1-message-id");
-    await click("problems");
+    await closeProblems();
     await setEditorText(original);
     await waitProblems(0, 0, 15000);
     return `${id} نُسخ إلى الحافظة، و«شرح» طلب ${want.slice(4)}`;
@@ -948,6 +963,72 @@ const stdlibTests: Test[] = [
     return `${total} اختصاراً في النافذة`;
   }],
 
+  // ------------------------------------------------------------ ميم 0.10.0: أخطاء التشغيل، والتشغيل السريع، وفتح الملفات
+
+  ["0.10.0: خطأ التشغيل E0429 في قائمة المشاكل بموضعي الإنشاء والتحرير ظاهرين في الصف، ويفتح كلٌّ سطره", async () => {
+    const supported = (await invoke<{ options: { flag: string }[] }>("compiler_options")).options.map((o) => o.flag);
+    if (!supported.includes("--release")) return "تُخطّي: المجمّع بلا --release (قبل 0.10.0)";
+    await newFile("كاشف/بعد_التحرير.م");
+    await setEditorText(USE_AFTER_FREE);
+    // --check لا يبلّغه (لا تنفيذ في الفحص): القائمة فارغة قبل التشغيل
+    await waitProblems(0, 0, 15000);
+    await runAndWaitStart();
+    const kind = await waitExit();
+    check(/\[خطأ تشغيل E0429\]/.test(terminal()), `الطرفية: ${terminal().slice(-300)}`);
+    const row = await waitFor("صف E0429", () => document.querySelector<HTMLElement>('[data-testid="problem"][data-id="E0429"]'), 8000);
+    const places = [...row.querySelectorAll<HTMLElement>('[data-testid="problem-runtime-related"] .problem-place')];
+    check(places.length === 2, `المواضع في الصف: ${places.length}`);
+    check(places[0].textContent!.replace(/\s+/g, " ").includes("أُنشئت في سطر 2"), places[0].textContent!);
+    check(places[1].textContent!.replace(/\s+/g, " ").includes("حُرّرت في سطر 4"), places[1].textContent!);
+    check(row.querySelector('[data-testid="problem-id"]')?.textContent === "E0429", "المعرّف");
+    await shot("r1-runtime-e0429-problems");
+    places[1].click();
+    await waitFor("الانتقال إلى سطر التحرير", () => cursorLineCol()[0] === 4, 3000);
+    places[0].click();
+    await waitFor("الانتقال إلى سطر الإنشاء", () => cursorLineCol()[0] === 2, 3000);
+    // والسطران معلَّمان في المحرر نفسه (علامة على السطر كله)
+    const marked = editorDiagnostics().filter((d) => d.severity === "info").map((d) => hooks().view()!.state.doc.lineAt(d.from).number);
+    check(marked.includes(2) && marked.includes(4), `العلامات في المحرر: ${marked}`);
+    return `رمز الخروج: ${kind}`;
+  }],
+
+  ["0.10.0: «تشغيل سريع (--release)» ظاهر بجانب التشغيل: يمرّر --release، والافتراضي يشغّل بالكاشف", async () => {
+    const toggle = q("fast-run-toggle") as HTMLInputElement | null;
+    const supported = (await invoke<{ options: { flag: string }[] }>("compiler_options")).options.map((o) => o.flag);
+    if (!supported.includes("--release")) { check(!toggle, "الخيار ظاهر مع مجمّع بلا --release"); return "تُخطّي: المجمّع بلا --release"; }
+    check(toggle && !toggle.checked, "الخيار غير ظاهر، أو مفعّل افتراضياً");
+    toggle!.click();
+    await waitFor("حفظ الخيار", () => hooks().settings()?.run_flags?.["--release"] === true, 3000);
+    await runAndWaitStart();
+    await waitExit();
+    const screen = terminal();
+    check(/ --release/.test(screen), `الأمر بلا --release: ${screen.slice(0, 200)}`);
+    check(!/E0429/.test(screen), "الكاشف ما زال يعمل مع --release");
+    await sleep(500);
+    check(!document.querySelector('[data-testid="problem"][data-id="E0429"]'), "خطأ التشغيل القديم بقي في القائمة");
+    await shot("r2-fast-run");
+    (q("fast-run-toggle") as HTMLInputElement).click();
+    await waitFor("إلغاء الخيار", () => hooks().settings()?.run_flags?.["--release"] === false, 3000);
+    await setEditorText("اطبع(1)\n");
+    await click("save");
+    return "--release في الأمر، ولا E0429";
+  }],
+
+  ["فتح الملفات: تشغيل ثانٍ للمحرر بملف يفتحه في النافذة نفسها (مثيل واحد)، وملف ليس .م يُرفض بتنبيه", async () => {
+    const project = hooks().settings()!.project_dir!;
+    await invoke("save_file", { name: "مفتوح/من الخارج.م", content: "اطبع(\"فُتح\")\n", expectedStamp: null, force: false });
+    const code = await invoke<number | null>("e2e_launch_second", { paths: [`${project}/مفتوح/من الخارج.م`] });
+    check(code === 0, `رمز خروج التشغيل الثاني: ${code}`);
+    await waitFor("فتح الملف في النافذة نفسها", () => headerText().includes("من الخارج.م") && editorText().includes("فُتح"), 8000);
+    check(q("tab-مفتوح/من الخارج.م"), "لا تبويب للملف");
+    // وملف ليس .م يُرفض بتنبيه، والمحرر يبقى على ملفه
+    const second = await invoke<number | null>("e2e_launch_second", { paths: [`${project}/ملاحظات.txt`] });
+    check(second === 0, `رمز خروج التشغيل الثاني: ${second}`);
+    await waitFor("تنبيه «ليس ملف ميم»", () => q("notice")?.textContent?.includes("ليس ملف ميم"), 8000);
+    (q("notice")!.querySelector(".terminal-close") as HTMLButtonElement | null)?.click();
+    return "التشغيلان الثانيان خرجا بـ 0، والملف فُتح في النافذة نفسها";
+  }],
+
   ["خط Cairo مضمَّن: يُحمَّل من ملف محلي، ولا طلب إلى الشبكة، ورخصته OFL في «حول» وذكره في الإعدادات", async () => {
     await document.fonts.ready;
     const cairo = [...document.fonts].filter((f) => f.family.replace(/['"]/g, "") === "Cairo");
@@ -966,6 +1047,10 @@ const stdlibTests: Test[] = [
     const text = await waitFor("نص الرخصة", () => q("about-component-license")?.textContent, 3000);
     check(text.includes("SIL Open Font License") && text.includes("Cairo Project Authors"), text.slice(0, 200));
     await shot("f1-about-cairo-license");
+    // ورخصة ميم بنصها العربي من الحزمة المضمَّنة (LICENSE)، منذ 0.9.1
+    const meemLicense = q("about-meem-license")?.textContent ?? "";
+    const bundled = (await invoke<{ license: string | null }>("about_info")).license;
+    if (bundled) check(meemLicense === bundled && meemLicense.startsWith("رخصة ميم"), `نص رخصة ميم في «حول»: ${meemLicense.slice(0, 80)}`);
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await waitFor("إغلاق «حول»", () => !q("about-modal"), 3000);
     await click("settings");
@@ -1194,7 +1279,7 @@ const tests: Test[] = [
     let diags = await waitFor("علامات الملف الرئيسي", () => (editorDiagnostics().length === 2 ? editorDiagnostics() : null), 3000);
     check(diags.map((d) => d.text).join() === "اول_زائد_واحد,عميقة" && diags.every((d) => d.severity === "error"), JSON.stringify(diags));
     check(diags.every((d) => d.message.includes("في عامة.م، سطر 3")), "ملاحظة سطر المكتبة غير معروضة مع الخطأ");
-    await click("problems");
+    await openProblems();
     const rows = await waitFor("قائمة المشاكل", () => {
       const r = [...document.querySelectorAll('[data-testid="problem"]')];
       return r.length === 2 ? r : null;
@@ -1230,7 +1315,7 @@ const tests: Test[] = [
     await waitFor("المؤشر عند الجملة التنفيذية", () => cursorLineCol()[0] === 5, 3000);
     diags = await waitFor("علامة الملف المستورد", () => (editorDiagnostics().length === 1 ? editorDiagnostics() : null), 8000);
     check(diags[0].severity === "error" && diags[0].message.includes("برنامج لا مكتبة"), JSON.stringify(diags));
-    await click("problems");
+    await closeProblems();
     await waitFor("إخفاء القائمة", () => !q("problems-panel"));
   }],
 
@@ -1505,7 +1590,12 @@ const tests: Test[] = [
     for (const managed of ["--check", "--fix", "--json", "--stdin", "--overlay", "--version", "--list-keywords"]) check(!flags.includes(managed), `${managed} معروض`);
     const debugMem = flagBox("--debug-mem");
     check(Boolean(debugMem) === supported.includes("--debug-mem"), "--debug-mem معروض بلا دعم من المجمّع (أو العكس)");
-    if (debugMem) check(debugMem.checked, "--debug-mem غير مفعّل افتراضياً في وضع التطوير");
+    // ميم 0.10.0 (فيه --release): الكاشف افتراضي في meem نفسه، فلا خيار مفعّل افتراضياً (التشغيل كما يفعله meem)؛
+    // وقبله --debug-mem مفعّل افتراضياً في وضع التطوير
+    if (debugMem) {
+      const detectorDefault = supported.includes("--release");
+      check(debugMem.checked === !detectorDefault, `--debug-mem ${debugMem.checked ? "مفعّل" : "غير مفعّل"} افتراضياً (والمجمّع ${detectorDefault ? "فيه" : "بلا"} --release)`);
+    }
     await shot("settings-options");
     await typeInto("settings-extra", "--check");
     await click("settings-save");

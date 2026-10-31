@@ -749,7 +749,7 @@ mod tests {
         // 0.6.0: ‎-O0‎ مع build-o0 وحدها؛ و‎--cpu=native‎ من الإعدادات إن أعلنه المجمّع، ولا يُقبل في flags
         assert!(build_args("س.م", None, &["-O0".to_string()], &settings, &optimizing).unwrap_err().contains("-O0"));
         let mut listed = supported.options.clone();
-        listed.push(CompilerOption { flag: "--cpu=native".into(), description: String::new(), dev_only: false, scope: "build", takes_value: false });
+        listed.push(CompilerOption { flag: "--cpu=native".into(), description: String::new(), dev_only: false, default_on: false, scope: "build", takes_value: false });
         let current = Discovered { options: listed, features: vec!["build".into(), "build-o0".into(), "cpu-native".into()], source: "list-options" };
         assert_eq!(build_args("س.م", None, &["-O0".to_string()], &settings, &current).unwrap(), ["build", "س.م", "-O0", "--strict", "--json"]);
         assert!(build_args("س.م", None, &["--cpu=native".to_string()], &settings, &current).is_err());

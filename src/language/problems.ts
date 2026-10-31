@@ -59,6 +59,9 @@ export const RELATED_LABEL: Record<string, string> = {
   candidate: "تعريف محتمل",
   shadowed: "التعريف المحجوب",
   conflicting_file: "الملف المتعارض",
+  // أخطاء التشغيل E0429/E0430 (ميم 0.10.0): أين أُنشئت القيمة وأين حُرّرت
+  created: "أُنشئت في",
+  freed: "حُرّرت في",
 };
 
 /**

@@ -75,6 +75,8 @@ export interface CompilerOption {
   description: string;
   /** خيار تطوير: مفعّل افتراضياً في وضع «تطوير» ولا يُمرَّر في «نهائي». */
   dev_only: boolean;
+  /** مفعّل ما لم يختر المستخدم غير ذلك (خيارات التطوير، إلا مع مجمّع كاشفه افتراضي: فيه --release). */
+  default_on: boolean;
   /** القسم في مساعدة المجمّع: "run" خيارات التشغيل، "build" خيارات meem build. */
   scope: string;
   takes_value: boolean;
@@ -141,6 +143,8 @@ export interface About {
   /** نص NOTICE الذي تسلّمه حزمة المجمّع، وأسماء ملفات الرخص بجواره. */
   notice: string | null;
   licenses: string[];
+  /** نص رخصة ميم العربي (LICENSE في الحزمة المضمَّنة)، يشمل المحرر والمجمّع. */
+  license: string | null;
 }
 
 export interface LoadedFile {

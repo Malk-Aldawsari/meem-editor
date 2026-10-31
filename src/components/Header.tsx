@@ -24,6 +24,9 @@ interface HeaderProps {
   /** هل المعروض ملف مصدري (.م)؟ وما الذي يشغّله زر التشغيل (الملف الرئيسي للمشروع إن عُيّن، وإلا المعروض). */
   isSource: boolean;
   runTarget: string | null;
+  /** «تشغيل سريع (--release)»: null إن لم يعلنه المجمّع، وإلا هل هو مفعّل. */
+  fastRun: boolean | null;
+  onToggleFastRun: () => void;
   /** أمر «بناء» (ملف تنفيذي مستقل): لا يظهر إلا إن أعلن المجمّع دعمه. */
   canBuild: boolean;
   onBuild: () => void;
@@ -33,7 +36,7 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({
   fileName, dirty, hasProject, isRunning, canFix, fixing, warnings, onFix,
-  onOpenFolder, onNewFile, onSave, onRun, onStop, onSettings, onAbout, onShortcuts, onPreset, hasPreset, isSource, runTarget, canBuild, onBuild, terminalHidden, onToggleTerminal,
+  onOpenFolder, onNewFile, onSave, onRun, onStop, onSettings, onAbout, onShortcuts, onPreset, hasPreset, isSource, runTarget, fastRun, onToggleFastRun, canBuild, onBuild, terminalHidden, onToggleTerminal,
 }) => (
   <header className="app-header">
     <button className="btn" onClick={onOpenFolder} data-testid="open-folder">📂 فتح مجلد</button>
@@ -48,6 +51,16 @@ export const Header: React.FC<HeaderProps> = ({
         className="btn btn-run" onClick={onRun} disabled={!runTarget} data-testid="run"
         title={runTarget ? `يحفظ ثم يشغّل: ${runTarget}` : "افتح ملف .م أو عيّن ملفاً رئيسياً للمشروع"}
       >▶ تشغيل</button>
+    )}
+    {fastRun !== null && (
+      <label
+        className={`fast-run ${fastRun ? "on" : ""}`} data-testid="fast-run"
+        title={"تشغيل سريع للقياس: يمرّر --release، أي بلا كاشف الذاكرة. أسرع وأخف، لكن الاستعمال بعد التحرير يصير سلوكاً غير معرَّف" +
+          " (ناتج خاطئ أو سقوط) بدل خطأ واضح. الافتراضي (غير مفعّل) يشغّل كما يفعل meem: بالكاشف."}
+      >
+        <input type="checkbox" checked={fastRun} onChange={onToggleFastRun} disabled={isRunning} data-testid="fast-run-toggle" />
+        تشغيل سريع (<span dir="ltr">--release</span>)
+      </label>
     )}
     {canBuild && (
       <button

@@ -211,6 +211,41 @@ impl Screen {
         (-history..self.size.rows as i32).map(|l| self.line_text(Line(l))).collect()
     }
 
+    /// آخر max سطر منطقي من السجل والشاشة (الصف الملتف يُضم إلى ما بعده)، من الأقدم. لقراءة ما طبعه برنامج انتهى
+    /// (أخطاء التشغيل لقائمة المشاكل) ولو التفّ سطر الخطأ الطويل على أكثر من صف.
+    pub fn logical_tail(&self, max: usize) -> Vec<String> {
+        let history = self.term.grid().history_size() as i32;
+        let last_col = Column(self.size.cols.saturating_sub(1) as usize);
+        let mut lines: Vec<String> = Vec::new();
+        let mut current = String::new();
+        for l in -history..self.size.rows as i32 {
+            let line = Line(l);
+            if self.term.grid()[line][last_col].flags.contains(Flags::WRAPLINE) {
+                // الصف كله نص يكمل في التالي: لا تُقص الفراغات من آخره
+                let row = &self.term.grid()[line];
+                for col in 0..self.size.cols as usize {
+                    let cell = &row[Column(col)];
+                    if !cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                        current.push(cell.c);
+                        current.extend(cell.zerowidth().unwrap_or(&[]));
+                    }
+                }
+            } else {
+                current.push_str(&self.line_text(line));
+                lines.push(std::mem::take(&mut current));
+            }
+        }
+        if !current.is_empty() {
+            lines.push(current);
+        }
+        // الأسطر الفارغة في أسفل الشاشة (بعد المحث) ليست مخرجات
+        while lines.last().is_some_and(|l| l.trim().is_empty()) {
+            lines.pop();
+        }
+        let skip = lines.len().saturating_sub(max);
+        lines.split_off(skip)
+    }
+
     /// يبحث في السجل والشاشة عن نص (بلا تمييز حالة الأحرف) ويمرّر العرض إلى السطر التالي أو السابق فيه.
     pub fn search(&mut self, query: &str, forward: bool) -> SearchResult {
         let needle = query.to_lowercase();
@@ -672,6 +707,12 @@ pub fn term_search(state: State<AppState>, id: u64, query: String, forward: bool
     with_session(&state, id, |s| Ok(s.with_screen(|screen| screen.search(&query, forward))))
 }
 
+/// آخر الأسطر المنطقية في طرفية (لقراءة أخطاء التشغيل بعد انتهاء برنامج).
+#[tauri::command]
+pub fn term_tail(state: State<AppState>, id: u64, lines: usize) -> Result<Vec<String>, String> {
+    with_session(&state, id, |s| Ok(s.with_screen(|screen| screen.logical_tail(lines.min(5000)))))
+}
+
 /// يطلب إعادة إرسال الشاشة كاملة (حين يُعرض تبويب كان مخفياً).
 #[tauri::command]
 pub fn term_redraw(state: State<AppState>, id: u64) -> Result<(), String> {
@@ -759,6 +800,24 @@ mod tests {
         // والتكبير يعيده كما كان
         screen.resize(6, 40);
         assert_eq!(text(&mut screen), wide);
+    }
+
+    #[test]
+    fn logical_tail_joins_wrapped_rows_and_keeps_order() {
+        let mut screen = Screen::new(5, 30);
+        for i in 1..=40 {
+            screen.process(format!("سطر {i}\r\n").as_bytes());
+        }
+        // سطر خطأ أطول من عرض الطرفية (30): يلتف على ثلاثة صفوف ويعود سطراً واحداً
+        let error = "[خطأ تشغيل E0429] سطر 6:7 - استعمال القائمة أو القاموس بعد التحرير (أُنشئت في السطر 2 وحُرّرت في السطر 4)";
+        screen.process(format!("{error}\r\n  اطبع(ب[0])\r\n$ ").as_bytes());
+        let tail = screen.logical_tail(4);
+        assert_eq!(tail.len(), 4, "{tail:?}");
+        assert_eq!(tail[0], "سطر 40");
+        assert_eq!(tail[1], error);
+        assert_eq!(tail[2], "  اطبع(ب[0])");
+        assert_eq!(tail[3], "$");
+        assert!(screen.logical_tail(1000).len() >= 43, "السجل كله");
     }
 
     #[test]

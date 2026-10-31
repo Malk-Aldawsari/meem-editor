@@ -17,6 +17,7 @@ import { EMPTY_LANGUAGE, LanguageInfo, LanguageTables, buildTables } from "./lan
 import { CheckResult, CompilerDiagnostic } from "./language/diagnostics";
 import { BuildInfo, BuildResult, CPU_NATIVE_FLAG, OPTIMIZE_FLAG, OPTIMIZE_OFF_FLAG, defaultOutput, describeBuild, outputProblem, relativeOutput, runLine, supportsBuild } from "./language/build";
 import { Problem, buildProblems, countProblems, dirOf, markersFor, mergeProblems, projectName, resolvePath } from "./language/problems";
+import { outputAfter, parseRuntimeErrors } from "./language/runtime";
 import { ModuleCandidate, ModuleInfo, ModuleServices } from "./language/assist";
 import { ProblemsPanel } from "./components/ProblemsPanel";
 import { Notice } from "./components/Notice";
@@ -90,6 +91,8 @@ export default function App() {
   const [tables, setTables] = useState<LanguageTables>(EMPTY_TABLES);
   /** نتيجة آخر فحص، مع الملف الذي تخصه. */
   const [problems, setProblems] = useState<{ name: string; items: Problem[] } | null>(null);
+  /** أخطاء التشغيل من آخر تشغيل (E0429 بموضعي الإنشاء والتحرير...)، ومحتوى الملف عندئذ: تعديله يسقطها. */
+  const [runtimeProblems, setRuntimeProblems] = useState<{ name: string; content: string | undefined; items: Problem[] } | null>(null);
   const [problemsOpen, setProblemsOpen] = useState(false);
   /** قائمة المشاكل: ارتفاع صغير يُسحب، وتُطوى إلى شريطها. */
   const [problemsHeight, setProblemsHeight] = useState(PROBLEMS_HEIGHT);
@@ -210,6 +213,7 @@ export default function App() {
       await refreshEnv();
     }
     setProblems(null);
+    setRuntimeProblems(null);
     setMainFile((next.project_dir && next.projects?.[next.project_dir]?.main_file) || null);
     contextOf.current.clear();
     // نسخ استعادة لهذا المشروع لا تبقى بعد إغلاق سليم: وجودها يعني أن تشغيلاً سابقاً انتهى قبل حفظ ما فيها
@@ -233,8 +237,39 @@ export default function App() {
     }
   }, [openProjectDir]);
 
+  /**
+   * ملفات مُرِّرت إلى المحرر (`meem-editor ملف.م`، النقر المزدوج على ملف .م، أو تشغيل ثانٍ وهو يعمل): ملف داخل
+   * المشروع المفتوح يُفتح تبويباً؛ وخارجه يصير مجلده المشروع ثم يُفتح (إلا إن كان في المحرر ما لم يُحفظ)؛ والمجلد مشروعاً.
+   */
+  const openPaths = async (paths: string[]) => {
+    type Target = { path: string; is_dir: boolean; name: string | null; parent: string };
+    const targets = await invoke<Target[]>("open_targets", { paths }).catch((err) => { fail(err); return [] as Target[]; });
+    for (const t of targets) {
+      if (!t.is_dir && !t.path.endsWith(extensionRef.current)) {
+        setNotice(`ليس ملف ميم (${extensionRef.current}): ${t.path}`);
+        continue;
+      }
+      if (t.name && !t.is_dir) {
+        await selectFile(t.name, true);
+        continue;
+      }
+      if (Object.values(docsRef.current).some(isDirty)) {
+        setNotice(`«${t.path}» خارج المشروع المفتوح، وفي المحرر تعديلات غير محفوظة: احفظها ثم افتحه مرة أخرى.`);
+        continue;
+      }
+      await openProjectDir(t.is_dir ? t.path : t.parent);
+      if (!t.is_dir) await selectFile(t.path.slice(t.parent.length + 1), true);
+    }
+  };
+  const openPathsRef = useRef(openPaths);
+  openPathsRef.current = openPaths;
+
   useEffect(() => {
-    invoke<Settings>("get_settings").then(loadProject).catch(fail);
+    invoke<Settings>("get_settings")
+      .then(loadProject)
+      .then(() => invoke<string[]>("take_open_files"))
+      .then((paths) => (paths.length ? openPathsRef.current(paths) : undefined))
+      .catch(fail);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -467,11 +502,14 @@ export default function App() {
       if (termHiddenRef.current) toggleTerminal();           // الطرفية هي وسيلة التشغيل الوحيدة: تُظهَر
       // «meem» القصير حيث مجلد المجمّع الحالي في مسار الطرفية (كل طرفية يفتحها المحرر)، ومساره الكامل في
       // طرفية فُتحت قبل تغيير المجمّع المخصص
+      setRuntimeProblems(null);
+      let sent = "";
       const terminal = await terminalRef.current!.runCommand(async (id) => {
         const current = await invoke<boolean>("term_has_compiler", { id, dir }).catch(() => false);
-        return [current ? command : shellQuote(program), ...words].join(" ");
+        sent = [current ? command : shellQuote(program), ...words].join(" ");
+        return sent;
       }, "تشغيل");
-      watchRun(terminal, name);
+      watchRun(terminal, name, sent);
     } catch (err) {
       fail(err);
       setStatus({ kind: "failed", label: "❌ تعذّر بدء التشغيل" });
@@ -479,7 +517,7 @@ export default function App() {
   };
 
   /** يتابع برنامجاً كُتب أمره في طرفية: «يعمل» حتى تعود الطرفية إلى سطر الصدفة (لا برنامج في واجهتها). */
-  const watchRun = (terminal: number, label: string) => {
+  const watchRun = (terminal: number, label: string, runCommand?: string) => {
     const started = Date.now();
     run.current.terminal = terminal;
     setStatus({ kind: "running", label: `⏳ يعمل: ${label}` });
@@ -492,6 +530,16 @@ export default function App() {
         window.clearInterval(run.current.timer);
         run.current.terminal = null;
         setStatus({ kind: "finished", label: `■ انتهى التشغيل: ${label} · ${((Date.now() - started) / 1000).toFixed(1)} ث` });
+        // أخطاء التشغيل (لا يبلّغها الفحص): من مخرجات هذا التشغيل في الطرفية إلى قائمة المشاكل
+        if (runCommand) {
+          invoke<string[]>("term_tail", { id: terminal, lines: 400 }).then((lines) => {
+            const items = parseRuntimeErrors(outputAfter(lines, runCommand), label);
+            if (!items.length) return;
+            setRuntimeProblems({ name: label, content: docsRef.current[label]?.content, items });
+            setProblemsOpen(true);
+            setProblemsCollapsed(false);
+          }).catch(() => undefined);
+        }
       }
     }, 150);
   };
@@ -662,6 +710,29 @@ export default function App() {
   useEffect(() => {
     invoke("set_dirty", { dirty: anyDirty }).catch(() => {});
   }, [anyDirty]);
+
+  // «تشغيل سريع (--release)» ظاهر بجانب زر التشغيل إن أعلنه المجمّع الحالي (ميم 0.10.0 وما بعده)
+  const [releaseSupported, setReleaseSupported] = useState(false);
+  // لا يُسأل المجمّع أثناء فحصه الذاتي: compiler_options ينتظر نتيجته فيشغل خيطاً من خيوط الأوامر حتى ينتهي
+  const envReady = env && !env.checking ? `${env.meem}\u0000${env.build}` : null;
+  useEffect(() => {
+    if (envReady === null) return;
+    let alive = true;
+    invoke<RunOptions>("compiler_options")
+      .then((r) => alive && setReleaseSupported(r.options.some((o) => o.flag === "--release")))
+      .catch(() => alive && setReleaseSupported(false));
+    return () => { alive = false; };
+  }, [envReady]);
+  const toggleFastRun = async () => {
+    const current = settingsRef.current;
+    if (!current) return;
+    const on = !current.run_flags?.["--release"];
+    try {
+      setSettings(await invoke<Settings>("set_settings", { settings: { ...current, run_flags: { ...current.run_flags, "--release": on } } }));
+    } catch (err) {
+      fail(err);
+    }
+  };
 
   // استعادة ما لم يُحفظ: كل ملف معدّل غير محفوظ (محتواه أو «إدخاله الجاهز») يُنسخ إلى مجلد الاستعادة كل 10 ثوانٍ وعند
   // فقدان النافذة التركيز (إن تغيّر منذ آخر نسخة)، ونسخته تُحذف حين يُحفظ أو يُتخلّى عنه أو يُغلق تبويبه
@@ -866,6 +937,8 @@ export default function App() {
       p.then((un) => (disposed ? un() : unlisteners.push(un)));
 
     track(listen("close-requested", () => setModal({ type: "close" })));
+    // تشغيل ثانٍ للمحرر مرّر ملفات: تُفتح في هذه النافذة
+    track(listen<{ files: string[] }>("open-files", (event) => void openPathsRef.current(event.payload.files)));
     // أُغلق المحرر في التشغيل السابق على نحو غير متوقع (علامة التشغيل باقية): يُخبر المستخدم ويُدلّ على السجل
     invoke<{ unexpected: boolean; previous_start: string; log_dir: string }>("crash_status")
       .then((s) => { if (!disposed && s.unexpected) setModal({ type: "crashed", logDir: s.log_dir, since: s.previous_start }); })
@@ -995,10 +1068,14 @@ export default function App() {
   const activeIsSource = isSource(activeDoc?.name);
 
   /** مشاكل آخر فحص للملف المعروض (ومعه الملف الرئيسي إن كان يستورده)، وعلامات هذا الملف منها. */
-  const shownProblems = useMemo(
-    () => (active && problems?.name === active ? problems.items : NO_PROBLEMS),
-    [active, problems],
-  );
+  const shownProblems = useMemo(() => {
+    const checked = active && problems?.name === active ? problems.items : NO_PROBLEMS;
+    return active && runtimeProblems?.name === active ? mergeProblems(runtimeProblems.items, checked) : checked;
+  }, [active, problems, runtimeProblems]);
+  // تعديل الملف بعد التشغيل يجعل مواضع أخطاء التشغيل قديمة
+  useEffect(() => {
+    if (runtimeProblems && docs[runtimeProblems.name] && docs[runtimeProblems.name].content !== runtimeProblems.content) setRuntimeProblems(null);
+  }, [docs, runtimeProblems]);
   const activeMarkers = useMemo(
     () => (active && shownProblems.length ? markersFor(active, shownProblems) : NO_DIAGNOSTICS),
     [active, shownProblems],
@@ -1055,6 +1132,8 @@ export default function App() {
             hasPreset={Boolean(activeDoc?.input.trim())}
             isSource={activeIsSource}
             runTarget={runTargetOf(active)}
+            fastRun={releaseSupported ? Boolean(settings?.run_flags?.["--release"]) : null}
+            onToggleFastRun={() => void toggleFastRun()}
             canBuild={supportsBuild(tables.info.features)}
             onBuild={() => { const target = runTargetOf(activeRef.current); if (target) setModal({ type: "build", target }); }}
           />
@@ -1408,7 +1487,9 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
     return () => { alive = false; };
   }, []);
 
-  const isOn = (o: CompilerOption) => (o.dev_only && profile === "final" ? false : flags[o.flag] ?? o.dev_only);
+  const isOn = (o: CompilerOption) => (o.dev_only && profile === "final" ? false : flags[o.flag] ?? o.default_on);
+  const releaseOn = Boolean(options?.some((o) => o.flag === "--release" && isOn(o)));
+  const excludedByRelease = (o: CompilerOption) => releaseOn && (o.flag === "--debug" || o.flag === "--debug-mem");
 
   return (
     <Modal
@@ -1459,7 +1540,8 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
             <code dir="ltr">{o.flag}</code>
             <span className="option-text">
               {o.description}
-              {o.dev_only && (profile === "final" ? " — لا يُمرَّر في الوضع النهائي" : " — خيار تطوير، مفعّل افتراضياً")}
+              {o.dev_only && (profile === "final" ? " — لا يُمرَّر في الوضع النهائي" : o.default_on ? " — خيار تطوير، مفعّل افتراضياً" : " — خيار تطوير")}
+              {excludedByRelease(o) && " — لا يُمرَّر مع --release (لا يجتمعان)"}
             </span>
           </label>
         ))}
@@ -1647,6 +1729,11 @@ function AboutModal({ onClose }: { onClose: () => void }) {
               )}
             </tbody>
           </table>
+          <h4 className="about-heading">رخصة ميم</h4>
+          {about.license
+            ? <pre className="about-notice about-meem-license" dir="rtl" data-testid="about-meem-license">{about.license}</pre>
+            : <p className="field-hint">نص الرخصة غير موجود في الحزمة المضمَّنة (LICENSE).</p>}
+          <p className="field-hint">ونسختها الإنجليزية الإرشادية LICENSE.en بجوارها، وفي ‎/usr/share/doc/meem-editor/‎ بعد التثبيت.</p>
           <h4 className="about-heading">رخص المكوّنات المضمَّنة مع المجمّع</h4>
           {about.notice
             ? <pre className="about-notice" dir="auto" data-testid="about-notice">{about.notice}</pre>

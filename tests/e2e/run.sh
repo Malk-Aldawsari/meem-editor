@@ -96,6 +96,7 @@ launch() {   # launch وضع مهلة
   VITE_E2E_ZSH="${MCE_E2E_ZSH:-}" MCE_TRASH_DIR="$W/trash" MCE_CONFIG_DIR="$W/cfg" MCE_E2E_LOG="$W/e2e.log" VITE_E2E=1 VITE_E2E_PROJECT="$W/proj" VITE_E2E_MODE="$1" VITE_E2E_FAKE_MEEM="$W/fake/meem" VITE_E2E_BUNDLE="$BUNDLE" VITE_E2E_SLOW_MEEM="$W/slow/meem" VITE_E2E_BROKEN_MEEM="$W/broken/meem" VITE_E2E_BUILD_MEEM="$W/withbuild/meem" VITE_E2E_LOGGED_MEEM="$W/logged/meem" VITE_E2E_OLD_MEEM="$W/old/meem" \
     MCE_DATA_DIR="$W/data" MCE_OPEN_LOG="$W/proj/.open-log" VITE_E2E_DATA="$W/data" \
     XDG_DATA_HOME="$W/xdg/data" XDG_CACHE_HOME="$W/xdg/cache" \
+    MCE_INSTANCE_SOCKET="$W/instance.sock" \
     timeout "$2" npm run tauri dev > "$W/tauri-$1.log" 2>&1
   echo "tauri dev ($1) exit=$?  (مجلد العمل: $W)"
   # المرحلة التي تنتهي بعطل مقصود لا تبلغ DONE: يُوقف منسّقها هنا
