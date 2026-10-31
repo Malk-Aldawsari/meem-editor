@@ -88,6 +88,25 @@ if [ -z "${APPIMAGE:-}" ]; then
 else
   say "appimage-icon: $(podman exec mce-distro-run sh -c 'for f in /tmp/.mount_*/meem-editor.png /tmp/.mount_*/.DirIcon; do [ -e "$f" ] && md5sum -b "$f" | cut -c1-12; done' 2>&1 | tr '\n' ' ')(md5 لـ meem-editor.png و.DirIcon)"
 fi
+# 0.4.0: مثيل واحد وفتح ملف ممرَّر: تشغيل ثانٍ بملف .م والمحرر يعمل يرسله إليه ويخرج، والملف يُفتح في النافذة نفسها
+START=/usr/bin/meem-editor; [ -n "${APPIMAGE:-}" ] && START=/opt/editor.AppImage
+say "second-launch: $(podman exec -w /proj mce-distro-run sh -c "timeout 20 $START /proj/تعداد.م; echo rc=\$?" 2>&1 | tail -1)، النوافذ: $(DISPLAY=$DISPLAY /usr/bin/python3 -c '
+from Xlib import display
+d=display.Display(); n=0
+def walk(w):
+    global n
+    try:
+        if "meem-editor" in (w.get_wm_class() or ()) and w.get_wm_protocols(): n+=1
+        for c in w.query_tree().children: walk(c)
+    except Exception: pass
+walk(d.screen().root); print(n)' 2>&1)"
+sleep 3; shot v1e-opened-by-second-launch
+if [ -z "${APPIMAGE:-}" ]; then
+  say "mime-default: $(podman exec mce-distro-run sh -c 'grep -h "text/x-meem" /usr/share/applications/mimeinfo.cache 2>/dev/null || echo "لا mimeinfo.cache (desktop-file-utils غير مثبَّت)"; grep -h "^MimeType" /usr/share/applications/meem-editor.desktop' 2>&1 | tr '\n' ' ')"
+  say "license-doc: $(podman exec mce-distro-run sh -c 'ls /usr/share/doc/meem-editor/ | tr "\n" " "; head -1 /usr/share/doc/meem-editor/LICENSE' 2>&1 | tr '\n' ' ')"
+else
+  say "license-doc: $(podman exec mce-distro-run sh -c 'ls /tmp/.mount_*/usr/share/doc/meem-editor/ | tr "\n" " "' 2>&1)"
+fi
 say "meem-in-package: $(podman exec mce-distro-run sh -c 'for m in /usr/lib/meem-editor/meem/meem /tmp/.mount_*/usr/lib/meem-editor/meem/meem; do [ -x "$m" ] && exec "$m" --version; done; echo غير موجود' 2>&1 | head -1)"
 
 # مثال الأخطاء ثم التعداد بزر التشغيل (الشجرة مرتّبة: اخطاء_جرب_والا، تعداد، كتابة)
