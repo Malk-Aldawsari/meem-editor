@@ -32,3 +32,6 @@ public/third-party-licenses.json
 # حزم الإصدار نفسها لا تُودَع (README.md وSHA256SUMS يُودَعان)
 release/*.deb
 release/*.AppImage
+
+# إعدادات Claude Code المحلية لهذا الجهاز (أذونات): لا تُودَع
+.claude/settings.local.json
