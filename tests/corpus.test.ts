@@ -97,7 +97,12 @@ function highlightProblems(source: string, t: Truth): string[] {
     const tok = byPos.get(`${line}:${col}`);
     if (tok?.kind !== kind) problems.push(`${what} لُوّن ${tok?.kind ?? "لا شيء"} لا ${kind}: «${tok?.text}» في ${show(line, col)}`);
   };
-  for (const [line, col] of t.types) expectKind(line, col, "Type", "نوع");
+  for (const [line, col] of t.types) {
+    // نوع الصف (0.14) يبدأ عند المجمّع بقوسه: (خارج عدد64, باقي عدد64). القوس يبقى ترقيماً في المحرر، وما بداخله يُفحص
+    const tok = byPos.get(`${line}:${col}`);
+    if (tok?.text === "(" && tok.kind === "Punctuation") continue;
+    expectKind(line, col, "Type", "نوع");
+  }
   for (const [line, col] of t.fields) expectKind(line, col, "Field", "حقل هيكل");
   for (const [line, col] of t.named) expectKind(line, col, "Field", "اسم في إنشاء بالأسماء");
 

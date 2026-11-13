@@ -43,8 +43,12 @@ export const highlightStyle = HighlightStyle.define([
  *   params معاملات تعريف دالة: اسم ثم نوع
  *   type   وسائط نوع: قائمة[عدد] — كل اسم بداخلها نوع؛ ومعاملات نوع دالة: داله(عدد, نص) — وبعد غلقها نوع الإرجاع
  *   other  فهرسة أو قائمة أو قاموس
+ * ومنذ ميم 0.14–0.16 (حسب features في وصف المجمّع):
+ *   tuple       نوع صف في موضع النوع:  (خارج عدد64, باقي عدد64) — اسم ثم نوع، وقوسه جزء من النوع
+ *   typeparams  معاملات نوع بعد اسم يُعرَّف:  داله اكبر[ن](...)، هيكل زوج[ا, ب]: — أسماء تُعرَّف لا أنواع
+ *   errset      مجموعة أخطاء في نوع الإرجاع:  داله ف() !{غير_موجود, ممنوع} نص:
  */
-type BracketKind = "call" | "params" | "type" | "functype" | "other";
+type BracketKind = "call" | "params" | "type" | "functype" | "other" | "tuple" | "typeparams" | "errset";
 
 interface ModeState {
   inString: boolean;
@@ -79,6 +83,21 @@ interface ModeState {
   /** الرمز السابق اسم وحدة؛ وبعد نقطتها يأتي عضو من الوحدة لا حقل. */
   modulePending: boolean;
   afterModuleDot: boolean;
+  /** القوس المربع التالي يفتح معاملات نوع لاسم يُعرَّف (داله ف[ن]، هيكل زوج[ا, ب]). */
+  typeParamsNext: boolean;
+  /** القوس المعقوف التالي يفتح مجموعة أخطاء (بعد «!» في موضع النوع). */
+  errSetNext: boolean;
+  /** الاسم الذي يُعرَّف الآن تعداد (تعداد اسم:)؛ وبعد نقطتيه قد يأتي عرضه:  تعداد حالة: طبيعي16 */
+  definesEnum: boolean;
+  enumHeader: boolean;
+  /** إزاحة سطر «تعداد الاسم:» الذي نحن داخل جسمه (أعضاؤه، وقد تحمل حمولة:  دائرة(نق كسر64))؛ -1 خارجه. */
+  enumIndent: number;
+  inEnumBody: boolean;
+  /** الأنواع المعمَّمة المعرَّفة حتى هذا السطر (هيكل زوج[ا, ب]:): بعدها «زوج[نص, كسر64](...)» وسائط نوع صريحة. */
+  generics: string[];
+  /** الاستدعاء الذي يليه قوسه (اسمه)، واستدعاءات القوس المفتوحة بأسمائها ورقم الوسيط الحالي. */
+  callNext: string;
+  calls: { name: string; arg: number }[];
 }
 
 const DIGIT = "[0-9\\u0660-\\u0669\\u06F0-\\u06F9]";
@@ -87,7 +106,27 @@ const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export function buildMode(tables: LanguageTables) {
   const ident = new RegExp(`^${tables.identChars}+`);
   const identChar = new RegExp(tables.identChars);
-  const number = new RegExp(`^${DIGIT}+(?:\\.(?!\\.)${DIGIT}*)?`);
+  const has = (feature: string) => tables.info.features.includes(feature);
+  const tuples = has("tuples");
+  const taggedUnion = has("tagged-union");
+  const genericDefs = has("generic-functions") || has("generic-types");
+  const explicitTypeArgs = has("explicit-type-arguments");
+  const opaqueCStruct = has("opaque-c-struct");
+  const typeArgsInCalls = has("number-bases") && tuples;          // 0.14
+  // مواضع وسائط النوع لكل مدمجة، من صيغة استعمالها في وصف المجمّع:  حوّل(قيمة, نوع) ← 1   احجز(نوع, عدد[, المخصص]) ← 0
+  // (المجمّع يعرفها type_args ولا يعلنها في --list-keywords بعد)
+  const typeArgPositions = new Map<string, number[]>();
+  for (const [name, b] of tables.builtins) {
+    const params = /\(([^)]*)\)/.exec(b.usage ?? "")?.[1];
+    if (!params) continue;
+    const positions = params.replace(/[[\]]/g, "").split(",").map((p) => p.trim())
+      .flatMap((p, i) => (p === "نوع" || p === "النوع" ? [i] : []));
+    if (positions.length) typeArgPositions.set(name, positions);
+  }
+  // منذ 0.14 (number-bases): 0xFF و0b1010، والأُسّ 1.5e10 (أضافه 0.12؛ يُتبع هنا الميزة التي يعلنها المجمّع)
+  const number = has("number-bases")
+    ? new RegExp(`^(?:0[xX][0-9A-Fa-f]+|0[bB][01]+|${DIGIT}+(?:\\.(?!\\.)${DIGIT}*)?(?:[eE][+-]?${DIGIT}+)?)`)
+    : new RegExp(`^${DIGIT}+(?:\\.(?!\\.)${DIGIT}*)?`);
   // الصيغ داخل النص والرمز من وصف المجمّع: \n \t ... و(منذ 0.8.0) \xHH و\uHHHH. وصف بلا صيغ (مجمّع لم يصل بعد):
   // كل «\» وحرف صيغة، كما كان. ما سواها من «\» وحرف يبقى نصاً كما كُتب (عقد الأدوات).
   const { escapes, numeric_escapes: numeric = {} } = tables.info.string;
@@ -116,6 +155,13 @@ export function buildMode(tables: LanguageTables) {
   // هيكل_سي [معبّأ] اسم:
   const packed = [...tables.packedWords].map(escapeRegExp).join("|");
   const cStructFollow = new RegExp(`^[ \\t]+(?:(?:${packed || "(?!)"})[ \\t]+)?${tables.identChars}+[ \\t]*:`);
+  // الهيكل المبهم (0.14):  هيكل_سي ملف_c   بلا نقطتين ولا حقول
+  const opaqueFollow = new RegExp(`^[ \\t]+${tables.identChars}+[ \\t]*(?:${escapeRegExp(tables.info.comment)}|$)`);
+  // نوع صف بعد اسم:  ز (س عدد64, ص عدد64)   ومعامل  داله مجموع(ز (س عدد64, ...))
+  // (بفراغ قبل القوس: «اطبع(س و ص)» استدعاء لا صف)
+  const tupleAhead = new RegExp(`^[ \\t]+!?\\([ \\t]*(${tables.identChars}+)[ \\t]+!?(${tables.identChars}+)`);
+  // وسائط نوع صريحة لنوع معمَّم: المجمّع يقرأ «اسم[...]» وسائط نوع حين فيها فاصلة (نتيجة[عدد64] وحدها فهرسة عند المحلل)
+  const typeArgsWithComma = /^[ \t]*\[[^\]]*,/;
   const restIsBlank = new RegExp(`^[ \\t]*(?:${escapeRegExp(comment)}|$)`);
   const startsNumber = new RegExp(`^${DIGIT}`);
 
@@ -124,6 +170,13 @@ export function buildMode(tables: LanguageTables) {
   const followedByAssign = (stream: StringStream) => stream.match(/^[ \t]*=(?!=)/, false);
   /** هل يلي الاسمَ اسمٌ آخر (لا عدد ولا كلمة مفتاحية)؟ هذا شكل التصريح: «اسم نوع». */
   const followedByType = (stream: StringStream): boolean => {
+    if (tuples) {
+      const t = stream.match(tupleAhead, false) as RegExpMatchArray | null;
+      if (t && !startsNumber.test(t[2]) && !tables.keywords.has(t[1])) {
+        const kw = tables.keywords.get(t[2]);
+        if (!kw || kw.contextual || tables.types.has(t[2])) return true;
+      }
+    }
     const m = stream.match(nextTypeWord, false) as RegExpMatchArray | null;
     if (!m || startsNumber.test(m[1])) return false;
     const kw = tables.keywords.get(m[1]);
@@ -151,7 +204,9 @@ export function buildMode(tables: LanguageTables) {
     if (tables.globalWords.has(text)) return Boolean(stream.match(contextualFollow, false));
     // منذ 0.7.0:  تعداد اسم:   هيكل_سي [معبّأ] اسم:   اخطاء:   بلا_فحص تعبير   بلا_افتراضي (وحدها)
     if (tables.enumWords.has(text)) return Boolean(stream.match(nameThenColon, false));
-    if (tables.cStructWords.has(text)) return Boolean(stream.match(cStructFollow, false));
+    if (tables.cStructWords.has(text)) {
+      return Boolean(stream.match(cStructFollow, false) || (opaqueCStruct && stream.match(opaqueFollow, false)));
+    }
     if (tables.errorSetWords.has(text)) return Boolean(stream.match(/^[ \t]*:/, false));
     if (tables.uncheckedWords.has(text)) return Boolean(stream.match(startsIdent, false));
     if (tables.noDefaultWords.has(text)) return Boolean(stream.match(restIsBlank, false));
@@ -169,6 +224,7 @@ export function buildMode(tables: LanguageTables) {
     state.afterModuleDot = false;
     state.modulePending = false;
     state.prev = "";
+    state.callNext = followedByCall(stream) ? text : "";
 
     // سطر الاستيراد:  استورد مكتبه [باسم م]
     if (state.importStage === 1 || state.importStage === 3) {
@@ -203,11 +259,21 @@ export function buildMode(tables: LanguageTables) {
     }
     if (state.expectDefinition) {
       state.expectDefinition = false;
-      // «هيكل اسم:» يفتح جسماً من الحقول؛ «داله اسم(» تليها المعاملات (ومثلها تصريح «خارجي»)
+      // معاملات نوع بعد الاسم:  داله اكبر[ن](...)   هيكل زوج[ا, ب]:   تعداد نتيجة[ن]:
+      if (genericDefs && followedByTypeArgs(stream)) {
+        state.typeParamsNext = true;
+        if (state.definesStruct || state.definesEnum) state.generics.push(text);
+      }
+      // «هيكل اسم:» يفتح جسماً من الحقول؛ «تعداد اسم:» جسماً من الأعضاء؛ «داله اسم(» تليها المعاملات (ومثلها «خارجي»)
       if (state.definesStruct) state.structIndent = stream.indentation();
-      else if (followedByCall(stream)) state.paramsNext = true;
+      else if (state.definesEnum) {
+        state.enumIndent = stream.indentation();
+        state.enumHeader = true;
+      } else if (followedByCall(stream)) state.paramsNext = true;
       return "langDefinition";
     }
+    // معاملات النوع نفسها أسماء تُعرَّف (ن، م)، لا أنواع
+    if (top === "typeparams") return "langDefinition";
     if (state.expectType || top === "type" || top === "functype") {
       state.expectType = false;
       state.typeArgsNext = Boolean(followedByTypeArgs(stream));
@@ -215,7 +281,7 @@ export function buildMode(tables: LanguageTables) {
       state.funcTypeNext = tables.functionWords.has(text) && Boolean(followedByCall(stream));
       return "langType";
     }
-    if (state.expectParam && top === "params") {
+    if (state.expectParam && (top === "params" || top === "tuple")) {
       state.expectParam = false;
       state.expectType = followedByType(stream);
       return "langVariable";
@@ -236,6 +302,7 @@ export function buildMode(tables: LanguageTables) {
       if (tables.definitionWords.has(text)) {
         state.expectDefinition = true;
         state.definesStruct = tables.structWords.has(text);
+        state.definesEnum = tables.enumWords.has(text);
       }
       if (atStart && kw.kind === "declaration") state.atStart = true;       // ثابت اسم نوع = ...
       if (atStart && tables.importWords.has(text)) state.importStage = 1;
@@ -243,11 +310,26 @@ export function buildMode(tables: LanguageTables) {
     }
     // الإنشاء بالأسماء: لاعب(اسم = "علي", صحه = 80) — ما قبل '=' اسم حقل لا متغير
     if (top === "call" && (prev === "(" || prev === ",") && followedByAssign(stream)) return "langField";
+    // عضو تعداد بحمولة (الاتحاد الموسوم، 0.15):  دائرة(نق كسر64) — ما بين القوسين كالمعاملات: اسم ثم نوع
+    if (taggedUnion && atStart && state.inEnumBody && followedByCall(stream)) {
+      state.paramsNext = true;
+      return "langVariable";
+    }
     // تصريح متغير بنوعه: «م مؤشر[عدد] = ...»
     if (atStart && followedByType(stream)) {
       state.expectType = true;
       return "langVariable";
     }
+    // وسيط نوع لمدمجة تأخذ نوعاً (منذ 0.14):  حوّل(س, مؤشر[عدد32])   احجز(مصفوفة[بايت, 3], 2)
+    // المحلل يقرأ نوعاً اسماً يليه «[» في موضع النوع وحده؛ والاسم المفرد تعبير كما كان (حلل(ن, عدد64))
+    const call = state.calls[state.calls.length - 1];
+    if (typeArgsInCalls && top === "call" && call && (prev === "(" || prev === ",") && followedByTypeArgs(stream)
+        && typeArgPositions.get(call.name)?.includes(call.arg)) {
+      state.typeArgsNext = true;
+      return "langType";
+    }
+    // نوع معمَّم بوسائط نوع صريحة (0.16):  زوج[نص, كسر64]("طول", 2.5)   اما[نص, عدد64].يمين(9)
+    if (explicitTypeArgs && state.generics.includes(text) && stream.match(typeArgsWithComma, false)) state.typeArgsNext = true;
     const builtin = tables.builtins.get(text);
     if (builtin && (builtin.reserved || followedByCall(stream))) return "langBuiltin";
     return followedByCall(stream) ? "langCall" : "langVariable";
@@ -256,23 +338,40 @@ export function buildMode(tables: LanguageTables) {
   function punctuation(p: string, stream: StringStream, state: ModeState) {
     const top = state.brackets[state.brackets.length - 1];
     if (p === "(") {
-      state.brackets.push(state.funcTypeNext ? "functype" : state.paramsNext ? "params" : "call");
+      const kind = state.funcTypeNext ? "functype" : state.paramsNext ? "params" : "call";
+      state.brackets.push(kind);
+      if (kind === "call") state.calls.push({ name: state.callNext, arg: 0 });
+      state.callNext = "";
       state.expectParam = state.paramsNext && !state.funcTypeNext;
       if (!state.funcTypeNext) state.paramsNext = false;
       state.funcTypeNext = false;
     } else if (p === "[") {
-      state.brackets.push(state.typeArgsNext ? "type" : "other");
+      state.brackets.push(state.typeParamsNext ? "typeparams" : state.typeArgsNext ? "type" : "other");
+      state.typeParamsNext = false;
     } else if (p === "{") {
-      state.brackets.push("other");
+      state.brackets.push(state.errSetNext ? "errset" : "other");
+      state.errSetNext = false;
     } else if (p === ")" || p === "]" || p === "}") {
-      state.brackets.pop();
-      // بعد قوس المعاملات (أو معاملات نوع دالة) يأتي نوع الإرجاع:  داله ف(...) قائمة[عدد]:   داله ف() !عدد:
-      if ((top === "params" || top === "functype") && stream.match(new RegExp(`^[ \\t]*!?${tables.identChars}`), false)) {
+      if (state.brackets.pop() === "call") state.calls.pop();
+      // بعد قوس المعاملات (أو معاملات نوع دالة، أو مجموعة الأخطاء) يأتي نوع الإرجاع:
+      //   داله ف(...) قائمة[عدد]:   داله ف() !عدد:   داله ف() (ا عدد64, ب عدد64):   داله ف() !{خطأ} نص:
+      if ((top === "params" || top === "functype" || top === "errset") && stream.match(returnTypeAhead, false)) {
         state.expectType = true;
       }
-    } else if (p === "," && top === "params") {
+      // بعد معاملات النوع:  داله اكبر[ن](ا ن, ...) — القوس التالي معاملات الدالة
+      if (top === "typeparams" && followedByCall(stream)) state.paramsNext = true;
+    } else if (p === "," && (top === "params" || top === "tuple")) {
       state.expectParam = true;
+    } else if (p === "," && top === "call" && state.calls.length) {
+      state.calls[state.calls.length - 1].arg++;
     } else if (p === ":" && state.brackets.length === 0) {
+      // عرض التعداد بعد نقطتي رأسه:  تعداد حالة: طبيعي16
+      if (state.enumHeader && stream.match(new RegExp(`^[ \\t]*${tables.identChars}`), false)) {
+        state.enumHeader = false;
+        state.expectType = true;
+        state.prev = p;
+        return;
+      }
       state.atStart = true;            // جملة في السطر نفسه:  اذا شرط: جملة
       state.prev = p;
       state.afterDot = false;
@@ -295,15 +394,25 @@ export function buildMode(tables: LanguageTables) {
     inString: false, expectDefinition: false, definesStruct: false, expectType: false, typeArgsNext: false, funcTypeNext: false, paramsNext: false,
     expectParam: false, atStart: true, afterDot: false, prev: "", brackets: [], structIndent: -1, inStructBody: false,
     importStage: 0, modules: [], modulePending: false, afterModuleDot: false,
+    typeParamsNext: false, errSetNext: false, definesEnum: false, enumHeader: false, enumIndent: -1, inEnumBody: false, generics: [],
+    callNext: "", calls: [],
   });
+  const returnTypeAhead = new RegExp(`^[ \\t]*!?(?:${tables.identChars}${tuples ? "|\\(|\\{" : ""})`);
 
-  /** اللغة سطرية: لا نص ولا قوس ولا نوع يمتد إلى السطر التالي؛ يبقى فقط «نحن في جسم هيكل». */
+  /**
+   * اللغة سطرية إلا داخل قوس (منذ 0.11: التعبير على عدة أسطر داخل () و[] و{}): القوس المفتوح وما ينتظره (اسم معامل بعد
+   * فاصلة) يمتدان إلى السطر التالي؛ وما عداهما يبدأ من جديد، ويبقى «نحن في جسم هيكل أو تعداد».
+   */
   function startLine(stream: StringStream, state: ModeState) {
-    let { structIndent } = state;
-    if (structIndent >= 0 && !stream.match(blankOrComment, false) && stream.indentation() <= structIndent) {
-      structIndent = -1;
-    }
-    Object.assign(state, fresh(), { structIndent, inStructBody: structIndent >= 0, modules: state.modules });
+    let { structIndent, enumIndent } = state;
+    const blank = Boolean(stream.match(blankOrComment, false));
+    if (structIndent >= 0 && !blank && stream.indentation() <= structIndent) structIndent = -1;
+    if (enumIndent >= 0 && !blank && stream.indentation() <= enumIndent) enumIndent = -1;
+    const open = state.brackets.length > 0 ? { brackets: state.brackets, calls: state.calls, expectParam: state.expectParam, atStart: false } : {};
+    Object.assign(state, fresh(), {
+      structIndent, inStructBody: structIndent >= 0, enumIndent, inEnumBody: enumIndent >= 0,
+      modules: state.modules, generics: state.generics,
+    }, open);
   }
 
   /** رمز غير الأسماء وعلامات الترقيم: ينهي بداية الجملة وكل توقّع معلّق. */
@@ -375,8 +484,24 @@ export function buildMode(tables: LanguageTables) {
           return "langKeyword";
         }
       }
-      // «!» قبل نوع في موضع النوع جزء منه:  داله ف() !عدد:   م !عدد = ...
+      // «!» قبل نوع في موضع النوع جزء منه:  داله ف() !عدد:   م !عدد = ...   ومنذ 0.14: !(صف)  و!{مجموعة أخطاء} نوع
       if (state.expectType && stream.match(new RegExp(`^!(?=${tables.identChars})`))) return "langType";
+      if (tuples && state.expectType && stream.match(/^!(?=[ \t]*[({])/)) {
+        state.errSetNext = Boolean(stream.match(/^[ \t]*\{/, false));
+        if (state.errSetNext) state.expectType = false;
+        return "langType";
+      }
+      // قوس نوع الصف في موضع النوع:  داله ف() (ا عدد64, ب عدد64):   قائمة[(س كسر64, ...)] — اسم ثم نوع كالمعاملات
+      const topNow = state.brackets[state.brackets.length - 1];
+      if (tuples && !state.funcTypeNext && (state.expectType || topNow === "type") && stream.eat("(")) {
+        state.brackets.push("tuple");
+        state.expectType = false;
+        state.expectParam = true;
+        state.atStart = false;
+        state.typeArgsNext = false;
+        state.prev = "(";
+        return "langPunctuation";
+      }
       for (const op of tables.symbolOperators) {
         if (stream.match(op)) {
           other(state);
@@ -398,7 +523,10 @@ export function buildMode(tables: LanguageTables) {
     blankLine(state) {
       state.inString = false;
     },
-    copyState: (s) => ({ ...s, brackets: s.brackets.slice(), modules: s.modules.slice() }),
+    copyState: (s) => ({
+      ...s, brackets: s.brackets.slice(), modules: s.modules.slice(), generics: s.generics.slice(),
+      calls: s.calls.map((c) => ({ ...c })),
+    }),
     tokenTable: tags,
     languageData: { commentTokens: { line: comment } },
   });
