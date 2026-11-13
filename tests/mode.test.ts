@@ -46,7 +46,8 @@ test("المعامل المنطقي في أول الجملة اسم عادي ك�
 test("الكلمة السياقية مفتاحية في صيغتها ومتغير خارجها", () => {
   for (const w of tables().globalWords) {
     assert.equal(kindOf(`    ${w} عداد, اخر`, w), "Keyword");
-    assert.equal(kindOf(`${w} = 2024`, w), "Variable");
+    // سياقية (حتى 0.10): خارج صيغتها اسم عادي؛ ومنذ 0.11 محجوزة: كلمة مفتاحية في كل موضع (والمجمّع يرفضها اسماً: E0433)
+    assert.equal(kindOf(`${w} = 2024`, w), tables().keywords.get(w)?.contextual ? "Variable" : "Keyword");
   }
 });
 
@@ -249,10 +250,15 @@ test("الكلمات السياقية: مفتاحية في صيغتها فقط،
     for (const def of [...t.definitionWords, ...t.constWords]) assert.equal(kindOf(`${priv} ${def} اسم`, priv), "Keyword", `${priv} ${def}`);
     assert.deepEqual(kinds(`${priv} داله مساعدة(س عدد) عدد:`).slice(0, 3), [`${priv}:Keyword`, "داله:Keyword", "مساعدة:Definition"]);
     assert.deepEqual(kinds(`${priv} ثابت حد عدد = 9`).slice(0, 4), [`${priv}:Keyword`, "ثابت:Keyword", "حد:Variable", "عدد:Type"]);
-    // خاص س = 1 يقرؤها المجمّع تصريحاً: متغير اسمه «خاص» من النوع «س»
-    assert.deepEqual(kinds(`${priv} س = 1`), [`${priv}:Variable`, "س:Type", "=:Operator", "1:Number"]);
-    assert.deepEqual(kinds(`${priv} = 5`), [`${priv}:Variable`, "=:Operator", "5:Number"]);
-    assert.equal(kindOf(`    ارجع ${priv}`, priv), "Variable");
+    // سياقية (حتى 0.10): «خاص س = 1» يقرؤها المجمّع تصريحاً، متغير اسمه «خاص» من النوع «س». ومنذ 0.11 محجوزة: كلمة
+    // مفتاحية في كل موضع (والمجمّع يرفضها اسماً: E0433)
+    if (t.keywords.get(priv)?.contextual) {
+      assert.deepEqual(kinds(`${priv} س = 1`), [`${priv}:Variable`, "س:Type", "=:Operator", "1:Number"]);
+      assert.deepEqual(kinds(`${priv} = 5`), [`${priv}:Variable`, "=:Operator", "5:Number"]);
+      assert.equal(kindOf(`    ارجع ${priv}`, priv), "Variable");
+    } else {
+      for (const line of [`${priv} س = 1`, `${priv} = 5`, `    ارجع ${priv}`]) assert.equal(kindOf(line, priv), "Keyword", line);
+    }
   }
   // هيكل خاص: جسمه حقول كأي هيكل
   const body = tokenize("خاص هيكل داخلي:\n    ق عدد").filter((x) => x.line === 2).map((x) => x.kind);
@@ -265,7 +271,9 @@ test("تصريح دالة خارجية: كلمة تعريف قبل كلمة تع
   const outer = t.info.keywords.find((k) => k.role === "extern_declaration")!;
   assert.ok(outer && !outer.contextual, "خارجي كلمة محجوزة بدورها من عقد الأدوات");
   // أنواع تواقيع «خارجي» أنواع داخل التوقيع، وأسماء عادية خارجه؛ و«مؤشر_خام» نوع لغة
-  const externOnly = [...t.externTypes.keys()].find((w) => !t.types.has(w))!;
+  // (كلمة واحدة: «نص؟» منذ 0.11 رمزان، فـ«؟» من حروف الفصل)
+  const single = (w: string) => ![...w].some((c) => t.info.identifier_stop_chars.includes(c));
+  const externOnly = [...t.externTypes.keys()].find((w) => !t.types.has(w) && single(w))!;
   assert.deepEqual(kinds(`${outer.word} داله ف(س ${externOnly}) ${externOnly}`).filter((k) => k.startsWith(externOnly)), [`${externOnly}:Type`, `${externOnly}:Type`]);
   assert.equal(kindOf(`اطبع(${externOnly})`, externOnly), "Variable");
   assert.equal(kindOf(`اطبع(${outer.word})`, outer.word), "Keyword", "محجوزة: لا تصلح اسماً");

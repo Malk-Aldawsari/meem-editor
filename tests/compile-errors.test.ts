@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { Text } from "@codemirror/state";
 import { CheckResult, toEditorDiagnostics } from "../src/language/diagnostics";
 import { buildProblems, markersFor } from "../src/language/problems";
+import { commonTypes } from "../src/language/info";
 import { check, compiler, tables } from "./helpers";
 
 /** علامات المحرر لنص: «النص المعلَّم»، سطره، شدته، ورسالته. */
@@ -31,7 +32,8 @@ test("حالات على كسر: خطأ واحد على المتغير بعد «�
 });
 
 test("حقل بلا قيمة افتراضية بعد حقل له قيمة: الخطأ على اسم الحقل في سطره", () => {
-  const source = "هيكل نقطة:\n    س عدد = 0\n    ص عدد\nن = نقطة(1, 2)\nاطبع(ن.س)\n";
+  const { int } = commonTypes(tables());
+  const source = `هيكل نقطة:\n    س ${int} = 0\n    ص ${int}\nن = نقطة(1, 2)\nاطبع(ن.س)\n`;
   const result = check(source);
   assert.equal(result.summary.errors, 1);
   const [mark] = marks(source, result);
@@ -40,7 +42,7 @@ test("حقل بلا قيمة افتراضية بعد حقل له قيمة: ال�
   const [problem] = buildProblems("حقل.م", result.diagnostics, "/مشروع");
   assert.equal(`${problem.diag.line}:${problem.diag.column}`, "3:5");
   // الترتيب الصحيح مقبول
-  assert.equal(check("هيكل نقطة:\n    ص عدد\n    س عدد = 0\nن = نقطة(1)\nاطبع(ن.س)\n").summary.errors, 0);
+  assert.equal(check(`هيكل نقطة:\n    ص ${int}\n    س ${int} = 0\nن = نقطة(1)\nاطبع(ن.س)\n`).summary.errors, 0);
 });
 
 test("ملف ليس UTF-8: خطأ على سطر الاستيراد في الملف الرئيسي؛ والملف نفسه (منذ 0.6.0) تشخيص لفظي بموضعه", () => {

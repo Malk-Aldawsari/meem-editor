@@ -5,7 +5,8 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { MEEM } from "./helpers";
+import { MEEM, tables } from "./helpers";
+import { commonTypes } from "../src/language/info";
 
 const BUNDLE = process.env.MEEM_BUNDLE ?? "";
 const bwrap = spawnSync("bwrap", ["--version"]).status === 0;
@@ -34,11 +35,13 @@ test("الحزمة فيها ما يحتاجه المحرر: المنفِّذ، �
 test("من نظام ملفات للقراءة فقط: فحص وتشغيل واستيراد وحدة ونداء C وإصلاح، والكتابة في المجلد المؤقت وحده", { skip: !BUNDLE || !bwrap }, () => {
   const work = mkdtempSync(join(tmpdir(), "mce-ro-"));
   try {
-    writeFileSync(join(work, "وحدة.م"), "داله ضعف(س عدد) عدد:\n    ارجع س * 2\n");
+    // أسماء الأنواع كما يصفها المجمّع (عدد/كسر حتى 0.11، عدد64/كسر64 منذ 0.12)
+    const { int, float } = commonTypes(tables());
+    writeFileSync(join(work, "وحدة.م"), `داله ضعف(س ${int}) ${int}:\n    ارجع س * 2\n`);
     writeFileSync(join(work, "رئيسي.م"), [
       "استورد وحدة",
       "استورد رياضيات",
-      'خارجي "m" داله جذر_تربيعي(س كسر) كسر باسم "sqrt"',
+      `خارجي "m" داله جذر_تربيعي(س ${float}) ${float} باسم "sqrt"`,
       'اطبع("وحدة: ", وحدة.ضعف(21))',
       'اطبع("خارجي: ", جذر_تربيعي(81))',
       "",

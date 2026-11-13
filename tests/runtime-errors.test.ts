@@ -1,6 +1,7 @@
 // أخطاء التشغيل في مخرجات البرنامج لقائمة المشاكل: E0428 وE0429 وE0430 (ميم 0.10.0) بموضعي الإنشاء والتحرير.
 // المخرجات من المجمّع المثبَّت نفسه على برامجه المرجعية (تشغيل مباشر بلا خيارات: الكاشف افتراضي)، لا نصوص منسوخة.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { outputAfter, parseRuntimeErrors } from "../src/language/runtime";
@@ -33,8 +34,11 @@ test("E0430: موضع الإنشاء في المكتبة القياسية (لي�
   assert.deepEqual([p.diag.line, p.diag.column], [7, 1]);
   const [created, freed] = p.related;
   assert.equal(created.kind, "created");
-  assert.equal(created.file, null, "<stdlib> ليس ملفاً في المشروع");
-  assert.ok(created.label.startsWith("<stdlib>/") && created.line > 0, created.label);
+  // الإنشاء في المكتبة القياسية (0.10: «<stdlib>/مسارات.م:29»، وليس ملفاً في المشروع)، أو في الملف نفسه (منذ 0.13
+  // يُنسب إلى سطر المستخدم: «كاشف_عرض_معلق.م:3»)
+  if (created.label.startsWith("<stdlib>/")) assert.equal(created.file, null, "<stdlib> ليس ملفاً في المشروع");
+  else assert.equal(created.file, "ذاكرة/كاشف_عرض_معلق.م", created.label);
+  assert.ok(created.line > 0, created.label);
   assert.deepEqual([freed.kind, freed.file, freed.line], ["freed", "ذاكرة/كاشف_عرض_معلق.م", 6]);
 });
 
@@ -44,7 +48,9 @@ test("E0428 (بلا موضعين) وخطأ تشغيل عادي، وما طبعه
   const problems = parseRuntimeErrors(lines, "اخطاء/حاوية_بعد_تحرير.م");
   assert.equal(problems.length, 1);
   assert.equal(problems[0].diag.id, "E0428");
-  assert.deepEqual([problems[0].diag.line, problems[0].diag.column], [12, 10]);
+  // الموضع كما في الملف المرجعي للمجمّع نفسه (البرنامج المرجعي تغيّر بين الإصدارات)
+  const printed = /سطر (\d+):(\d+)/.exec(readFileSync(join(PROGRAMS, "اخطاء", "حاوية_بعد_تحرير.out"), "utf-8"))!;
+  assert.deepEqual([problems[0].diag.line, problems[0].diag.column], [Number(printed[1]), Number(printed[2])]);
   assert.deepEqual(problems[0].related, []);
   assert.ok(problems[0].diag.message.includes("'ق'"));
 });

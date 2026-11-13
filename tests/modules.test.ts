@@ -9,6 +9,7 @@ import { Text } from "@codemirror/state";
 import { CheckResult, findLocations, toEditorDiagnostics } from "../src/language/diagnostics";
 import { Problem, buildProblems, markersFor, mergeProblems, projectName, resolvePath } from "../src/language/problems";
 import { HAS_PROGRAMS, PROGRAMS, check, compiler, tables } from "./helpers";
+import { commonTypes } from "../src/language/info";
 
 const MULTI = join(PROGRAMS, "متعدد");
 const needsPrograms = { skip: !HAS_PROGRAMS };
@@ -141,7 +142,8 @@ test("استيراد ملف معدّل غير محفوظ: --overlay يجعل ا�
     assert.equal(problemsOf("رئيسي.م", main).length, 1, "بلا تراكب: الدالة غير موجودة في المكتبة على القرص");
     // ما تفعله الخلفية (language.rs): المحتوى غير المحفوظ في ملف مؤقت خارج المشروع، و --overlay مسار=ملف
     const unsaved = join(temp, "0.م");
-    writeFileSync(unsaved, read("مكتبه.م") + "\nداله دالة_لم_تُحفظ(س عدد) عدد:\n    ارجع س * 2\n");
+    const { int } = commonTypes(tables());
+    writeFileSync(unsaved, read("مكتبه.م") + `\nداله دالة_لم_تُحفظ(س ${int}) ${int}:\n    ارجع س * 2\n`);
     const overlay = ["--overlay", `${join(MULTI, "مكتبه.م")}=${unsaved}`];
     const seen = check(main, overlay, join(MULTI, "رئيسي.م"));
     assert.deepEqual(seen.diagnostics, [], "مع التراكب: تُرى الدالة غير المحفوظة");
@@ -153,7 +155,7 @@ test("استيراد ملف معدّل غير محفوظ: --overlay يجعل ا�
     assert.ok(info.functions.some((f: { name: string }) => f.name === "دالة_لم_تُحفظ"));
     // ملف جديد لم يُحفظ قط (لا وجود له على القرص) يُستورد من محتواه
     const fresh = join(temp, "1.م");
-    writeFileSync(fresh, "داله من_ملف_جديد() عدد:\n    ارجع 7\n");
+    writeFileSync(fresh, `داله من_ملف_جديد() ${commonTypes(tables()).int}:\n    ارجع 7\n`);
     const created = check("استورد لم_يُحفظ_قط\nاطبع(من_ملف_جديد())\n", ["--overlay", `${join(MULTI, "لم_يُحفظ_قط.م")}=${fresh}`], join(MULTI, "رئيسي.م"));
     assert.deepEqual(created.diagnostics, []);
     assert.equal(read("مكتبه.م").includes("دالة_لم_تُحفظ"), false, "الأصل لم يُمسّ");

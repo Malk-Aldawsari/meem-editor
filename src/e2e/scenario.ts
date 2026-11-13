@@ -14,7 +14,7 @@ import { acceptCompletion, completionStatus, currentCompletions, setSelectedComp
 import { ensureSyntaxTree } from "@codemirror/language";
 import { forEachDiagnostic } from "@codemirror/lint";
 import { EditorView } from "@codemirror/view";
-import type { LanguageTables } from "../language/info";
+import { commonTypes, type LanguageTables } from "../language/info";
 import { CompilerDiagnostic } from "../language/diagnostics";
 import { Problem, buildProblems } from "../language/problems";
 import { bidiOnly, bidiTests } from "./bidi";
@@ -344,7 +344,11 @@ const languageTests: Test[] = [
     const constantWords = new Set(info.constants.map((c) => c.word));
     // لاشيء: ثابت ونوع. ونوع هو كلمة محجوزة أيضاً (خطأ: قيمة خطأ.اسم) قد لا يرد في البرنامج إلا كلمةً
     const reserved = (w: string) => info.keywords.some((k) => k.word === w && !k.contextual);
-    for (const t of info.types) if (!constantWords.has(t.word)) expect(t.word, "type", reserved(t.word) ? "keyword" : undefined);
+    // ونوع هو دالة تحويل أيضاً (منذ 0.12: عدد8(100)) قد لا يرد في البرنامج إلا استدعاءً
+    const builtinNames = new Set(info.builtins.flatMap((b) => [b.name, ...b.aliases]));
+    for (const t of info.types) {
+      if (!constantWords.has(t.word)) expect(t.word, "type", reserved(t.word) ? "keyword" : builtinNames.has(t.word) ? "builtin" : undefined);
+    }
     for (const c of info.constants) expect(c.word, "constant");
     for (const b of info.builtins) for (const n of [b.name, ...b.aliases]) expect(n, "builtin");
     // العامل المهجور («..») قد لا يبقى في الملف المرجعي: يُفحص تصنيفه إن وُجد فيه فقط
@@ -370,8 +374,15 @@ const languageTests: Test[] = [
       check([...kindsOf.get("خطأ")!].join() === "langVariable", `خطأ لُوّنت ككلمة من اللغة: ${[...kindsOf.get("خطأ")!]}`);
     }
     if (absent.length) await report(`NOTE كلمات لا يحويها كل_اللغة.م: ${absent.join("، ")}`);
-    check(kindsOf.get("عام")?.has("langVariable") && kindsOf.get("عام")?.has("langKeyword"), "عام: يجب أن تكون مفتاحية في التصريح ومتغيراً خارجه");
-    check(kindsOf.get("عدد")?.has("langBuiltin") && kindsOf.get("عدد")?.has("langType"), "عدد: نوع في التصريح ودالة عند الاستدعاء");
+    // «عام» سياقية حتى 0.10 (مفتاحية في التصريح ومتغير خارجه)، ومحجوزة منذ 0.11 (مفتاحية حيث وردت)
+    if (info.keywords.find((k) => k.word === "عام")?.contextual) {
+      check(kindsOf.get("عام")?.has("langVariable") && kindsOf.get("عام")?.has("langKeyword"), "عام: يجب أن تكون مفتاحية في التصريح ومتغيراً خارجه");
+    } else {
+      check([...(kindsOf.get("عام") ?? [])].join() === "langKeyword", `عام: ${[...(kindsOf.get("عام") ?? [])]}`);
+    }
+    // نوع العدد الصحيح (عدد حتى 0.11، عدد64 منذ 0.12): نوع في التصريح ودالة تحويل عند الاستدعاء
+    const intName = commonTypes(hooks().tables()).int ?? "عدد";
+    check(kindsOf.get(intName)?.has("langBuiltin") && kindsOf.get(intName)?.has("langType"), `${intName}: نوع في التصريح ودالة عند الاستدعاء`);
     const invalid = all.filter(([, k]) => k === "langInvalid").map(([t]) => t);
     check(invalid.length === 0, `رموز عُدّت غير صالحة: ${invalid.join(" ")}`);
     check(all.some(([t, k]) => k === "langComment" && t.startsWith("# ----")), "التعليقات غير مصنّفة");
@@ -526,7 +537,9 @@ const languageTests: Test[] = [
     await sleep(250);          // القائمة تتجاهل القبول في لحظة ظهورها (حماية من ضغطة غير مقصودة)
     check(acceptCompletion(view), "لم يُقبل القالب");
     await sleep(150);
-    check(editorText() === "هيكل الاسم:\n    حقل عدد", `القالب أدرج: ${JSON.stringify(editorText())}`);
+    // نوع الحقل كما يصفه المجمّع (عدد حتى 0.11، عدد64 منذ 0.12)
+    const intType = commonTypes(hooks().tables()).int;
+    check(editorText() === `هيكل الاسم:\n    حقل ${intType}`, `القالب أدرج: ${JSON.stringify(editorText())}`);
     // الموضع الأول محدَّد: الكتابة تستبدله
     view.dispatch(view.state.replaceSelection("لاعب"));
     await sleep(80);
@@ -1256,7 +1269,9 @@ const tests: Test[] = [
     await openFile("متعدد/اسرار.م");
     all = tokens();
     const kindsOf = (text: string) => [...new Set(all.filter(([t]) => t === text).map(([, k]) => k))].sort().join();
-    check(kindsOf("خاص") === "langKeyword,langVariable", `خاص: ${kindsOf("خاص")}`);
+    // سياقية (حتى 0.10): مفتاحية قبل التعريف واسم في غيره؛ ومنذ 0.11 محجوزة: مفتاحية حيث وردت
+    const privateContextual = hooks().tables().keywords.get("خاص")?.contextual;
+    check(kindsOf("خاص") === (privateContextual ? "langKeyword,langVariable" : "langKeyword"), `خاص: ${kindsOf("خاص")}`);
     await openFile("متعدد/9_مجلد_فرعي.م");
     all = tokens();
     check(all.some(([t, k]) => t === "باسم" && k === "langKeyword") && all.some(([t, k]) => t === "ه" && k === "langModule"), "باسم والاسم البديل");
