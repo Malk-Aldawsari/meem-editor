@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import { EditorState } from "@codemirror/state";
-import { ModuleCandidate, ModuleInfo, ModuleServices, completionPlace, completionSource, snippetCompletions } from "../src/language/assist";
+import { ModuleCandidate, ModuleInfo, ModuleServices, completionPlace, completionSource, resolvedSnippets, snippetCompletions } from "../src/language/assist";
 import { endsWithColon } from "../src/language/indent";
 import { buildMode } from "../src/language/mode";
 import { buildOutline, expressionBefore, structOf, typeOfExpression } from "../src/language/outline";
 import { join } from "node:path";
+import { commonTypes } from "../src/language/info";
 import { HAS_PROGRAMS, PROGRAMS, check, compiler, tables } from "./helpers";
 
 const PROGRAM = [
@@ -177,15 +178,18 @@ test("قوالب 0.7.0: تظهر بنصوص الكتاب حين يصف المج�
   if (!constants.has("الافتراضي")) constants.set("الافتراضي", "");
   const full = snippetCompletions({ ...t, keywords, builtins, types, constants });
   const byLabel = new Map(full.map((s) => [s.label, expanded(s)]));
+  // أسماء الأنواع كما يصفها المجمّع (عدد حتى 0.11، عدد64 منذ 0.12)، والتحويل من نص (عدد(…) ثم حلل(…, النوع))
+  const { int } = commonTypes(t);
+  const parse = int === "عدد" ? 'عدد("٤٢")' : `حلل("٤٢", ${int})`;
   assert.deepEqual(V070.filter((l) => !byLabel.has(l)), [], "قوالب 0.7.0 الناقصة");
   // نصوص الكتاب: التعداد (12-enums)، الأخطاء و!ن و والا مع حالات (13-errors)، خطر (09-low-level)، الساحة مع خاتمه (08-memory)
   assert.equal(byLabel.get("تعداد"), "تعداد لون:\n    احمر\n    اخضر");
   assert.equal(byLabel.get("اخطاء"), "اخطاء:\n    غير_صالح");
-  assert.equal(byLabel.get("داله !"), "داله نصف(ن عدد) !عدد:\n    اذا ن < 0:\n        ارجع خطأ.خارج_المدى\n    ارجع ن / 2");
-  assert.equal(byLabel.get("والا"), 'ناتج = عدد("٤٢") والا خ:\n    حالات خ:\n        حاله خطأ.صيغة_خاطئة:\n            0\n        حاله _:\n            -1');
+  assert.equal(byLabel.get("داله !"), `داله نصف(ن ${int}) !${int}:\n    اذا ن < 0:\n        ارجع خطأ.خارج_المدى\n    ارجع ن / 2`);
+  assert.equal(byLabel.get("والا"), `ناتج = ${parse} والا خ:\n    حالات خ:\n        حاله خطأ.صيغة_خاطئة:\n            0\n        حاله _:\n            -1`);
   assert.equal(byLabel.get("خطر"), "خطر:\n    م = احجز_خام(عدد32, 4)\n    م[0] = 1\n    حرر(م)");
   assert.equal(byLabel.get("ساحة"), "ساحه = ساحة(الافتراضي)\nخاتمه اعد(ساحه)");
-  assert.equal(byLabel.get("رتب_ب"), "داله قبل(ا عدد, ب عدد) منطقي:\n    ارجع ا < ب\nارقام قائمة[عدد] = [3, 1, 2]\nرتب_ب(ارقام, قبل)");
+  assert.equal(byLabel.get("رتب_ب"), `داله قبل(ا ${int}, ب ${int}) منطقي:\n    ارجع ا < ب\nارقام قائمة[${int}] = [3, 1, 2]\nرتب_ب(ارقام, قبل)`);
   // غياب كلمة واحدة يخفي قالبها وحده
   const noEnum = new Map(keywords);
   noEnum.delete("تعداد");
@@ -244,7 +248,9 @@ test("المخطط: أسطر الاستيراد بأسمائها، و«خاص» 
     assert.deepEqual(ffi.functions.get("جذر"), { name: "جذر", params: [{ name: "س", type: "كسر" }], returns: "كسر" });
   }
   assert.equal(o.variables.get("حد")?.kind, "constant");
-  assert.equal(o.variables.get("خاص")?.kind, "variable");
+  // «خاص» اسماً لمتغير ما دامت سياقية (حتى 0.10)؛ ومنذ 0.11 محجوزة (E0433)، فلا متغير بها في المخطط
+  const priv = tables().info.keywords.find((k) => k.role === "private_modifier");
+  assert.equal(o.variables.get("خاص")?.kind, priv?.contextual === false ? undefined : "variable");
 });
 
 test("بعد «وحدة.»: أعضاؤها العلنية من --list-module، دون الخاص", needsPrograms, async () => {
@@ -315,4 +321,22 @@ test("تصريح «خارجي»: أنواع تواقيعه في الإكمال �
   const outside = labels(await complete("داله جذر(س |", true, ""));
   for (const w of onlyExtern) assert.equal(outside.includes(w), false, w);
   assert.ok(snippetCompletions(t).some((s) => s.label === extern), "قالب خارجي");
+});
+
+test("القوالب بأسماء المجمّع الحالي: كل قالب بعد ملء مواضعه بلا خطأ لفظي ولا نحوي", () => {
+  const t = tables();
+  const snippets = resolvedSnippets(t);
+  assert.ok(snippets.length >= 8, `قوالب: ${snippets.map((s) => s.label)}`);
+  for (const s of snippets) {
+    // #{نص} يُملأ بنصه، والموضع الفارغ (جسم الكتلة) بجملة، و\t إزاحة بوحدة المجمّع
+    const source = s.template.replace(/#\{\}/g, "اطبع(1)").replace(/#\{([^}]*)\}/g, "$1").replace(/\t/g, " ".repeat(t.indentUnit)) + "\n";
+    const wrong = check(source).diagnostics.filter((d) => d.phase === "lexical" || d.phase === "syntax");
+    assert.deepEqual(wrong.map((d) => `${d.id ?? ""} ${d.message}`), [], `القالب «${s.label}»:\n${source}`);
+  }
+});
+
+test("المخطط: الدالة المعمَّمة (0.15) باسمها ومعاملاتها بعد معاملات النوع", () => {
+  const o = buildOutline("داله اكبر[ن](ا ن, ب ن) ن:\n    ارجع ا\nداله بدل[ن, م](ا ن, ب م) م:\n    ارجع ب\n", tables());
+  assert.deepEqual(o.functions.get("اكبر"), { name: "اكبر", params: [{ name: "ا", type: "ن" }, { name: "ب", type: "ن" }], returns: "ن" });
+  assert.deepEqual(o.functions.get("بدل")?.params.map((p) => p.type), ["ن", "م"]);
 });

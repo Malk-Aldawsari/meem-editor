@@ -3,7 +3,7 @@ import { Completion, CompletionContext, CompletionResult, snippetCompletion } fr
 import { syntaxTree } from "@codemirror/language";
 import { EditorState, Extension, StateField } from "@codemirror/state";
 import { EditorView, Tooltip, hoverTooltip, showTooltip } from "@codemirror/view";
-import { BuiltinInfo, LanguageTables } from "./info";
+import { BuiltinInfo, LanguageTables, commonTypes } from "./info";
 import { Outline, buildOutline, expressionBefore, structOf, typeOfExpression } from "./outline";
 
 const SKIP_NODES = new Set(["langString", "langEscape", "langCharacter", "langComment"]);
@@ -73,16 +73,18 @@ function typeCompletions(tables: LanguageTables): Completion[] {
 /**
  * القوالب: كل قالب يذكر كلمات اللغة التي يستعملها، ولا يُعرض إلا إن وصفها المجمّع الحالي كلها
  * (فلا يقترح المحرر صيغة لا يعرفها المجمّع). #{اسم} موضع يُتنقّل إليه بـ Tab، و \t مستوى إزاحة.
+ * {INT} و{FLOAT} اسما نوعي العدد والكسر كما يصفهما المجمّع (عدد/كسر حتى 0.11، عدد64/كسر64 منذ 0.12: commonTypes)،
+ * و{PARSE} تحويل نص إلى عدد: عدد("…") حتى 0.11، حلل("…", عدد64) منذ 0.12.
  */
 const SNIPPETS: { label: string; title: string; words: string[]; template: string }[] = [
-  { label: "هيكل", title: "تعريف هيكل بحقل", words: ["هيكل", "عدد"], template: "هيكل #{الاسم}:\n\t#{حقل} #{عدد}" },
+  { label: "هيكل", title: "تعريف هيكل بحقل", words: ["هيكل", "{INT}"], template: "هيكل #{الاسم}:\n\t#{حقل} #{{INT}}" },
   {
-    label: "داله", title: "تعريف دالة", words: ["داله", "عدد", "فراغ"],
-    template: "داله #{الاسم}(#{معامل} #{عدد}) #{فراغ}:\n\t#{}",
+    label: "داله", title: "تعريف دالة", words: ["داله", "{INT}", "فراغ"],
+    template: "داله #{الاسم}(#{معامل} #{{INT}}) #{فراغ}:\n\t#{}",
   },
   {
-    label: "مؤشر", title: "مؤشر إلى خانة جديدة", words: ["مؤشر", "عدد", "جديد"],
-    template: "#{م} مؤشر[#{عدد}] = جديد(#{0})",
+    label: "مؤشر", title: "مؤشر إلى خانة جديدة", words: ["مؤشر", "{INT}", "جديد"],
+    template: "#{م} مؤشر[#{{INT}}] = جديد(#{0})",
   },
   { label: "لكل", title: "حلقة على مدى", words: ["لكل", "في", "مدى"], template: "لكل #{ع} في مدى(#{10}):\n\t#{}" },
   { label: "طالما", title: "حلقة شرطية", words: ["طالما"], template: "طالما #{الشرط}:\n\t#{}" },
@@ -91,8 +93,8 @@ const SNIPPETS: { label: string; title: string; words: string[]; template: strin
     template: "حالات #{القيمة}:\n\tحاله #{1}:\n\t\t#{}\n\tحاله _:\n\t\t#{}",
   },
   {
-    label: "خارجي", title: "تصريح دالة من مكتبة C", words: ["خارجي", "داله", "كسر", "باسم"],
-    template: 'خارجي "#{m}" داله #{الاسم}(#{س} #{كسر}) #{كسر} باسم "#{sqrt}"',
+    label: "خارجي", title: "تصريح دالة من مكتبة C", words: ["خارجي", "داله", "{FLOAT}", "باسم"],
+    template: 'خارجي "#{m}" داله #{الاسم}(#{س} #{{FLOAT}}) #{{FLOAT}} باسم "#{sqrt}"',
   },
   { label: "اذا", title: "شرط مع فرع بديل", words: ["اذا", "غير ذلك"], template: "اذا #{الشرط}:\n\t#{}\nغير ذلك:\n\t#{}" },
   // منذ 0.7.0 (الكتاب المرجعي في مستودع المجمّع: docs/handbook/language/08 و09 و12 و13). لا يظهر أيٌّ منها إلا إن
@@ -104,14 +106,14 @@ const SNIPPETS: { label: string; title: string; words: string[]; template: strin
   { label: "اخطاء", title: "أخطاء البرنامج فوق المجموعة القياسية", words: ["اخطاء"], template: "اخطاء:\n\t#{غير_صالح}" },
   {
     label: "داله !", title: "دالة قد تفشل: ! قبل نوع الإرجاع، و ارجع خطأ.اسم عند الفشل",
-    words: ["داله", "اذا", "ارجع", "خطأ", "عدد"],
-    template: "داله #{نصف}(#{ن} #{عدد}) !#{عدد}:\n\tاذا #{ن < 0}:\n\t\tارجع خطأ.#{خارج_المدى}\n\tارجع #{ن / 2}",
+    words: ["داله", "اذا", "ارجع", "خطأ", "{INT}"],
+    template: "داله #{نصف}(#{ن} #{{INT}}) !#{{INT}}:\n\tاذا #{ن < 0}:\n\t\tارجع خطأ.#{خارج_المدى}\n\tارجع #{ن / 2}",
   },
   {
     label: "والا", title: "معالجة خطأ تعبير !ن: كل خطأ بطريقته، وآخر سطر في كل فرع هو القيمة البديلة",
-    words: ["والا", "حالات", "حاله", "_", "خطأ", "عدد"],
+    words: ["والا", "حالات", "حاله", "_", "خطأ", "{PARSE}"],
     template:
-      '#{ناتج} = #{عدد("٤٢")} والا خ:\n\tحالات خ:\n\t\tحاله خطأ.#{صيغة_خاطئة}:\n\t\t\t#{0}\n\t\tحاله _:\n\t\t\t#{-1}',
+      '#{ناتج} = #{{PARSE}} والا خ:\n\tحالات خ:\n\t\tحاله خطأ.#{صيغة_خاطئة}:\n\t\t\t#{0}\n\t\tحاله _:\n\t\t\t#{-1}',
   },
   {
     label: "خطر", title: "منطقة الطبقة المنخفضة: ذاكرة خام بلا فحص حدود (يمنعها --no-unsafe)",
@@ -121,8 +123,8 @@ const SNIPPETS: { label: string; title: string; words: string[]; template: strin
   // منذ 0.8.0 (builtins.md في الكتاب المرجعي): ترتيب قائمة بمقارن
   {
     label: "رتب_ب", title: "ترتيب قائمة في مكانها بمقارن: قبل(ا, ب) صواب إن كان ا قبل ب",
-    words: ["داله", "منطقي", "ارجع", "رتب_ب", "عدد", "قائمة"],
-    template: "داله #{قبل}(#{ا} #{عدد}, #{ب} #{عدد}) منطقي:\n\tارجع #{ا < ب}\n#{ارقام} قائمة[#{عدد}] = [#{3, 1, 2}]\nرتب_ب(#{ارقام}, #{قبل})",
+    words: ["داله", "منطقي", "ارجع", "رتب_ب", "{INT}", "قائمة"],
+    template: "داله #{قبل}(#{ا} #{{INT}}, #{ب} #{{INT}}) منطقي:\n\tارجع #{ا < ب}\n#{ارقام} قائمة[#{{INT}}] = [#{3, 1, 2}]\nرتب_ب(#{ارقام}, #{قبل})",
   },
   {
     label: "ساحة", title: "مخصص ساحة يُعاد كله عند الخروج من الكتلة (خاتمه)",
@@ -131,11 +133,28 @@ const SNIPPETS: { label: string; title: string; words: string[]; template: strin
   },
 ];
 
+/** القوالب بأسماء هذا المجمّع: {INT} {FLOAT} {PARSE} محلولة، وما لا يُعرف له اسم يُسقط القالب. */
+export function resolvedSnippets(tables: LanguageTables): { label: string; title: string; words: string[]; template: string }[] {
+  const { int, float } = commonTypes(tables);
+  // تحويل نص إلى عدد: الدالة «عدد» حتى 0.11، و«حلل(النص, النوع)» منذ 0.12
+  const parse = tables.builtins.has("عدد") && int === "عدد" ? { word: "عدد", text: 'عدد("٤٢")' }
+    : tables.builtins.has("حلل") && int ? { word: "حلل", text: `حلل("٤٢", ${int})` } : null;
+  const names: Record<string, string | null> = { "{INT}": int, "{FLOAT}": float, "{PARSE}": parse?.word ?? null };
+  const out = [];
+  for (const s of SNIPPETS) {
+    const words = s.words.map((w) => (w in names ? names[w] : w));
+    if (words.some((w) => w === null)) continue;
+    const template = s.template.split("{INT}").join(int ?? "").split("{FLOAT}").join(float ?? "").split("{PARSE}").join(parse?.text ?? "");
+    out.push({ ...s, words: words as string[], template });
+  }
+  return out;
+}
+
 export function snippetCompletions(tables: LanguageTables): Completion[] {
   const known = (w: string) =>
     tables.keywords.has(w) || tables.types.has(w) || tables.builtins.has(w) || tables.constants.has(w) ||
     tables.compounds.some((c) => c.words === w);
-  return SNIPPETS.filter((s) => s.words.every(known)).map((s) =>
+  return resolvedSnippets(tables).filter((s) => s.words.every(known)).map((s) =>
     snippetCompletion(s.template, {
       label: s.label, type: "text", detail: "قالب", boost: -1,
       info: `${s.title}\n${s.template.replace(/#\{([^}]*)\}/g, "$1").replace(/\t/g, "    ")}`,

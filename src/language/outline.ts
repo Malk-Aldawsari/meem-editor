@@ -220,7 +220,12 @@ export function buildOutline(text: string, tables: LanguageTables): Outline {
     if (tables.definitionWords.has(first)) {
       const name = leadingWord.exec(afterFirst)?.[1];
       if (!name) continue;
-      const tail = afterFirst.slice(name.length).trim();
+      let tail = afterFirst.slice(name.length).trim();
+      // معاملات النوع بعد الاسم (الدوال المعمَّمة، 0.15):  داله اكبر[ن](ا ن, ب ن) ن:
+      if (tail.startsWith("[")) {
+        const end = matchingClose(tail, 0);
+        if (end > 0) tail = tail.slice(end + 1).trim();
+      }
       if (!tables.structWords.has(first)) {
         if (!tail.startsWith("(")) continue;
         const close = matchingClose(tail, 0);

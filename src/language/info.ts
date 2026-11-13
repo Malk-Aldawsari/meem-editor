@@ -161,6 +161,19 @@ export function buildTables(info: LanguageInfo): LanguageTables {
   };
 }
 
+/**
+ * اسما نوع العدد الصحيح والكسر الشائعين، لمن يكتب شيفرة نيابة عن المستخدم (القوالب): «عدد» و«كسر» إن وصفهما المجمّع
+ * (حتى 0.11)، وإلا النوعان اللذان يصفهما «الحرفي» (منذ 0.12: عدد64 «نوع العدد الصحيح الحرفي» وكسر64 «نوع الكسر الحرفي»).
+ * null حين لا يُعرف أيهما (وصف بلا أنواع).
+ */
+export function commonTypes(tables: Pick<LanguageTables, "types">): { int: string | null; float: string | null } {
+  const byDescription = (needle: string) => [...tables.types].find(([, d]) => d.includes(needle))?.[0] ?? null;
+  return {
+    int: tables.types.has("عدد") ? "عدد" : byDescription("العدد الصحيح الحرفي"),
+    float: tables.types.has("كسر") ? "كسر" : byDescription("الكسر الحرفي"),
+  };
+}
+
 /** وصف فارغ يُستخدم إلى أن يصل وصف المجمّع (أو إن تعذّر): نصوص وأعداد وتعليقات فقط. */
 export const EMPTY_LANGUAGE: LanguageInfo = {
   version: 0,
