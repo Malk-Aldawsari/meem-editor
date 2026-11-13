@@ -340,3 +340,26 @@ test("المخطط: الدالة المعمَّمة (0.15) باسمها ومعا
   assert.deepEqual(o.functions.get("اكبر"), { name: "اكبر", params: [{ name: "ا", type: "ن" }, { name: "ب", type: "ن" }], returns: "ن" });
   assert.deepEqual(o.functions.get("بدل")?.params.map((p) => p.type), ["ن", "م"]);
 });
+
+test("الإكمال بعد «تعداد.»: أعضاؤه بترتيبها، والحمولة في التفصيل (الاتحاد الموسوم)، والمعمَّم بوسائطه", async () => {
+  const plain = "تعداد لون:\n    احمر\n    اخضر\n    ازرق = 7\n";
+  assert.deepEqual(labels(await complete("س = لون.|", false, plain)), ["احمر", "اخضر", "ازرق"]);
+  const tagged = "تعداد شكل:\n    دائرة(نق كسر64)\n    مستطيل(ع كسر64, ط كسر64)\n    فارغ\n";
+  const shapes = (await complete("س = شكل.|", false, tagged))!.options;
+  assert.deepEqual(shapes.map((o) => [o.label, o.detail]), [["دائرة", "(نق كسر64)"], ["مستطيل", "(ع كسر64, ط كسر64)"], ["فارغ", "عضو"]]);
+  const generic = "تعداد نتيجة[ن]:\n    تم(قيمة ن)\n    فشل(كود عدد64)\n";
+  assert.deepEqual(labels(await complete("ر = نتيجة.|", false, generic)), ["تم", "فشل"]);
+  assert.deepEqual(labels(await complete("ر = نتيجة[عدد64].|", false, generic)), ["تم", "فشل"]);
+});
+
+test("الإكمال بعد «ن.» لصف: حقوله من نوع إرجاع الدالة أو من نوع المتغير المكتوب", async () => {
+  const fn = "داله قسم(ا عدد64, ب عدد64) (خارج عدد64, باقي عدد64):\n    ارجع (ا / ب, ا % ب)\nن = قسم(7, 2)\n";
+  const fields = (await complete("اطبع(ن.|)", false, fn))!.options;
+  assert.deepEqual(fields.map((o) => [o.label, o.detail]), [["خارج", "عدد64"], ["باقي", "عدد64"]]);
+  const typed = "ز (س عدد64, ص عدد64) = (3, 4)\n";
+  assert.deepEqual(labels(await complete("اطبع(ز.|)", false, typed)), ["س", "ص"]);
+  // ويقبل «!» قبل الصف (دالة قد تفشل) و«؟» بعده
+  const fallible = "داله ف() !(ا عدد64, ب نص):\n    ارجع (1, \"س\")\nم (اسم نص, عمر عدد64)؟ = لاشيء\n";
+  assert.deepEqual(buildOutline(fallible, tables()).functions.get("ف")?.returns, "(ا عدد64, ب نص)");
+  assert.deepEqual(labels(await complete("اطبع(م.|)", false, fallible)), ["اسم", "عمر"]);
+});

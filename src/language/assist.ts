@@ -4,7 +4,7 @@ import { syntaxTree } from "@codemirror/language";
 import { EditorState, Extension, StateField } from "@codemirror/state";
 import { EditorView, Tooltip, hoverTooltip, showTooltip } from "@codemirror/view";
 import { BuiltinInfo, LanguageTables, commonTypes } from "./info";
-import { Outline, buildOutline, expressionBefore, structOf, typeOfExpression } from "./outline";
+import { Outline, buildOutline, expressionBefore, structOf, tupleFields, typeOfExpression } from "./outline";
 
 const SKIP_NODES = new Set(["langString", "langEscape", "langCharacter", "langComment"]);
 
@@ -353,7 +353,24 @@ export function completionSource(tables: LanguageTables, services?: ModuleServic
         const options = moduleMembers(module, inType);
         return options.length ? { from: before.from, options, validFor } : null;
       }
-      const struct = structOf(typeOfExpression(target, outline, tables), outline);
+      // أعضاء تعداد معرَّف في الملف:  لون.احمر   شكل.دائرة(...)   نتيجة[عدد64].تم(...)
+      const enumDef = local.enums.get(target.replace(/\[[^\]]*\]$/, ""));
+      if (enumDef) {
+        const options = enumDef.members.map((m): Completion => ({
+          label: m.name, type: "enum", boost: 2,
+          detail: m.fields.length ? `(${m.fields.map((f) => `${f.name} ${f.type ?? ""}`.trim()).join(", ")})` : "عضو",
+          info: `عضو في التعداد ${enumDef.name}`,
+        }));
+        return options.length ? { from: before.from, options, validFor } : null;
+      }
+      const type = typeOfExpression(target, outline, tables);
+      // حقول صف (0.14):  ن = قسم(7, 2)  ثم  ن.خارج
+      const tuple = tupleFields(type, tables);
+      if (tuple.length) {
+        const options = tuple.map((f): Completion => ({ label: f.name, type: "property", detail: f.type ?? "حقل", info: "حقل في الصف", boost: 2 }));
+        return { from: before.from, options, validFor };
+      }
+      const struct = structOf(type, outline);
       const options: Completion[] = [];
       if (struct) {
         for (const f of struct.fields) {

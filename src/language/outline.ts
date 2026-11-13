@@ -14,6 +14,12 @@ export interface StructInfo {
   fields: FieldInfo[];
 }
 
+/** تعداد معرَّف في الملف: أعضاؤه بترتيبها، وحمولة كل عضو إن كانت (الاتحاد الموسوم، 0.15: دائرة(نق كسر64)). */
+export interface EnumInfo {
+  name: string;
+  members: { name: string; fields: FieldInfo[] }[];
+}
+
 export interface FunctionInfo {
   name: string;
   params: FieldInfo[];
@@ -40,6 +46,7 @@ export interface ImportInfo {
 
 export interface Outline {
   structs: Map<string, StructInfo>;
+  enums: Map<string, EnumInfo>;
   functions: Map<string, FunctionInfo>;
   variables: Map<string, VariableInfo>;
   imports: ImportInfo[];
@@ -126,12 +133,21 @@ export function buildOutline(text: string, tables: LanguageTables): Outline {
   const leadingWord = new RegExp(`^(${id})`);
   const typeAtStart = new RegExp(`^(${id}(?:\\.${id})?)[ \\t]*`);       // اسم، أو مؤهَّل بوحدته: شكل1.نقطة
   const comment = tables.info.comment;
-  const outline: Outline = { structs: new Map(), functions: new Map(), variables: new Map(), imports: [] };
+  const outline: Outline = { structs: new Map(), enums: new Map(), functions: new Map(), variables: new Map(), imports: [] };
   const extension = tables.info.file_extension ?? "";
   const quote = tables.info.string.quote;
 
   /** يقرأ نوعاً من أول النص (اسم ثم وسائط اختيارية بين قوسين مربعين) ويرجعه مع الباقي. */
   const readType = (source: string): [string | null, string] => {
+    // «!» قبل النوع (دالة قد تفشل): النوع عند النجاح هو ما بعدها
+    if (source.startsWith("!")) return readType(source.slice(1).trim());
+    // نوع الصف (0.14):  (خارج عدد64, باقي عدد64)  وقد يتبعه «؟»
+    if (source.startsWith("(")) {
+      const close = matchingClose(source, 0);
+      if (close < 0) return [null, source];
+      const end = source[close + 1] === "؟" ? close + 2 : close + 1;
+      return [source.slice(0, close + 1).replace(/\s+/g, " "), source.slice(end).trim()];
+    }
     const m = typeAtStart.exec(source);
     if (!m || tables.keywords.has(m[1]) || /^[0-9٠-٩۰-۹]/.test(m[1])) return [null, source];
     let end = m[1].length;
@@ -159,6 +175,8 @@ export function buildOutline(text: string, tables: LanguageTables): Outline {
 
   let struct: StructInfo | null = null;
   let structIndent = -1;
+  let enumDef: EnumInfo | null = null;
+  let enumIndent = -1;
 
   for (const raw of text.split("\n")) {
     const code = stripComment(raw, comment).trimEnd();
@@ -172,6 +190,18 @@ export function buildOutline(text: string, tables: LanguageTables): Outline {
       continue;
     }
     struct = null;
+    // عضو تعداد في جسمه:  احمر   أو  تم = 200   أو (الاتحاد الموسوم)  دائرة(نق كسر64)
+    if (enumDef && indent > enumIndent) {
+      const member = leadingWord.exec(rest)?.[1];
+      if (member) {
+        const tail = rest.slice(member.length).trim();
+        const close = tail.startsWith("(") ? matchingClose(tail, 0) : -1;
+        const fields = close > 0 ? splitTop(tail.slice(1, close)).map(nameAndType).filter((f): f is FieldInfo => f !== null) : [];
+        enumDef.members.push({ name: member, fields });
+      }
+      continue;
+    }
+    enumDef = null;
 
     let first = leadingWord.exec(rest)?.[1];
     if (!first) continue;
@@ -225,6 +255,13 @@ export function buildOutline(text: string, tables: LanguageTables): Outline {
       if (tail.startsWith("[")) {
         const end = matchingClose(tail, 0);
         if (end > 0) tail = tail.slice(end + 1).trim();
+      }
+      // تعداد اسم[معاملات]: [عرض]   ثم عضو في كل سطر
+      if (tables.enumWords.has(first)) {
+        enumDef = { name, members: [] };
+        enumIndent = indent;
+        outline.enums.set(name, enumDef);
+        continue;
       }
       if (!tables.structWords.has(first)) {
         if (!tail.startsWith("(")) continue;
@@ -305,6 +342,18 @@ export function expressionBefore(text: string, tables: LanguageTables): string {
 }
 
 /** الهيكل الذي يوصل إليه النوع: الهيكل نفسه، أو ما يشير إليه مؤشر (فك تلقائي لمستوى واحد). */
+/** حقول نوع صف «(اسم نوع, ...)» بأسمائها وأنواعها؛ [] لغير الصف. */
+export function tupleFields(type: string | null, tables: LanguageTables): FieldInfo[] {
+  if (!type || !type.startsWith("(")) return [];
+  const close = matchingClose(type, 0);
+  if (close < 0) return [];
+  const pair = new RegExp(`^(${tables.identChars}+)[ \\t]+(.+)$`);
+  return splitTop(type.slice(1, close)).flatMap((part) => {
+    const m = pair.exec(part.trim());
+    return m ? [{ name: m[1], type: m[2].trim() }] : [];
+  });
+}
+
 export function structOf(type: string | null, outline: Outline): StructInfo | null {
   if (!type) return null;
   const direct = outline.structs.get(parseType(type).head);
