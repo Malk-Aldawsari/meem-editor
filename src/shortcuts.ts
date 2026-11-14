@@ -28,6 +28,7 @@ export const SHORTCUTS: Array<{ group: string; items: Shortcut[] }> = [
       { keys: ["Alt+↓"], what: "نقل السطر لأسفل" },
       { keys: ["Ctrl+Shift+K"], what: "حذف السطر" },
       { keys: ["Ctrl+D"], what: "تحديد التكرار التالي للكلمة" },
+      { keys: ["F12", "Ctrl+Click"], what: "الانتقال إلى تعريف الاسم (دالة، هيكل، تعداد، متغير) في الملف نفسه" },
     ],
   },
   {

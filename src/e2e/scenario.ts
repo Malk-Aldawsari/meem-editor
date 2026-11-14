@@ -980,6 +980,64 @@ const stdlibTests: Test[] = [
     return `${total} اختصاراً في النافذة`;
   }],
 
+  ["الانتقال إلى التعريف: F12 على استدعاء يحدّد اسم الدالة في سطرها، وCtrl+نقر على متغير محلي يصل إلى أول إسناد له في دالته", async () => {
+    await openFile("ا.م");
+    const original = editorText();
+    const int = commonTypes(hooks().tables()).int ?? "عدد";
+    const program = [
+      `داله ضعف(س ${int}) ${int}:`,
+      "    ناتج = س * 2",
+      "    ارجع ناتج",
+      "ناتج = 5",
+      ...Array.from({ length: 60 }, (_, i) => `# سطر حشو ${i + 1} حتى يلزم التمرير`),
+      "اطبع(ضعف(ناتج))",
+      "",
+    ].join("\n");
+    await setEditorText(program);
+    const view = hooks().view()!;
+    const selected = () => {
+      const { from, to } = view.state.selection.main;
+      return [view.state.doc.lineAt(from).number, view.state.sliceDoc(from, to)];
+    };
+    // F12 على «ضعف» في آخر سطر: يحدّد «ضعف» في السطر 1 ويمرّر إليه
+    view.dispatch({ selection: { anchor: program.lastIndexOf("ضعف") + 1 } });
+    view.focus();
+    await editorKey("F12");
+    check(JSON.stringify(selected()) === JSON.stringify([1, "ضعف"]), `F12: ${JSON.stringify(selected())}`);
+    await sleep(150);
+    check(view.visibleRanges[0].from === 0, `السطر 1 ليس ظاهراً: ${view.visibleRanges[0].from}`);
+    // F12 على «ناتج» في آخر سطر: متغير الملف (السطر 4)، لا المحلي في ضعف
+    view.dispatch({ selection: { anchor: program.lastIndexOf("ناتج") + 1 } });
+    await editorKey("F12");
+    check(JSON.stringify(selected()) === JSON.stringify([4, "ناتج"]), `F12 على ناتج: ${JSON.stringify(selected())}`);
+    // Ctrl+نقر على «ناتج» في «ارجع ناتج»: المحلي (السطر 2)
+    const at = program.indexOf("ناتج", program.indexOf("ارجع")) + 2;
+    view.dispatch({ selection: { anchor: 0 }, effects: EditorView.scrollIntoView(at, { y: "center" }) });
+    await sleep(150);
+    const box = view.coordsAtPos(at)!;
+    view.contentDOM.dispatchEvent(new MouseEvent("mousedown", {
+      clientX: (box.left + box.right) / 2, clientY: (box.top + box.bottom) / 2, button: 0, ctrlKey: true, bubbles: true, cancelable: true,
+    }));
+    await sleep(120);
+    check(JSON.stringify(selected()) === JSON.stringify([2, "ناتج"]), `Ctrl+نقر: ${JSON.stringify(selected())}`);
+    check(view.state.selection.ranges.length === 1, `مؤشرات: ${view.state.selection.ranges.length}`);
+    await shot("def-ctrl-click");
+    // اسم في تعليق: F12 لا يحرّك المؤشر
+    const inComment = program.indexOf("حشو") + 1;
+    view.dispatch({ selection: { anchor: inComment } });
+    await editorKey("F12");
+    check(view.state.selection.main.head === inComment && view.state.selection.main.empty, "F12 في تعليق حرّك المؤشر");
+    // المحتوى الأصلي يعود ويُحفظ، ويُغلق التبويب كما كان
+    await setEditorText(original);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", code: "KeyS", ctrlKey: true, bubbles: true, cancelable: true }));
+    for (let i = 0; i < 40 && (await diskContent("ا.م")) !== original; i++) await sleep(100);
+    check((await diskContent("ا.م")) === original, "Ctrl+S لم يحفظ الأصل");
+    await waitFor("لا تعديل غير محفوظ", () => (q("save") as HTMLButtonElement | null)?.disabled, 3000);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", code: "KeyW", ctrlKey: true, bubbles: true, cancelable: true }));
+    await waitFor("إغلاق التبويب", () => !q("tab-ا.م"), 3000);
+    return "F12 ← السطر 1 ثم 4، وCtrl+نقر ← 2، ولا انتقال من تعليق";
+  }],
+
   // ------------------------------------------------------------ ميم 0.10.0: أخطاء التشغيل، والتشغيل السريع، وفتح الملفات
 
   ["0.10.0: خطأ التشغيل E0429 في قائمة المشاكل بموضعي الإنشاء والتحرير ظاهرين في الصف، ويفتح كلٌّ سطره", async () => {

@@ -12,6 +12,7 @@ import { indentation } from "../language/indent";
 import { ModuleServices, assistance, completionSource } from "../language/assist";
 import { CompilerDiagnostic, positionOf, toEditorDiagnostics } from "../language/diagnostics";
 import { fixTransaction } from "../language/fix";
+import { definitionNavigation } from "../language/definition";
 
 // سجل التراجع يُحفظ مع حالة كل ملف ويُستعاد عند العودة إليه
 const stateFields = { history: historyField };
@@ -83,6 +84,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         linter(null),
         lintGutter(),
         searchSetup(),
+        definitionNavigation(tables),
       ];
     }, [tables, services]);
 
