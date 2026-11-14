@@ -7,5 +7,8 @@
     <sub-class-of type="text/plain"/>
     <icon name="text-x-meem"/>
     <glob pattern="*.م"/>
+    <!-- GLib (‏2.72–2.84 على الأقل) يقارن لاحقة mime.cache بايتاً ببايت فلا يطابق «*.م» أبداً؛ نمطٌ فيه «?» لا يدخل شجرة
+         اللواحق بل قائمة fnmatch التي تقارن البايتات صحيحة. ويبقى «*.م» لـ globs2 وKDE. -->
+    <glob pattern="*?.م"/>
   </mime-type>
 </mime-info>

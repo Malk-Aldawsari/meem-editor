@@ -67,7 +67,9 @@ deb جُرّب قبل الإيداع («حول» وحده: سقط بالسياس
 و`LICENSE.en` في `/usr/share/doc/meem-editor/` مطابقان لملفي مستودع المجمّع بايتاً ببايت. و`mimeinfo.cache` فيه
 `text/x-meem=meem-editor.desktop;`، و`xdg-mime query default text/x-meem` يرجع `meem-editor.desktop`.
 
-**قيد في GLib:** `xdg-mime query filetype ملف.م` (في GNOME، أي عبر `gio`) يرجع `text/plain` لا `text/x-meem`، رغم أن
+**قيد في GLib (أُصلح بعد 0.4.0 بنمط ثانٍ `*?.م`؛ السبب: GLib يقارن لاحقة `mime.cache` بايتاً ببايت بحرف UCS-4 فلا يطابق
+لاحقة غير ASCII أبداً، ونمط فيه `?` يذهب إلى قائمة fnmatch التي تقارن البايتات صحيحة؛ `tests/mime.test.ts`، ومُجرَّب في
+GLib ‏2.72 و2.74 و2.84). ما كان قبل الإصلاح:** `xdg-mime query filetype ملف.م` (في GNOME، أي عبر `gio`) يرجع `text/plain` لا `text/x-meem`، رغم أن
 `globs2` و`mime.cache` فيهما `*.م`. تجربة معزولة في الصورتين: نمط لاحقة لاتيني (`*.mmm`) يُطابَق، ونمط لاحقة عربي (`*.بب`)
 لا يُطابَق ولو بـ `case-sensitive="true"`، واسم عربي كامل بلا نجمة (`ملف.جج`) يُطابَق؛ والنتيجة نفسها بـ GLib ‏2.72
 (Ubuntu 22.04) و2.74 (Debian 12) و2.84 (جهاز التطوير). أي أن مديري الملفات المبنيين على GIO لا يرون ملف .م من نوعه:
