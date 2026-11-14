@@ -549,7 +549,20 @@ function calleeAt(line: string, column: number, tables: LanguageTables): string 
     else if ("([{".includes(ch)) {
       if (depth === 0) {
         if (ch !== "(") return null;
-        return new RegExp(`(${tables.identChars}+)[ \\t]*$`).exec(line.slice(0, i))?.[1] ?? null;
+        // هيكل معمَّم:  زوج[نص, كسر](أ=...)  ← زوج؛ وهيكل من وحدة (وحدة.هيكل) ليس هيكلاً في الملف
+        let head = line.slice(0, i).trimEnd();
+        if (head.endsWith("]")) {
+          let d = 0;
+          let j = head.length - 1;
+          for (; j >= 0; j--) {
+            if (head[j] === "]") d++;
+            else if (head[j] === "[" && --d === 0) break;
+          }
+          head = head.slice(0, Math.max(j, 0)).trimEnd();
+        }
+        const m = new RegExp(`(${tables.identChars}+)$`).exec(head);
+        if (!m || head.slice(0, m.index).trimEnd().endsWith(".")) return null;
+        return m[1];
       }
       depth--;
     }
@@ -595,8 +608,8 @@ export function renameTargetAt(text: string, pos: number, tables: LanguageTables
   if (!r) return { ok: false, reason: "لا رمز معرَّف في هذا الملف عند المؤشر." };
   const { resolution } = r;
   if (resolution.kind !== "here") return { ok: false, reason: `«${r.word}» معرَّف في وحدة أخرى؛ إعادة التسمية داخل هذا الملف وحده.` };
-  if (resolution.def.kind === "field" || resolution.def.kind === "member") {
-    return { ok: false, reason: `«${r.word}» ${resolution.def.kind === "field" ? "حقل في هيكل" : "عضو في تعداد"}؛ إعادة تسمية الحقول والأعضاء غير مدعومة بعد.` };
+  if (resolution.def.kind === "member") {
+    return { ok: false, reason: `«${r.word}» عضو في تعداد؛ إعادة تسمية أعضاء التعداد غير مدعومة بعد.` };
   }
   return { ok: true, def: resolution.def, word: r.word };
 }
@@ -618,6 +631,7 @@ export function renameAt(text: string, pos: number, newName: string, tables: Lan
   if (tables.keywords.has(name) || tables.builtins.has(name) || tables.constants.has(name) || tables.types.has(name)) {
     return { ok: false, reason: `«${name}» من كلمات اللغة أو أسمائها المدمجة.` };
   }
+  if (target.def.kind === "field") return renameField(text, target.def, name, tables, index);
   // الاسم الجديد مستعمل في الملف (تعريفاً أو استعمالاً أو وحدةً مستوردة): الإعادة قد تغيّر معنى الكود
   const taken = index.types.has(name) || index.globals.has(name) || index.imports.some((imp) => imp.module === name) ||
     index.functions.some((f) => f.params.has(name) || f.locals.has(name)) ||
@@ -625,4 +639,38 @@ export function renameAt(text: string, pos: number, newName: string, tables: Lan
   if (taken) return { ok: false, reason: `الاسم «${name}» مستعمل في هذا الملف.` };
   const changes = referencesOf(text, target.def, tables, index).map((r) => ({ ...r, insert: name }));
   return { ok: true, changes };
+}
+
+/**
+ * إعادة تسمية حقل: في جسم هيكله، وبعد كل نقطة يُعرف أن ما قبلها من هذا الهيكل، وفي الوسائط المسمّاة لإنشائه
+ * (نقطة(س=1)). وبعد نقطة لا يُعرف نوع ما قبلها لا يُخمَّن: تُرفض الإعادة ويُذكر السطر، كي لا يبقى استعمال قديم.
+ */
+function renameField(text: string, def: Definition, name: string, tables: LanguageTables, index: DefinitionIndex): RenameResult {
+  const owner = [...index.members].find(([, fields]) => [...fields.values()].some((f) => f.from === def.from))?.[0];
+  if (!owner) return { ok: false, reason: `لم يُعرف هيكل الحقل «${def.name}».` };
+  if (index.members.get(owner)!.has(name)) return { ok: false, reason: `في الهيكل «${owner}» حقل باسم «${name}».` };
+  // ما بعد النقطة بالاسم الجديد موجود في الكود (حقل آخر، أو دالة تُستدعى استدعاءً موحَّداً): قد يتغير معناه
+  const after = occurrences(text, name, tables).filter(({ from }) => inCodeAfterDot(text, from, tables));
+  if (after.length || index.types.get(name)?.kind === "function") {
+    return { ok: false, reason: `الاسم «${name}» مستعمل بعد نقطة أو اسمٌ لدالة في هذا الملف؛ قد يتغير معنى الكود.` };
+  }
+  let cached: Outline | null = null;
+  const outline = () => (cached ??= buildOutline(text, tables));
+  const changes: Array<{ from: number; to: number; insert: string }> = [];
+  for (const { from, to } of occurrences(text, def.name, tables)) {
+    const r = resolveAt(text, from, tables, index, outline);
+    if (r?.resolution.kind === "here" && r.resolution.def.from === def.from) changes.push({ from, to, insert: name });
+    else if (!r && inCodeAfterDot(text, from, tables)) {
+      return { ok: false, reason: `لا يُعرف نوع ما قبل «.${def.name}» في السطر ${lineNumberAt(text, from)}؛ لم يُغيَّر شيء.` };
+    }
+  }
+  return { ok: true, changes };
+}
+
+/** الموضع في كود (لا نص ولا تعليق) وبعد نقطة. */
+function inCodeAfterDot(text: string, from: number, tables: LanguageTables): boolean {
+  const lineStart = text.lastIndexOf("\n", from - 1) + 1;
+  const lineEnd = text.indexOf("\n", from);
+  const lineText = text.slice(lineStart, lineEnd < 0 ? text.length : lineEnd);
+  return !insideTextOrComment(lineText, from - lineStart, tables) && text.slice(lineStart, from).trimEnd().endsWith(".");
 }

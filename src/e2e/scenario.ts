@@ -1518,7 +1518,7 @@ const tests: Test[] = [
     return results.join("، ");
   }],
 
-  ["F2: إعادة تسمية متغير في الملف كله بتراجع واحد، والنص والتعليق كما هما، والاسم المستعمل يُرفض في اللوحة", async () => {
+  ["F2: إعادة تسمية متغير في الملف كله بتراجع واحد، والنص والتعليق كما هما، والاسم المستعمل يُرفض في اللوحة، والحقل من وسيطه المسمّى", async () => {
     await openFile("ا.م");
     const original = editorText();
     const program = 'س = 1\nص = س + 2\nاطبع("س", س, ص)  # س\n';
@@ -1557,6 +1557,18 @@ const tests: Test[] = [
     check(!dom.querySelector("input") && /لا رمز/.test(dom.textContent ?? ""), `لوحة اطبع: ${dom.textContent}`);
     (dom.querySelector("button[name=close]") as HTMLButtonElement).click();
     await waitFor("إغلاق", () => !panel(), 3000);
+    // حقل: من الوسيط المسمّى، فيتغير في جسم الهيكل وبعد النقطة، لا المتغير بالاسم نفسه ولا النص
+    const int = commonTypes(hooks().tables()).int ?? "عدد";
+    const fields = `هيكل نقطة:\n    س ${int}\n    ص ${int}\nا = نقطة(س=1, ص=2)\nس = 5\nاطبع(ا.س, س, "ا.س")\n`;
+    await setEditorText(fields);
+    dom = await startAt(fields.indexOf("س=1") + 1);
+    input = dom.querySelector<HTMLInputElement>("input[name=rename]")!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "سين");
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await waitFor("إغلاق اللوحة بعد تسمية الحقل", () => !panel(), 3000);
+    const fieldsRenamed = `هيكل نقطة:\n    سين ${int}\n    ص ${int}\nا = نقطة(سين=1, ص=2)\nس = 5\nاطبع(ا.سين, س, "ا.س")\n`;
+    check(editorText() === fieldsRenamed, `بعد F2 على الحقل: ${JSON.stringify(editorText())}`);
+    await shot("rename-field");
     // المحتوى الأصلي يعود ويُحفظ، ويُغلق التبويب
     await setEditorText(original);
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", code: "KeyS", ctrlKey: true, bubbles: true, cancelable: true }));
@@ -1565,7 +1577,7 @@ const tests: Test[] = [
     await waitFor("لا تعديل غير محفوظ", () => (q("save") as HTMLButtonElement | null)?.disabled, 3000);
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", code: "KeyW", ctrlKey: true, bubbles: true, cancelable: true }));
     await waitFor("إغلاق التبويب", () => !q("tab-ا.م"), 3000);
-    return "س ← قيمة في 3 مواضع، والنص والتعليق كما هما، و«ص» مرفوض";
+    return "س ← قيمة في 3 مواضع، والنص والتعليق كما هما، و«ص» مرفوض، والحقل س ← سين في 3 مواضع";
   }],
 
   ["متعدد: «إصلاح الصيغة القديمة» على ملف مستورَد يعمل على ذلك الملف", async () => {

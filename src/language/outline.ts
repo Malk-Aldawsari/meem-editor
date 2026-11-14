@@ -378,6 +378,15 @@ export function typeOfExpression(expr: string, outline: Outline, tables: Languag
     rest = rest.slice(member[0].length).trim();
   }
 
+  // هيكل معمَّم بوسائط نوع صريحة (0.15):  زوج[نص, كسر64](...)  نوعه زوج[نص, كسر64]
+  let typeArgs = "";
+  if (rest.startsWith("[") && outline.structs.has(name)) {
+    const close = matchingClose(rest, 0);
+    if (close > 0 && rest.slice(close + 1).trimStart().startsWith("(")) {
+      typeArgs = rest.slice(0, close + 1);
+      rest = rest.slice(close + 1).trimStart();
+    }
+  }
   if (rest.startsWith("(")) {
     const close = matchingClose(rest, 0);
     if (close < 0) return null;
@@ -385,7 +394,7 @@ export function typeOfExpression(expr: string, outline: Outline, tables: Languag
     rest = rest.slice(close + 1).trim();
     const fn = outline.functions.get(name);
     if (fn) type = fn.returns;
-    else if (outline.structs.has(name)) type = name;
+    else if (outline.structs.has(name)) type = name + typeArgs;
     // دالة مدمجة بوسيط واحد (جديد، محتوى، نسخ): نوعها يتبع وسيطها، والنقطة تفك المؤشر إن لزم
     else if (tables.builtins.has(name) && args.length === 1) type = typeOfExpression(args[0], outline, tables, depth + 1);
   } else {

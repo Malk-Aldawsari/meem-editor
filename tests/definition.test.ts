@@ -282,7 +282,6 @@ test("F2: يُرفض الاسم المستعمل، وكلمة اللغة، وا�
   assert.match(rename(9, "عداد", "اطبع"), /^رفض: .*كلمات اللغة/);
   assert.match(rename(9, "عداد", "1عداد"), /^رفض: .*ليس اسماً صالحاً/);
   assert.match(rename(9, "عداد", "عد اد"), /^رفض: .*ليس اسماً صالحاً/);
-  assert.match(rename(3, "س", "سين"), /^رفض: .*حقل في هيكل/);
   assert.match(rename(18, "احمر", "قرمزي"), /^رفض: .*عضو في تعداد/);
   assert.match(rename(19, "اطبع", "اكتب"), /^رفض: لا رمز/);
   // اسم يظهر في الكود بلا تعريف (خطأ مطبعي مثلاً) مستعمل كذلك: الإعادة كانت ستربطه بالرمز
@@ -291,6 +290,88 @@ test("F2: يُرفض الاسم المستعمل، وكلمة اللغة، وا�
   assert.equal(rename(1, "س", "ناتج", 1, 'س = 1\nاطبع("ناتج", س)  # ناتج\n'), 'ناتج = 1\nاطبع("ناتج", ناتج)  # ناتج\n');
   // الاسم نفسه: لا تغيير
   assert.equal(rename(9, "عداد", "عداد"), PROGRAM);
+});
+
+test("F2 على حقل: في جسم الهيكل، وبعد النقطة من نوعه، وفي الوسائط المسمّاة لإنشائه، لا حقلَ هيكل آخر ولا متغيراً بالاسم نفسه", () => {
+  const program = [
+    /* 1 */ "هيكل نقطة:",
+    /* 2 */ `    س ${int}`,
+    /* 3 */ `    ص ${int} = 0`,
+    /* 4 */ "هيكل حجم:",
+    /* 5 */ `    س ${int}`,
+    /* 6 */ `داله طول(ن نقطة) ${int}:`,
+    /* 7 */ "    ارجع ن.س + ن.ص",
+    /* 8 */ "ا = نقطة(س=1, ص=2)",
+    /* 9 */ "ح = حجم(س=5)",
+    /* 10 */ "س = 3",
+    /* 11 */ "نقاط قائمة[نقطة] = [ا]",
+    /* 12 */ 'اطبع(ا.س, ح.س, نقاط[0].س, س, "ا.س")  # ا.س',
+    "",
+  ].join("\n");
+  for (const [line, nth] of [[2, 1], [7, 1], [8, 1], [12, 1]] as const) {
+    const out = rename(line, "س", "سين", nth, program);
+    assert.deepEqual(linesOf(out, 2, 5, 7, 8, 9, 10, 12), [
+      `    سين ${int}`, `    س ${int}`, "    ارجع ن.سين + ن.ص", "ا = نقطة(سين=1, ص=2)", "ح = حجم(س=5)", "س = 3",
+      'اطبع(ا.سين, ح.س, نقاط[0].سين, س, "ا.س")  # ا.س',
+    ], `من السطر ${line}`);
+  }
+  // حقل الهيكل الآخر وحده
+  const other = rename(9, "س", "عرض", 1, program);
+  assert.deepEqual(linesOf(other, 2, 5, 9, 12), [`    س ${int}`, `    عرض ${int}`, "ح = حجم(عرض=5)", 'اطبع(ا.س, ح.عرض, نقاط[0].س, س, "ا.س")  # ا.س']);
+  // هيكل معمَّم يُنشأ بوسائط نوع صريحة
+  const generic = `هيكل زوج[ن]:\n    اول ن\n    ثان ن\nز = زوج[${int}](اول=1, ثان=2)\nاطبع(ز.اول)\n`;
+  assert.equal(rename(2, "اول", "بداية", 1, generic), `هيكل زوج[ن]:\n    بداية ن\n    ثان ن\nز = زوج[${int}](بداية=1, ثان=2)\nاطبع(ز.بداية)\n`);
+});
+
+test("F2 على حقل يُرفض: حقل بالاسم نفسه في الهيكل، واسم يُستعمل بعد نقطة أو لدالة، ونقطة لا يُعرف نوع ما قبلها", () => {
+  const program = `هيكل نقطة:\n    س ${int}\n    ص ${int}\nداله مد(ن نقطة) ${int}:\n    ارجع ن.س\nا = نقطة(1, 2)\nاطبع(ا.س, مجهول().س)\n`;
+  assert.match(rename(2, "س", "ص", 1, program), /^رفض: في الهيكل «نقطة» حقل باسم «ص»/);
+  assert.match(rename(2, "س", "مد", 1, program), /^رفض: الاسم «مد» مستعمل بعد نقطة أو اسمٌ لدالة/);
+  assert.match(rename(2, "س", "سين", 1, program), /^رفض: لا يُعرف نوع ما قبل «\.س» في السطر 7/);
+  // بلا الاستعمال المجهول: تنجح
+  const known = program.replace("مجهول().س", "ا.ص");
+  assert.match(rename(2, "س", "سين", 1, known), /ارجع ن\.سين\n/);
+  // عضو التعداد ما زال لا يُعاد تسميته
+  assert.match(rename(18, "احمر", "قرمزي"), /^رفض: .*عضو في تعداد/);
+  // هيكل من وحدة أخرى بالاسم نفسه: وسيطه المسمّى ليس حقل الهيكل المحلي
+  const module = "استورد شكل\nهيكل نقطة:\n    س عدد\nا = نقطة(س=1)\nب = شكل.نقطة(س=2)\n";
+  assert.equal(rename(3, "س", "سين", 1, module), "استورد شكل\nهيكل نقطة:\n    سين عدد\nا = نقطة(سين=1)\nب = شكل.نقطة(س=2)\n");
+});
+
+test("F2 على حقول البرامج المرجعية: إعادة تسمية كل حقل يمكن ثم الفحص بلا أخطاء جديدة، وما يُرفض سببه نقطة مجهولة النوع", { skip: !HAS_PROGRAMS }, () => {
+  const t = tables();
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) walk(join(dir, e.name));
+      else if (e.name.endsWith(".م") && !/خطأ|اخطاء/.test(join(dir, e.name))) files.push(join(dir, e.name));
+    }
+  };
+  walk(PROGRAMS);
+  let renamed = 0;
+  let refused = 0;
+  const broken: string[] = [];
+  for (const file of files) {
+    const text = readFileSync(file, "utf-8");
+    const index = indexDefinitions(text, t);
+    const fields = [...index.members.entries()].filter(([owner]) => index.types.get(owner)?.kind === "struct").flatMap(([, f]) => [...f.values()]);
+    if (fields.length === 0 || errorsOf(text, file).count > 0) continue;
+    for (const field of fields.slice(0, 3)) {
+      const r = renameAt(text, field.from + 1, `${field.name}_جديد`, t);
+      if (!r.ok) {
+        if (!/لا يُعرف نوع ما قبل/.test(r.reason)) broken.push(`${file}: ${field.name}: ${r.reason}`);
+        refused++;
+        continue;
+      }
+      let out = text;
+      for (const c of [...r.changes].sort((a, b) => b.from - a.from)) out = out.slice(0, c.from) + c.insert + out.slice(c.to);
+      const after = errorsOf(out, file);
+      renamed++;
+      if (after.count > 0) broken.push(`${file}: ${field.name} ← ${after.first}`);
+    }
+  }
+  assert.ok(renamed >= 10, `حقول أعيدت تسميتها: ${renamed}، ورُفض ${refused}`);
+  assert.deepEqual(broken, []);
 });
 
 test("F2 على البرامج المرجعية: إعادة تسمية كل دالة في ملفها تُبقي الملف يُفحص بلا أخطاء جديدة", { skip: !HAS_PROGRAMS }, () => {
