@@ -79,6 +79,10 @@ export function symbolKeys(tables: LanguageTables, services?: ModuleServices): E
 
   const startRename = (view: EditorView) => {
     const head = view.state.selection.main.head;
+    if (view.state.readOnly) {
+      view.dispatch({ effects: setRename.of({ pos: head, word: null, message: "هذا الملف للقراءة فقط: لا تُعاد فيه تسمية." }) });
+      return true;
+    }
     const target = renameTargetAt(view.state.doc.toString(), head, tables);
     view.dispatch({
       effects: setRename.of(target.ok ? { pos: head, word: target.word, message: null } : { pos: head, word: null, message: target.reason }),
@@ -120,6 +124,7 @@ export function symbolKeys(tables: LanguageTables, services?: ModuleServices): E
     const apply = () => {
       const current = view.state.field(renameField);
       if (!current) return;
+      if (view.state.readOnly) return;
       const result = renameAt(view.state.doc.toString(), current.pos, input.value, tables);
       if (!result.ok) {
         message.textContent = result.reason;

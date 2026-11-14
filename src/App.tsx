@@ -11,7 +11,7 @@ import { StatusBar } from "./components/StatusBar";
 import { Modal } from "./components/Modal";
 import {
   About, CompilerOption, Doc, EnvInfo, FileEntry, FixResult, LoadedFile, ProjectState, RecoveryEntry, RunOptions, RunStatus, SOURCE_EXT, SaveResult, Settings,
-  isDirty,
+  STDLIB_PREFIX, isDirty, isStdlibName,
 } from "./types";
 import { EMPTY_LANGUAGE, LanguageInfo, LanguageTables, buildTables } from "./language/info";
 import { CheckResult, CompilerDiagnostic } from "./language/diagnostics";
@@ -434,7 +434,7 @@ export default function App() {
     window.clearTimeout(filesTimer.current);
     filesTimer.current = window.setTimeout(() => void refreshFiles(), 500);
     for (const doc of Object.values(docsRef.current)) {
-      if (!dirs.includes(parentOf(doc.name))) continue;
+      if (doc.readOnly || !dirs.includes(parentOf(doc.name))) continue;
       const name = doc.name;
       invoke<LoadedFile>("read_file", { name }).then((f) => {
         const current = docsRef.current[name];
@@ -464,7 +464,7 @@ export default function App() {
   /** يحفظ الملف إن لم يتغير على القرص من خارج المحرر؛ force بعد موافقة المستخدم على الاستبدال. */
   const saveDoc = async (name: string, force: boolean): Promise<SaveResult["status"]> => {
     const doc = docsRef.current[name];
-    if (!doc) return "saved";
+    if (!doc || doc.readOnly) return "saved";
     const content = doc.content;
     const res = await invoke<SaveResult>("save_file", {
       name, content, expectedStamp: doc.stamp, force: force || doc.replaceExisting,
@@ -617,11 +617,15 @@ export default function App() {
   };
 
   const handleSave = () => {
+    if (docsRef.current[activeRef.current ?? ""]?.readOnly) {
+      setNotice("هذا الملف من المكتبة القياسية، للقراءة فقط: لا يُحفظ.");
+      return;
+    }
     if (activeRef.current) void saveThen(activeRef.current, "nothing");
   };
 
   /** ما يشغّله زر التشغيل: الملف الرئيسي المعيَّن للمشروع، وإلا الملف المعروض إن كان مصدرياً. */
-  const runTargetOf = (shown: string | null) => pinnedMainRef.current ?? (isSource(shown) ? shown : null);
+  const runTargetOf = (shown: string | null) => pinnedMainRef.current ?? (isSource(shown) && !isStdlibName(shown) ? shown : null);
 
   /** يحفظ المعروض (والمشغَّل إن كان مفتوحاً بتعديلات) ثم يشغّل target؛ الحفظ يتحقق أن الملف لم يتغير على القرص. */
   const runFile = (target: string) => {
@@ -642,7 +646,7 @@ export default function App() {
   const handleFix = async () => {
     const name = activeRef.current;
     const view = editorRef.current?.view();
-    if (!name || !view || fixing) return;
+    if (!name || !view || fixing || isStdlibName(name)) return;
     const content = view.state.doc.toString();
     setFixing(true);
     try {
@@ -812,7 +816,7 @@ export default function App() {
   const extensionRef = useRef(extension);
   extensionRef.current = extension;
   // الفحص واللغة للملفات المصدرية فقط؛ غيرها (نص، إدخال...) يُحرَّر نصاً عادياً
-  const checkName = activeDoc && activeDoc.name.endsWith(extension) ? activeDoc.name : null;
+  const checkName = activeDoc && !activeDoc.readOnly && activeDoc.name.endsWith(extension) ? activeDoc.name : null;
   const checkContent = activeDoc?.content ?? "";
   // الفحص يتبع خيار --strict: تغييره في الإعدادات يعيد الفحص
   // الفحص يُمرَّر إليه ما فعّله المستخدم من خيارات التشغيل (--strict، --no-unsafe ...): يُعاد حين تتغيّر
@@ -896,20 +900,55 @@ export default function App() {
 
   /** تعريف في ملف وحدة مستوردة: يُفتح إن كان في المشروع ويُحدَّد الاسم فيه؛ وما خارجه (المكتبة القياسية) لا يُفتح. */
   const openDefinition = (target: { file: string; standard: boolean; member: string | null; line: number | null }) => {
-    const name = projectName(settingsRef.current?.project_dir ?? "", target.file);
+    const inProject = projectName(settingsRef.current?.project_dir ?? "", target.file);
     const where = `${target.file}${target.line ? `:${target.line}` : ""}`;
-    if (!name) {
-      setNotice(target.standard
-        ? `${target.member ?? "الوحدة"} في المكتبة القياسية (${where})؛ ملفاتها خارج المشروع فلا تُفتح في المحرر.`
-        : `التعريف في ${where} خارج مجلد المشروع فلا يُفتح في المحرر.`);
+    if (!inProject && target.standard) {
+      void openStandard(target.file, target.member, target.line);
       return;
     }
+    if (!inProject) {
+      setNotice(`التعريف في ${where} خارج مجلد المشروع فلا يُفتح في المحرر.`);
+      return;
+    }
+    const name = inProject;
     if (name === activeRef.current) {
       if (!(target.member && editorRef.current?.revealDefinition(target.member))) editorRef.current?.jumpTo(target.line ?? 1, 1);
       return;
     }
     pendingJump.current = { name, line: target.line ?? 1, column: 1, symbol: target.member };
     void selectFile(name);
+  };
+  /**
+   * ملف من المكتبة القياسية في تبويب للقراءة فقط («<stdlib>/اسم.م»). المحتوى من الخلفية التي تسأل المجمّع عن
+   * الوحدة باسمها وتقرأ ملفها إن كان قياسياً، لا من مسار يمرّره المحرر.
+   */
+  const openStandard = async (file: string, member: string | null, line: number | null) => {
+    const base = file.slice(Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\")) + 1);
+    const name = `${STDLIB_PREFIX}${base}`;
+    try {
+      if (!docsRef.current[name]) {
+        const module = base.endsWith(extensionRef.current) ? base.slice(0, -extensionRef.current.length) : base;
+        const got = await invoke<{ file: string; content: string }>("standard_module_source", { module });
+        const doc: Doc = {
+          name, content: got.content, saved: got.content, stamp: null, replaceExisting: false,
+          input: "", savedInput: "", revision: 0, readOnly: { path: got.file },
+        };
+        docsRef.current = { ...docsRef.current, [name]: doc };
+        setDocs((prev) => (prev[name] ? prev : { ...prev, [name]: doc }));
+      }
+      const next = openTab(tabsRef.current, name, true, dirtyName);
+      applyTabs({ tabs: next.tabs, preview: next.preview });
+      if (name === activeRef.current) {
+        if (!(member && editorRef.current?.revealDefinition(member))) editorRef.current?.jumpTo(line ?? 1, 1);
+        return;
+      }
+      pendingJump.current = { name, line: line ?? 1, column: 1, symbol: member };
+      snapshotActive();
+      activeRef.current = name;
+      setActive(name);
+    } catch (err) {
+      fail(err);
+    }
   };
   const openDefinitionRef = useRef(openDefinition);
   openDefinitionRef.current = openDefinition;
@@ -950,7 +989,7 @@ export default function App() {
       }, 80);
     }
     // الملف المعروض يُكشف في الشجرة (تُفتح مجلداته ويُحدَّد)
-    if (active) void explorerRef.current?.reveal(active);
+    if (active && !isStdlibName(active)) void explorerRef.current?.reveal(active);
   }, [active]);
 
   useEffect(() => {
@@ -1080,6 +1119,7 @@ export default function App() {
   const tabItems = useMemo(
     () => tabs.tabs.filter((name) => docs[name]).map((name) => ({
       name, dirty: isDirty(docs[name]), preview: tabs.preview === name, missing: Boolean(docs[name].missing),
+      readOnly: Boolean(docs[name].readOnly),
     })),
     [tabs, docs],
   );
@@ -1153,7 +1193,7 @@ export default function App() {
             onToggleTerminal={toggleTerminal}
             onPreset={() => setModal({ type: "preset" })}
             hasPreset={Boolean(activeDoc?.input.trim())}
-            isSource={activeIsSource}
+            isSource={activeIsSource && !activeDoc?.readOnly}
             runTarget={runTargetOf(active)}
             fastRun={releaseSupported ? Boolean(settings?.run_flags?.["--release"]) : null}
             onToggleFastRun={() => void toggleFastRun()}
@@ -1193,10 +1233,18 @@ export default function App() {
               onClose={requestCloseTab}
             />
           )}
-          <div className="editor-area" hidden={termMaximized && !termHidden && hasProject}>
+          <div className={activeDoc?.readOnly ? "editor-area with-bar" : "editor-area"} hidden={termMaximized && !termHidden && hasProject}>
             {activeDoc ? (
+              <>
+              {activeDoc.readOnly && (
+                <div className="readonly-bar" data-testid="readonly-bar" dir="rtl">
+                  <span className="readonly-badge" data-testid="readonly-badge">للقراءة فقط</span>
+                  <span>من المكتبة القياسية: <bdi>{activeDoc.readOnly.path}</bdi></span>
+                </div>
+              )}
               <CodeEditor
                 ref={editorRef}
+                readOnly={Boolean(activeDoc.readOnly)}
                 docKey={`${activeDoc.name}#${activeDoc.revision}`}
                 value={activeDoc.content}
                 savedState={editorStates.current.get(activeDoc.name) ?? null}
@@ -1209,6 +1257,7 @@ export default function App() {
                   updateDoc(activeDoc.name, { content: text });
                 }}
               />
+              </>
             ) : (
               <div className="no-file-selected">
                 <p>

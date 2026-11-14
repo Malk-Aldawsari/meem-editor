@@ -1452,7 +1452,7 @@ const tests: Test[] = [
     await setEditorText(main);
   }],
 
-  ["متعدد: F12 على «اسرار.علنية» وعلى «علنية» غير المؤهَّلة يفتح ملف الوحدة ويحدّد الدالة، والمكتبة القياسية لا تُفتح", async () => {
+  ["متعدد: F12 على «اسرار.علنية» وعلى «علنية» غير المؤهَّلة يفتح ملف الوحدة ويحدّد الدالة، والمكتبة القياسية تُفتح للقراءة فقط", async () => {
     await openFile("متعدد/1_رئيسي.م");
     const main = editorText();
     const program = "استورد اسرار\nاستورد رياضيات\nس = اسرار.علنية(2)\nص = علنية(3) + حد_علني\nاطبع(س + ص, رياضيات.جذر(4.0))\n";
@@ -1484,13 +1484,36 @@ const tests: Test[] = [
       results.push(`${what} ← ${want[0]}`);
     }
     await shot("def-module");
-    // رياضيات.جذر في المكتبة القياسية: تنبيه بموضعها، ولا يُفتح ملف ولا يتغير المشروع
+    // رياضيات.جذر في المكتبة القياسية: تبويب للقراءة فقط بشارته، والدالة محدَّدة، ولا تعديل ولا حفظ ولا إعادة تسمية
     await openFile("متعدد/1_رئيسي.م");
     await f12At(program.indexOf("جذر") + 1);
-    await waitFor("تنبيه المكتبة القياسية", () => q("notice")?.textContent?.includes("المكتبة القياسية"), 8000);
-    check(q("notice")!.textContent!.includes("رياضيات.م"), `التنبيه: ${q("notice")!.textContent}`);
-    check(headerText().includes("متعدد/1_رئيسي.م"), `الملف المعروض: ${headerText()}`);
+    const tab = "<stdlib>/رياضيات.م";
+    await waitFor("تبويب المكتبة القياسية", () => q(`tab-${tab}`)?.classList.contains("active") && q("readonly-badge"), 10000);
+    check(Boolean(q(`tab-readonly-${tab}`)), "لا شارة «للقراءة فقط» في التبويب");
+    check(q("readonly-bar")!.textContent!.includes("رياضيات.م"), `الشريط: ${q("readonly-bar")!.textContent}`);
+    await waitFor("تحديد جذر", () => JSON.parse(selected())[1] === "جذر", 3000).catch(() => {
+      throw new Error(`التحديد في رياضيات.م: ${selected()}`);
+    });
+    const view = hooks().view()!;
+    const stdlibText = view.state.doc.toString();
+    check(view.state.readOnly, "المحرر ليس للقراءة فقط");
+    check(stdlibText.includes("داله جذر"), "محتوى رياضيات.م");
+    for (const [key, mods] of [["Delete", {}], ["Backspace", {}], ["/", { ctrlKey: true }]] as const) await editorKey(key, mods);
+    check(view.state.doc.toString() === stdlibText, "تغيّر نص المكتبة القياسية");
+    check((q("save") as HTMLButtonElement).disabled, "زر الحفظ مفعَّل");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", code: "KeyS", ctrlKey: true, bubbles: true, cancelable: true }));
+    await waitFor("تنبيه «للقراءة فقط»", () => q("notice")?.textContent?.includes("للقراءة فقط"), 3000);
     (q("notice")!.querySelector(".terminal-close") as HTMLButtonElement | null)?.click();
+    await editorKey("F2");
+    const renamePanel = await waitFor("لوحة F2", () => document.querySelector<HTMLElement>('[data-testid="rename-panel"]'), 3000);
+    check(!renamePanel.querySelector("input") && /للقراءة فقط/.test(renamePanel.textContent ?? ""), `لوحة F2: ${renamePanel.textContent}`);
+    (renamePanel.querySelector("button[name=close]") as HTMLButtonElement).click();
+    check(!(await invoke<{ name: string }[]>("list_files")).some((f) => f.name.includes("رياضيات")), "ملف المكتبة صار في المشروع");
+    await shot("stdlib-readonly");
+    results.push("رياضيات.جذر ← تبويب للقراءة فقط");
+    await click(`tab-close-${tab}`);
+    await waitFor("إغلاق تبويب المكتبة", () => !q(`tab-${tab}`), 3000);
+    await openFile("متعدد/1_رئيسي.م");
     await setEditorText(main);
     return results.join("، ");
   }],

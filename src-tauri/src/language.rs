@@ -489,6 +489,50 @@ pub async fn module_info(
     Ok(info)
 }
 
+/// أكبر ملف من المكتبة القياسية يُعرض (كحد فتح ملفات المشروع).
+const MAX_STANDARD_BYTES: u64 = 8 * 1024 * 1024;
+
+/// ملف وحدة من المكتبة القياسية يُعرض للقراءة فقط (الانتقال إلى تعريف فيها). يُسأل المجمّع عن الوحدة باسمها من مجلد
+/// مؤقت فارغ (فلا يحجبها ملف محلي ولا مكتبات/ المشروع)، ويُقرأ الملف الذي يصفه وحده، وبشرط أن يقول إنه قياسي:
+/// لا يُقرأ بهذا الأمر مسار يمرّره الطلب.
+#[tauri::command]
+pub async fn standard_module_source(state: State<'_, AppState>, module: String) -> Result<Value, String> {
+    if module.is_empty() || module.starts_with(['-', '.']) || module.contains(['/', '\\']) || module.chars().any(char::is_control) {
+        return Err("اسم وحدة غير صالح".into());
+    }
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let empty = std::env::temp_dir().join(format!("mce-stdlib-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(&empty).map_err(|e| format!("تعذّر إنشاء مجلد مؤقت: {e}"))?;
+    let result = (|| {
+        let mut cmd = compiler_command(&state.compiler.wait()?, &["--list-module", module.as_str(), "--json"])?;
+        cmd.current_dir(&empty);
+        let output = run_compiler(cmd, None)?;
+        parse_json(&output, "تعذّر وصف الوحدة")
+    })();
+    let _ = std::fs::remove_dir_all(&empty);
+    let info = result?;
+    let (file, content) = standard_source(&info)?;
+    Ok(serde_json::json!({ "module": info.get("module").cloned().unwrap_or(Value::Null), "file": file, "content": content }))
+}
+
+/// مسار ملف الوحدة ومحتواه من وصف المجمّع، إن كانت قياسية وملفها مصدر ميم يُقرأ نصاً.
+fn standard_source(info: &Value) -> Result<(String, String), String> {
+    if info.get("standard").and_then(Value::as_bool) != Some(true) {
+        return Err("ليست وحدة من المكتبة القياسية".into());
+    }
+    let file = info.get("file").and_then(Value::as_str).ok_or("المجمّع لم يذكر ملف الوحدة")?;
+    let path = Path::new(file);
+    if !file.ends_with(SOURCE_EXT) || !path.is_absolute() || !path.is_file() {
+        return Err(format!("ملف الوحدة غير صالح: {file}"));
+    }
+    if std::fs::metadata(path).map(|m| m.len() > MAX_STANDARD_BYTES).unwrap_or(true) {
+        return Err(format!("ملف الوحدة أكبر من أن يُعرض: {file}"));
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("تعذّر قراءة {file}: {e}"))?;
+    let content = String::from_utf8(bytes).map_err(|_| format!("{file} ليس بترميز UTF-8"))?;
+    Ok((file.to_string(), content))
+}
+
 /// الوحدات التي يجدها «استورد اسم» من الملف `name` (--list-modules --json): القياسية، وما بجواره، ومكتبات/، و MEEM_PATH.
 #[tauri::command]
 pub async fn available_modules(state: State<'_, AppState>, name: String) -> Result<Value, String> {
@@ -616,6 +660,30 @@ mod tests {
         assert_eq!(parse_json(&output("", ""), "س").unwrap_err(), "س: المجمّع لم يُرجع نتيجة");
         // JSON على stdout يُقبل ولو طُبع تحذير على stderr
         assert_eq!(parse_json(&output("{\"ok\": true}", "تحذير\n"), "س").unwrap()["ok"], true);
+    }
+
+    #[test]
+    fn only_a_standard_module_file_described_by_the_compiler_is_read() {
+        let dir = std::env::temp_dir().join(format!("mce-stdlib-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("وحدة_تجربة.م");
+        std::fs::write(&file, "داله جذر(س كسر) كسر:\n    ارجع س\n").unwrap();
+        let path = file.to_string_lossy().to_string();
+        let info = |standard: bool, file: &str| serde_json::json!({ "module": "وحدة_تجربة", "file": file, "standard": standard });
+        let (got, content) = standard_source(&info(true, &path)).unwrap();
+        assert_eq!(got, path);
+        assert!(content.starts_with("داله جذر"));
+        // وحدة من المشروع أو مكتبة أخرى: لا تُقرأ بهذا الأمر
+        assert!(standard_source(&info(false, &path)).is_err());
+        // ليس ملف ميم، أو مسار نسبي، أو غير موجود
+        std::fs::write(dir.join("سر.txt"), "x").unwrap();
+        assert!(standard_source(&info(true, &dir.join("سر.txt").to_string_lossy())).is_err());
+        assert!(standard_source(&info(true, "وحدة_تجربة.م")).is_err());
+        assert!(standard_source(&info(true, &dir.join("غائب.م").to_string_lossy())).is_err());
+        // ليس UTF-8
+        std::fs::write(dir.join("ثنائي.م"), [0xff, 0xfe, 0x00]).unwrap();
+        assert!(standard_source(&info(true, &dir.join("ثنائي.م").to_string_lossy())).unwrap_err().contains("UTF-8"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

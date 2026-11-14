@@ -6,6 +6,7 @@ import { bidiIsolation } from "../language/bidi";
 import { searchSetup } from "./editorKeys";
 import { lintGutter, linter, setDiagnostics } from "@codemirror/lint";
 import { EditorView } from "@codemirror/view";
+import { EditorState } from "@codemirror/state";
 import { LanguageTables } from "../language/info";
 import { buildMode, highlighting } from "../language/mode";
 import { indentation } from "../language/indent";
@@ -43,10 +44,12 @@ interface CodeEditorProps {
   /** أخطاء وتحذيرات المجمّع للنص الحالي. */
   diagnostics: CompilerDiagnostic[];
   onChange: (value: string) => void;
+  /** للقراءة فقط (ملف من المكتبة القياسية): لا تعديل، والتحديد والتنقل والبحث تعمل. */
+  readOnly?: boolean;
 }
 
 export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
-  ({ docKey, value, savedState, tables, services, diagnostics, onChange }, ref) => {
+  ({ docKey, value, savedState, tables, services, diagnostics, onChange, readOnly = false }, ref) => {
     const cm = useRef<ReactCodeMirrorRef>(null);
     // دالة ثابتة الهوية: تغيّر onChange مع كل رسم يجعل المكوّن يعيد تهيئة كل الإضافات
     const onChangeRef = useRef(onChange);
@@ -73,7 +76,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       },
       applyFix: (fixed) => {
         const view = cm.current?.view;
-        const spec = view && fixTransaction(view.state, fixed);
+        const spec = view && !view.state.readOnly && fixTransaction(view.state, fixed);
         if (!view || !spec) return false;
         view.dispatch(spec);
         view.focus();
@@ -95,8 +98,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         lintGutter(),
         searchSetup(),
         symbolKeys(tables, services),
+        EditorState.readOnly.of(readOnly),
       ];
-    }, [tables, services]);
+    }, [tables, services, readOnly]);
 
     // علامات الأخطاء تُحسب على النص الحالي؛ تُعاد عند وصول نتيجة فحص جديدة أو إنشاء المحرر
     useEffect(() => {

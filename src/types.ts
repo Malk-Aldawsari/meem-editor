@@ -23,7 +23,13 @@ export interface Doc {
   revision: number;
   /** الملف حُذف من القرص (من خارج المحرر) والتبويب ما زال مفتوحاً بمحتواه؛ الحفظ يعيد إنشاءه. */
   missing?: boolean;
+  /** ملف من خارج المشروع يُعرض للقراءة فقط (المكتبة القياسية): مساره الكامل. لا يُحفظ ولا يُفحص ولا يُشغَّل. */
+  readOnly?: { path: string };
 }
+
+/** بادئة اسم التبويب لملف من المكتبة القياسية (ليس اسماً في المشروع). */
+export const STDLIB_PREFIX = "<stdlib>/";
+export const isStdlibName = (name: string | null | undefined): boolean => Boolean(name?.startsWith(STDLIB_PREFIX));
 
 /** نسخة استعادة لملف لم يُحفظ (من تشغيل انتهى على نحو غير متوقع)، بلا محتواها. */
 export interface RecoveryEntry {
@@ -165,5 +171,7 @@ export interface RunStatus {
 }
 
 export function isDirty(doc: Doc): boolean {
+  // ملف للقراءة فقط (المكتبة القياسية) لا يُحفظ أبداً، فلا يكون «غير محفوظ» (stamp فيه null لأنه ليس في المشروع)
+  if (doc.readOnly) return false;
   return doc.stamp === null || doc.content !== doc.saved;
 }

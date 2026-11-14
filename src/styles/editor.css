@@ -48,6 +48,10 @@ body, #root {
   min-height: 0;
 }
 
+/* ملف للقراءة فقط: شريط فوق المحرر، والمحرر يأخذ ما بقي من الارتفاع */
+.editor-area.with-bar { display: flex; flex-direction: column; }
+.editor-area.with-bar > :last-child { flex: 1; min-height: 0; height: auto !important; }
+
 /* حالة عدم تحديد أي ملف */
 .no-file-selected {
   display: flex;

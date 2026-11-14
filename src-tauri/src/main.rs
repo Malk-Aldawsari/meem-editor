@@ -241,6 +241,7 @@ fn main() {
             language::build_program,
             language::fix_code,
             language::module_info,
+            language::standard_module_source,
             language::available_modules,
             terminal::term_open,
             terminal::term_write,

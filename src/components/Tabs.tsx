@@ -8,6 +8,8 @@ export interface TabItem {
   preview: boolean;
   /** الملف حُذف من القرص والتبويب ما زال مفتوحاً بمحتواه. */
   missing: boolean;
+  /** ملف من المكتبة القياسية يُعرض للقراءة فقط. */
+  readOnly?: boolean;
 }
 
 interface TabsProps {
@@ -34,6 +36,7 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, active, onSelect, onPin, onClo
           onMouseDown={(e) => { if (e.button === 1) { e.preventDefault(); onClose(tab.name); } }}
         >
           <span className="editor-tab-name"><bdi>{baseOf(tab.name)}</bdi></span>
+          {tab.readOnly && <span className="editor-tab-readonly" data-testid={`tab-readonly-${tab.name}`} title="للقراءة فقط: من المكتبة القياسية">للقراءة فقط</span>}
           {repeated(tab.name) && parentOf(tab.name) && <span className="editor-tab-dir"><bdi>{parentOf(tab.name)}</bdi></span>}
           <button
             className="editor-tab-close" title="إغلاق" data-testid={`tab-close-${tab.name}`}
