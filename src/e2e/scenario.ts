@@ -1452,6 +1452,49 @@ const tests: Test[] = [
     await setEditorText(main);
   }],
 
+  ["متعدد: F12 على «اسرار.علنية» وعلى «علنية» غير المؤهَّلة يفتح ملف الوحدة ويحدّد الدالة، والمكتبة القياسية لا تُفتح", async () => {
+    await openFile("متعدد/1_رئيسي.م");
+    const main = editorText();
+    const program = "استورد اسرار\nاستورد رياضيات\nس = اسرار.علنية(2)\nص = علنية(3) + حد_علني\nاطبع(س + ص, رياضيات.جذر(4.0))\n";
+    await setEditorText(program);
+    const selected = () => {
+      const view = hooks().view()!;
+      const { from, to } = view.state.selection.main;
+      return JSON.stringify([view.state.doc.lineAt(from).number, view.state.sliceDoc(from, to)]);
+    };
+    const f12At = async (pos: number) => {
+      const view = hooks().view()!;
+      view.dispatch({ selection: { anchor: pos } });
+      view.focus();
+      await editorKey("F12");
+    };
+    const results: string[] = [];
+    for (const [what, pos, want] of [
+      ["اسرار.علنية", program.indexOf("علنية") + 1, [7, "علنية"]],
+      ["علنية", program.indexOf("علنية", program.indexOf("ص =")) + 1, [7, "علنية"]],
+      ["حد_علني", program.indexOf("حد_علني") + 1, [1, "حد_علني"]],
+    ] as const) {
+      await openFile("متعدد/1_رئيسي.م");
+      check(editorText() === program, "تعديل الملف الرئيسي غير المحفوظ ضاع بتبديل التبويب");
+      await f12At(pos);
+      await waitFor(`فتح اسرار.م من ${what}`, () => headerText().includes("متعدد/اسرار.م") && hooks().view()?.state.doc.toString().includes("داله علنية"), 10000);
+      await waitFor(`تحديد ${want[1]}`, () => selected() === JSON.stringify(want), 3000).catch(() => {
+        throw new Error(`${what}: التحديد ${selected()} لا ${JSON.stringify(want)}`);
+      });
+      results.push(`${what} ← ${want[0]}`);
+    }
+    await shot("def-module");
+    // رياضيات.جذر في المكتبة القياسية: تنبيه بموضعها، ولا يُفتح ملف ولا يتغير المشروع
+    await openFile("متعدد/1_رئيسي.م");
+    await f12At(program.indexOf("جذر") + 1);
+    await waitFor("تنبيه المكتبة القياسية", () => q("notice")?.textContent?.includes("المكتبة القياسية"), 8000);
+    check(q("notice")!.textContent!.includes("رياضيات.م"), `التنبيه: ${q("notice")!.textContent}`);
+    check(headerText().includes("متعدد/1_رئيسي.م"), `الملف المعروض: ${headerText()}`);
+    (q("notice")!.querySelector(".terminal-close") as HTMLButtonElement | null)?.click();
+    await setEditorText(main);
+    return results.join("، ");
+  }],
+
   ["متعدد: «إصلاح الصيغة القديمة» على ملف مستورَد يعمل على ذلك الملف", async () => {
     await openFile("متعدد/قديمه.م");
     const before = editorText();

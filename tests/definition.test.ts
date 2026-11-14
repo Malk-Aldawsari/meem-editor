@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { definitionAt, indexDefinitions } from "../src/language/definition";
+import { definitionAt, indexDefinitions, resolveAt } from "../src/language/definition";
 import { commonTypes } from "../src/language/info";
 import { HAS_PROGRAMS, PROGRAMS, tables } from "./helpers";
 
@@ -83,16 +83,35 @@ test("المتغيرات بنطاقها: المعامل، والمحلي بأو�
   assert.deepEqual(go(23, "ب"), [22, "variable", "ب"]);
 });
 
-test("لا انتقال: بعد نقطة، والوسيط المسمّى، والنص، والتعليق، وكلمات اللغة والدوال المدمجة، والاسم غير المعرَّف", () => {
-  assert.equal(go(13, "س", 2), null, "ا.س حقل");
-  assert.equal(go(18, "احمر"), null, "لون.احمر عضو تعداد");
-  assert.equal(go(17, "س", 2), null, "س=3 وسيط مسمّى");
+test("بعد النقطة: حقل الهيكل من نوع ما قبلها، وعضو التعداد، والوسيط المسمّى حقلٌ في الهيكل", () => {
+  assert.deepEqual(go(13, "س", 2), [3, "field", "س"], "ا.س: ا معامل من نوع نقطة");
+  assert.deepEqual(go(13, "س", 3), [3, "field", "س"], "ب.س");
+  assert.deepEqual(go(18, "احمر"), [6, "member", "احمر"]);
+  assert.deepEqual(go(17, "س", 2), [3, "field", "س"], "نقطة(س=3)");
+  assert.deepEqual(go(17, "ص"), [4, "field", "ص"], "نقطة(ص=4)");
+  // في جسم الهيكل: اسم الحقل حقلٌ (لا المتغير س في الملف)
+  assert.deepEqual(go(3, "س"), [3, "field", "س"]);
+  assert.deepEqual(go(6, "احمر"), [6, "member", "احمر"]);
+  // الاستدعاء الموحَّد (0.12):  ا.بعد(ب)  هو  بعد(ا, ب)؛ والحقل بالاسم نفسه يغلب
+  const ufcs = "هيكل ن:\n    س كسر\n    مد كسر\nداله مد(ا ن) كسر:\n    ارجع ا.س\nداله س(ا ن) كسر:\n    ارجع 0.0\nا = ن(1.0, 2.0)\nاطبع(ا.مد(), ا.س())\n";
+  const call = (word: string) => definitionAt(ufcs, ufcs.lastIndexOf(`${word}(`) + 1, tables());
+  assert.deepEqual([call("مد")?.kind, call("مد")?.line], ["field", 3], "حقل باسم الدالة يغلب");
+  assert.deepEqual([call("س")?.kind, call("س")?.line], ["field", 2]);
+  const plain = "هيكل ن:\n    س كسر\nداله بعد(ا ن, ب ن) كسر:\n    ارجع ا.س - ب.س\nا = ن(1.0)\nاطبع(ا.بعد(ا))\n";
+  const got = definitionAt(plain, plain.lastIndexOf("بعد(") + 1, tables());
+  assert.deepEqual([got?.kind, got?.line], ["function", 3]);
+  assert.equal(definitionAt(plain + "اطبع(ا.بعد)\n", (plain + "اطبع(ا.بعد)").lastIndexOf("بعد") + 1, tables()), null, "بلا استدعاء: ليس الدالة");
+});
+
+test("لا انتقال: النص، والتعليق، وكلمات اللغة والدوال المدمجة، والاسم غير المعرَّف، وما بعد نقطة لا يُعرف نوعه", () => {
   assert.equal(go(19, "بعد", 1), null, "في نص");
   assert.equal(go(19, "بعد", 2), null, "في تعليق");
   assert.equal(go(16, "ارجع"), null);
   assert.equal(go(19, "اطبع"), null);
   assert.equal(go(14, "مدى"), null);
   assert.equal(definitionAt("اطبع(غير_معرف)\n", 7, tables()), null);
+  const unknownType = "س = مجهول()\nاطبع(س.ق)\n";
+  assert.equal(definitionAt(unknownType, unknownType.indexOf("ق") + 1, tables()), null);
   // حقول الهيكل وأعضاء التعداد ليست متغيرات في الملف
   const index = indexDefinitions(PROGRAM, tables());
   assert.ok(!index.globals.has("احمر") && !index.globals.has("ص"), [...index.globals.keys()].join(" "));
@@ -170,4 +189,36 @@ test("البرامج المرجعية: كل استدعاء لدالة معرَّ
   }
   assert.ok(calls >= 50, `استدعاءات فُحصت: ${calls}`);
   assert.deepEqual(wrong, []);
+});
+
+test("الوحدات المستوردة: اسم الوحدة.عضو، واسم الوحدة نفسه (وفي سطر الاستيراد)، والاسم البديل، والاسم غير المؤهَّل", () => {
+  const program = [
+    /* 1 */ "استورد مكتبه",
+    /* 2 */ 'استورد "ادوات/نصوص" باسم ن',
+    /* 3 */ "س = مكتبه.مربع(3)",
+    /* 4 */ "ص = ن.قص(\"ا\")",
+    /* 5 */ "ع = مربع(2)",
+    /* 6 */ "اطبع(س + ع)",
+    "",
+  ].join("\n");
+  const at = (line: number, word: string, nth = 1) => {
+    const lines = program.split("\n");
+    let col = -1;
+    for (let i = 0; i < nth; i++) col = lines[line - 1].indexOf(word, col + 1);
+    return resolveAt(program, lines.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0) + col + 1, tables())?.resolution;
+  };
+  assert.deepEqual(at(3, "مربع"), { kind: "module", module: "مكتبه", spec: "مكتبه", member: "مربع" });
+  assert.deepEqual(at(3, "مكتبه"), { kind: "module", module: "مكتبه", spec: "مكتبه", member: null }, "اسم الوحدة قبل النقطة: الوحدة");
+  assert.deepEqual(at(1, "مكتبه"), { kind: "module", module: "مكتبه", spec: "مكتبه", member: null });
+  assert.deepEqual(at(4, "قص"), { kind: "module", module: "ن", spec: "ادوات/نصوص", member: "قص" });
+  assert.deepEqual(at(2, "ن", 2), { kind: "module", module: "ن", spec: "ادوات/نصوص", member: null }, "الاسم البديل بعد «باسم»");
+  assert.deepEqual(at(2, "نصوص"), undefined, "اسم الملف بعد «باسم» ليس اسم الوحدة");
+  const unqualified = at(5, "مربع");
+  assert.equal(unqualified?.kind, "imported");
+  assert.deepEqual(unqualified?.kind === "imported" && unqualified.imports.map((i) => i.spec), ["مكتبه", "ادوات/نصوص"]);
+  // متغير في الملف يبقى في الملف
+  assert.deepEqual(at(6, "س"), { kind: "here", def: { name: "س", kind: "variable", line: 3, from: program.indexOf("س ="), to: program.indexOf("س =") + 1 } });
+  // متغير محلي باسم الوحدة يحجبها: ما بعد النقطة لا يُنسب إلى الوحدة
+  const shadow = "استورد مكتبه\nمكتبه = 5\nاطبع(مكتبه.مربع)\n";
+  assert.equal(resolveAt(shadow, shadow.lastIndexOf("مربع") + 1, tables()), null);
 });

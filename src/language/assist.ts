@@ -189,6 +189,9 @@ export interface ModuleServices {
   /** spec كما كُتب بعد كلمة الاستيراد بلا تنصيص؛ null إن لم يجدها المجمّع. */
   moduleInfo: (spec: string) => Promise<ModuleInfo | null>;
   availableModules: () => Promise<ModuleCandidate[]>;
+  /** الانتقال إلى تعريف في ملف وحدة مستوردة (F12 وCtrl+نقر): file مسار كامل كما يصفه المجمّع، وmember اسم العضو
+   *  (null: الوحدة نفسها)، وline سطره إن ذكره المجمّع. */
+  openDefinition?: (target: { file: string; standard: boolean; member: string | null; line: number | null }) => void;
 }
 
 const docText = (summary: string, doc: string[], fallback: string) => [summary, ...doc.filter((d) => d !== summary)].join("\n").trim() || fallback;

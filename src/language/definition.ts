@@ -1,17 +1,17 @@
-// الانتقال إلى التعريف داخل الملف: الدوال والهياكل والتعدادات والمتغيرات (والمعاملات، ومتغيرات الحلقات، وما يربطه
-// «والا خ:» و«حاله شكل.دائرة(نق):»). استنباط سطري كالمخطط (outline.ts)، لكن بمواضع، وبنطاقين: جسم الدالة، والملف.
-// كلمات اللغة كلها من جداول المجمّع (LanguageTables)؛ لا كلمة مكتوبة هنا.
+// الرموز في الملف: الانتقال إلى التعريف (F12 وCtrl+نقر). استنباط سطري كالمخطط (outline.ts)، لكن
+// بمواضع، وبنطاقين: جسم الدالة، والملف. كلمات اللغة كلها من جداول المجمّع (LanguageTables)؛ لا كلمة مكتوبة هنا.
 //
 // الحل كما في اللغة: داخل دالة، الاسم معاملٌ لها، أو متغير محلي (أول إسناد له في جسمها، ما لم يُصرَّح به «عام»)، وإلا
-// فهو من مستوى الملف: دالة أو هيكل أو تعداد، ثم متغير عام (أول إسناد له خارج الدوال). الاسم بعد نقطة (حقل، عضو تعداد،
-// عضو وحدة) لا يُحل هنا، ولا ما في نص أو تعليق، ولا كلمات اللغة ودوالها المدمجة.
-import { Extension } from "@codemirror/state";
-import { EditorView, keymap } from "@codemirror/view";
+// فهو من مستوى الملف: دالة أو هيكل أو تعداد، ثم متغير عام (أول إسناد له خارج الدوال). وبعد النقطة: عضو وحدة مستوردة
+// (وحدة.دالة)، أو عضو تعداد (لون.احمر)، أو حقل هيكل حين يُستنبط نوع ما قبلها. واسم بلا تعريف في ملف يستورد وحدات قد
+// يكون عضواً في إحداها (يُسأل عنه المجمّع). لا يُحل ما في نص أو تعليق، ولا كلمات اللغة ودوالها المدمجة.
 import { LanguageTables } from "./info";
-import { matchingClose, splitTop, stripComment, tupleFields } from "./outline";
+import { Outline, buildOutline, expressionBefore, matchingClose, splitTop, stripComment, structOf, tupleFields, typeOfExpression } from "./outline";
 
 export type DefinitionKind =
-  | "function" | "struct" | "enum" | "variable" | "constant" | "parameter" | "loop" | "global" | "binding";
+  | "function" | "struct" | "enum" | "variable" | "constant" | "parameter" | "loop" | "global" | "binding"
+  /** حقل في جسم هيكل، وعضو في جسم تعداد. */
+  | "field" | "member";
 
 export interface Definition {
   name: string;
@@ -39,6 +39,19 @@ export interface DefinitionIndex {
   /** متغيرات مستوى الملف (خارج الدوال). */
   globals: Map<string, Definition>;
   functions: FunctionScope[];
+  /** حقول كل هيكل وأعضاء كل تعداد باسمه. */
+  members: Map<string, Map<string, Definition>>;
+  /** الكلمات في أجسام الهياكل والتعدادات ومجموعات الأخطاء بموضعها: حقل أو عضو، أو null لاسم في الحمولة أو عضو خطأ. */
+  bodyWords: Map<number, Definition | null>;
+  /** كل استيراد: اسم الوحدة في الملف، وما كُتب بعد كلمة الاستيراد، وموضع ما يُنقر عليه في سطر الاستيراد. */
+  imports: ImportRef[];
+}
+
+export interface ImportRef {
+  module: string;
+  spec: string;
+  from: number;
+  to: number;
 }
 
 const roleWords = (tables: LanguageTables, role: string) =>
@@ -50,7 +63,8 @@ export function indexDefinitions(text: string, tables: LanguageTables): Definiti
   const quote = tables.info.string.quote;
   const caseWords = roleWords(tables, "case");
   const catchWords = roleWords(tables, "catch");
-  const index: DefinitionIndex = { types: new Map(), globals: new Map(), functions: [] };
+  const index: DefinitionIndex = { types: new Map(), globals: new Map(), functions: [], members: new Map(), bodyWords: new Map(), imports: [] };
+  const extension = tables.info.file_extension ?? "";
   const catchPattern = catchWords.size
     ? new RegExp(`(?:^|[ \\t)])(${[...catchWords].map(escape).join("|")})[ \\t]+(${tables.identChars}+)[ \\t]*:$`)
     : null;
@@ -64,6 +78,7 @@ export function indexDefinitions(text: string, tables: LanguageTables): Definiti
   let fn: FunctionScope | null = null;
   /** جسم هيكل أو تعداد أو مجموعة أخطاء: حقول وأعضاء، لا متغيرات. */
   let bodyIndent = -1;
+  let body: { owner: string; kind: "struct" | "enum" | "errors" } = { owner: "", kind: "errors" };
   let offset = 0;
   const lines = text.split("\n");
 
@@ -74,7 +89,32 @@ export function indexDefinitions(text: string, tables: LanguageTables): Definiti
     const lineNo = n + 1;
     const indent = code.length - code.trimStart().length;
 
-    if (bodyIndent >= 0 && indent > bodyIndent) continue;
+    if (bodyIndent >= 0 && indent > bodyIndent) {
+      const word = ident.exec(code.slice(indent))?.[0];
+      if (!word) continue;
+      const from = offset + indent;
+      if (body.kind === "errors") {
+        index.bodyWords.set(from, null);
+        continue;
+      }
+      const def: Definition = { name: word, kind: body.kind === "enum" ? "member" : "field", line: lineNo, from, to: from + word.length };
+      index.bodyWords.set(from, def);
+      const owned = index.members.get(body.owner) ?? new Map<string, Definition>();
+      if (!owned.has(word)) owned.set(word, def);
+      index.members.set(body.owner, owned);
+      // حمولة عضو التعداد  دائرة(نق كسر64، ...): أسماؤها ليست متغيرات في الملف
+      const open = indent + word.length;
+      if (body.kind === "enum" && code[open] === "(") {
+        const close = matchingClose(code, open);
+        let partAt = open + 1;
+        for (const part of code.slice(open + 1, close < 0 ? code.length : close).split(",")) {
+          const lead = part.length - part.trimStart().length;
+          if (ident.test(part.trimStart())) index.bodyWords.set(offset + partAt + lead, null);
+          partAt += part.length + 1;
+        }
+      }
+      continue;
+    }
     bodyIndent = -1;
     if (fn && indent > fn.indent) fn.bodyTo = lineNo;
     else fn = null;
@@ -139,6 +179,7 @@ export function indexDefinitions(text: string, tables: LanguageTables): Definiti
       const name = peekWord();
       if (!name || tables.errorSetWords.has(first)) {
         bodyIndent = indent;
+        body = { owner: "", kind: "errors" };
         continue;
       }
       const nameAt = at;
@@ -149,6 +190,7 @@ export function indexDefinitions(text: string, tables: LanguageTables): Definiti
       if (!index.types.has(name)) index.types.set(name, def);
       if (!isFunction) {
         bodyIndent = indent;
+        body = { owner: name, kind: kind === "enum" ? "enum" : "struct" };
         continue;
       }
       const scope: FunctionScope = {
@@ -180,7 +222,40 @@ export function indexDefinitions(text: string, tables: LanguageTables): Definiti
       continue;
     }
 
-    if (tables.importWords.has(first)) continue;
+    // استورد مكتبه [باسم م]   أو   استورد "ادوات/نصوص" [باسم ن]
+    if (tables.importWords.has(first)) {
+      at += first.length;
+      skip();
+      let spec: string;
+      let specAt = at;
+      if (code.startsWith(quote, at)) {
+        const close = code.indexOf(quote, at + 1);
+        if (close < 0) continue;
+        spec = code.slice(at + 1, close);
+        specAt = at + 1;
+        at = close + 1;
+      } else {
+        spec = peekWord() ?? "";
+        at += spec.length;
+      }
+      if (spec === "") continue;
+      skip();
+      const aliasWord = peekWord();
+      let module = spec.slice(spec.lastIndexOf("/") + 1);
+      if (extension && module.endsWith(extension)) module = module.slice(0, -extension.length);
+      let moduleAt = specAt + spec.length - (spec.length - spec.lastIndexOf("/") - 1);
+      if (aliasWord && tables.aliasWords.has(aliasWord)) {
+        at += aliasWord.length;
+        skip();
+        const alias = peekWord();
+        if (alias) {
+          module = alias;
+          moduleAt = at;
+        }
+      }
+      index.imports.push({ module, spec, from: offset + moduleAt, to: offset + moduleAt + module.length });
+      continue;
+    }
 
     // عام أ، ب (داخل دالة: تصريح بأنها من مستوى الملف؛ وخارجها تعريف)
     if (tables.globalWords.has(first)) {
@@ -355,8 +430,19 @@ function quoteOpen(s: string): boolean {
   return inString;
 }
 
-/** تعريف الاسم الذي عند الموضع، في الملف نفسه؛ null إن لم يكن له تعريف هنا. */
-export function definitionAt(text: string, pos: number, tables: LanguageTables, index = indexDefinitions(text, tables)): Definition | null {
+/** ما يدل عليه اسم في الملف. */
+export type Resolution =
+  /** تعريف في الملف نفسه. */
+  | { kind: "here"; def: Definition }
+  /** وحدة مستوردة (member: null)، أو عضو فيها بالاسم المؤهَّل  وحدة.عضو. */
+  | { kind: "module"; module: string; spec: string; member: string | null }
+  /** اسم بلا تعريف في الملف، والملف يستورد وحدات: قد يكون عضواً في إحداها (الاستيراد يتيح الاسم مباشرة). */
+  | { kind: "imported"; name: string; imports: ImportRef[] };
+
+/** المحلَّل عند الموضع: الكلمة بحدودها وما تدل عليه؛ null لما لا تعريف له (نص، تعليق، كلمة لغة، مدمج، مجهول). */
+export function resolveAt(
+  text: string, pos: number, tables: LanguageTables, index = indexDefinitions(text, tables), outline?: () => Outline,
+): { word: string; from: number; to: number; resolution: Resolution } | null {
   const target = wordAt(text, pos, tables);
   if (!target) return null;
   const { word, from, to } = target;
@@ -364,21 +450,79 @@ export function definitionAt(text: string, pos: number, tables: LanguageTables, 
   const lineEnd = text.indexOf("\n", to);
   const lineText = text.slice(lineStart, lineEnd < 0 ? text.length : lineEnd);
   if (insideTextOrComment(lineText, from - lineStart, tables)) return null;
-  // بعد نقطة: حقل أو عضو تعداد أو عضو وحدة
-  if (text.slice(lineStart, from).trimEnd().endsWith(".")) return null;
-  // اسم وسيط مسمّى داخل استدعاء:  نقطة(س=1)
+  const found = (resolution: Resolution | null) => (resolution ? { word, from, to, resolution } : null);
+  const here = (def: Definition | null | undefined) => found(def ? { kind: "here", def } : null);
+
+  // حقل أو عضو في جسم هيكل أو تعداد، أو اسم في حمولة
+  if (index.bodyWords.has(from)) return here(index.bodyWords.get(from));
+  // اسم الوحدة في سطر الاستيراد
+  const imported = index.imports.find((imp) => imp.from === from);
+  if (imported) return found({ kind: "module", module: imported.module, spec: imported.spec, member: null });
+
+  const before = text.slice(lineStart, from);
+  if (before.trimEnd().endsWith(".")) {
+    // بعد نقطة: عضو وحدة، أو عضو تعداد، أو حقل في هيكل
+    const expr = expressionBefore(before.trimEnd().slice(0, -1), tables);
+    const plain = new RegExp(`^${tables.identChars}+$`).test(expr);
+    if (plain) {
+      const local = scopeLookup(index, expr, lineNumberAt(text, from));
+      const module = index.imports.find((imp) => imp.module === expr);
+      if (module && !local) return found({ kind: "module", module: module.module, spec: module.spec, member: word });
+      if (local?.kind === "enum") return here(index.members.get(expr)?.get(word));
+    }
+    const o = outline ? outline() : buildOutline(text, tables);
+    const struct = structOf(typeOfExpression(expr, o, tables), o);
+    const field = struct ? index.members.get(struct.name)?.get(word) : undefined;
+    if (field) return here(field);
+    // الاستدعاء الموحَّد (منذ 0.12):  ا.بعد2(ب)  هو  بعد2(ا, ب)؛ والحقل بالاسم نفسه يغلبه (أعلاه)
+    const called = text.slice(to, lineEnd < 0 ? text.length : lineEnd).trimStart().startsWith("(");
+    const fn = called ? scopeLookup(index, word, lineNumberAt(text, from)) : null;
+    return here(fn?.kind === "function" ? fn : null);
+  }
+  // وسيط مسمّى في استدعاء:  نقطة(س=1)  ← حقل الهيكل إن كان المستدعى هيكلاً معرَّفاً هنا
   const after = text.slice(to, lineEnd < 0 ? text.length : lineEnd).trimStart();
-  if (/^=(?!=)/.test(after) && depthAt(lineText, from - lineStart) > 0) return null;
+  if (/^=(?!=)/.test(after) && depthAt(lineText, from - lineStart) > 0) {
+    const callee = calleeAt(lineText, from - lineStart, tables);
+    return here(callee && index.types.get(callee)?.kind === "struct" ? index.members.get(callee)?.get(word) : null);
+  }
   const kw = tables.keywords.get(word);
   if (kw && !kw.contextual) return null;
 
-  const lineNo = text.slice(0, from).split("\n").length;
+  const local = scopeLookup(index, word, lineNumberAt(text, from));
+  if (local) return here(local);
+  // اسم وحدة مستوردة في الكود (مكتبه.مربع): الوحدة نفسها
+  const asModule = index.imports.find((imp) => imp.module === word);
+  if (asModule) return found({ kind: "module", module: asModule.module, spec: asModule.spec, member: null });
+  if (tables.builtins.has(word) || tables.constants.has(word) || tables.types.has(word)) return null;
+  return index.imports.length ? found({ kind: "imported", name: word, imports: index.imports }) : null;
+}
+
+const lineNumberAt = (text: string, pos: number) => {
+  let n = 1;
+  for (let i = text.indexOf("\n"); i >= 0 && i < pos; i = text.indexOf("\n", i + 1)) n++;
+  return n;
+};
+
+/** الاسم في نطاق السطر: معامل الدالة أو محليها، ثم الدوال والهياكل والتعدادات، ثم متغيرات الملف. */
+function scopeLookup(index: DefinitionIndex, name: string, lineNo: number): Definition | null {
   const fn = index.functions.find((f) => lineNo >= f.def.line && lineNo <= f.bodyTo);
   if (fn) {
-    const own = fn.params.get(word) ?? (fn.globals.has(word) ? undefined : fn.locals.get(word));
+    const own = fn.params.get(name) ?? (fn.globals.has(name) ? undefined : fn.locals.get(name));
     if (own) return own;
   }
-  return index.types.get(word) ?? index.globals.get(word) ?? null;
+  return index.types.get(name) ?? index.globals.get(name) ?? null;
+}
+
+/** تعريف الاسم الذي عند الموضع، في الملف نفسه؛ null إن لم يكن له تعريف هنا. */
+export function definitionAt(text: string, pos: number, tables: LanguageTables, index = indexDefinitions(text, tables)): Definition | null {
+  const r = resolveAt(text, pos, tables, index);
+  return r?.resolution.kind === "here" ? r.resolution.def : null;
+}
+
+/** تعريف من مستوى الملف باسمه (لفتح ملف وحدة عند عضو فيها): دالة أو هيكل أو تعداد أو ثابت/متغير. */
+export function topLevelDefinition(text: string, name: string, tables: LanguageTables): Definition | null {
+  const index = indexDefinitions(text, tables);
+  return index.types.get(name) ?? index.globals.get(name) ?? null;
 }
 
 function depthAt(line: string, column: number): number {
@@ -396,31 +540,19 @@ function depthAt(line: string, column: number): number {
   return depth;
 }
 
-/** ينقل المؤشر إلى تعريف الاسم الذي عند pos ويحدّده؛ false إن لم يكن له تعريف في الملف. */
-export function jumpToDefinition(view: EditorView, pos: number, tables: LanguageTables): boolean {
-  const def = definitionAt(view.state.doc.toString(), pos, tables);
-  if (!def) return false;
-  view.dispatch({
-    selection: { anchor: def.from, head: def.to },
-    effects: EditorView.scrollIntoView(def.from, { y: "center" }),
-    userEvent: "select.definition",
-  });
-  view.focus();
-  return true;
-}
-
-/** F12 على اسم، أو Ctrl+نقر عليه: الانتقال إلى تعريفه في الملف نفسه. */
-export function definitionNavigation(tables: LanguageTables): Extension {
-  return [
-    keymap.of([{ key: "F12", run: (view) => jumpToDefinition(view, view.state.selection.main.head, tables), preventDefault: true }]),
-    EditorView.domEventHandlers({
-      mousedown(event, view) {
-        if (event.button !== 0 || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return false;
-        const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
-        if (pos === null || !jumpToDefinition(view, pos, tables)) return false;
-        event.preventDefault();
-        return true;
-      },
-    }),
-  ];
+/** اسم المستدعى للقوس المفتوح الذي يحيط بالعمود (نقطة في  نقطة(س=1)). */
+function calleeAt(line: string, column: number, tables: LanguageTables): string | null {
+  let depth = 0;
+  for (let i = column - 1; i >= 0; i--) {
+    const ch = line[i];
+    if (")]}".includes(ch)) depth++;
+    else if ("([{".includes(ch)) {
+      if (depth === 0) {
+        if (ch !== "(") return null;
+        return new RegExp(`(${tables.identChars}+)[ \\t]*$`).exec(line.slice(0, i))?.[1] ?? null;
+      }
+      depth--;
+    }
+  }
+  return null;
 }

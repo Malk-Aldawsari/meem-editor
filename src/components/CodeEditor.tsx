@@ -12,7 +12,8 @@ import { indentation } from "../language/indent";
 import { ModuleServices, assistance, completionSource } from "../language/assist";
 import { CompilerDiagnostic, positionOf, toEditorDiagnostics } from "../language/diagnostics";
 import { fixTransaction } from "../language/fix";
-import { definitionNavigation } from "../language/definition";
+import { symbolKeys, selectRange } from "./symbolKeys";
+import { topLevelDefinition } from "../language/definition";
 
 // سجل التراجع يُحفظ مع حالة كل ملف ويُستعاد عند العودة إليه
 const stateFields = { history: historyField };
@@ -25,6 +26,8 @@ export interface CodeEditorHandle {
   jumpTo: (line: number, column: number) => void;
   /** يستبدل النص بناتج الإصلاح في معاملة واحدة (تراجع واحد يلغيها)؛ false إن لم يتغير شيء. */
   applyFix: (fixed: string) => boolean;
+  /** يحدّد تعريف الاسم في مستوى الملف المعروض (دالة، هيكل، تعداد، ثابت أو متغير)؛ false إن لم يوجد. */
+  revealDefinition: (name: string) => boolean;
 }
 
 interface CodeEditorProps {
@@ -61,6 +64,13 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "center" }) });
         view.focus();
       },
+      revealDefinition: (name) => {
+        const view = cm.current?.view;
+        const def = view && topLevelDefinition(view.state.doc.toString(), name, tables);
+        if (!view || !def) return false;
+        selectRange(view, def.from, def.to);
+        return true;
+      },
       applyFix: (fixed) => {
         const view = cm.current?.view;
         const spec = view && fixTransaction(view.state, fixed);
@@ -84,7 +94,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         linter(null),
         lintGutter(),
         searchSetup(),
-        definitionNavigation(tables),
+        symbolKeys(tables, services),
       ];
     }, [tables, services]);
 

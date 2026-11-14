@@ -124,7 +124,7 @@ export default function App() {
   const contextOf = useRef(new Map<string, string>());
   const supportsCheckRef = useRef(false);
   /** موضع ينتظر فتح ملفه لينتقل إليه المؤشر. */
-  const pendingJump = useRef<{ name: string; line: number; column: number } | null>(null);
+  const pendingJump = useRef<{ name: string; line: number; column: number; symbol?: string | null } | null>(null);
   const supportsCheck = tables.info.features.includes("check") && tables.info.features.includes("stdin");
   supportsCheckRef.current = supportsCheck;
 
@@ -841,6 +841,7 @@ export default function App() {
         if (!name) return Promise.resolve([]);
         return cached(`list\u0000${name}`, () => invoke<{ modules: ModuleCandidate[] }>("available_modules", { name }).then((r) => r.modules ?? []));
       },
+      openDefinition: (target) => openDefinitionRef.current(target),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -893,6 +894,26 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [checkName, checkContent, supportsCheck, checkFlags, mainFile, extension]);
 
+  /** تعريف في ملف وحدة مستوردة: يُفتح إن كان في المشروع ويُحدَّد الاسم فيه؛ وما خارجه (المكتبة القياسية) لا يُفتح. */
+  const openDefinition = (target: { file: string; standard: boolean; member: string | null; line: number | null }) => {
+    const name = projectName(settingsRef.current?.project_dir ?? "", target.file);
+    const where = `${target.file}${target.line ? `:${target.line}` : ""}`;
+    if (!name) {
+      setNotice(target.standard
+        ? `${target.member ?? "الوحدة"} في المكتبة القياسية (${where})؛ ملفاتها خارج المشروع فلا تُفتح في المحرر.`
+        : `التعريف في ${where} خارج مجلد المشروع فلا يُفتح في المحرر.`);
+      return;
+    }
+    if (name === activeRef.current) {
+      if (!(target.member && editorRef.current?.revealDefinition(target.member))) editorRef.current?.jumpTo(target.line ?? 1, 1);
+      return;
+    }
+    pendingJump.current = { name, line: target.line ?? 1, column: 1, symbol: target.member };
+    void selectFile(name);
+  };
+  const openDefinitionRef = useRef(openDefinition);
+  openDefinitionRef.current = openDefinition;
+
   /** يفتح ملفاً من المشروع (إن لم يكن معروضاً) وينقل المؤشر إلى (سطر، عمود). */
   const openAt = (name: string, line: number, column: number) => {
     if (name === activeRef.current) {
@@ -924,7 +945,9 @@ export default function App() {
     const jump = pendingJump.current;
     if (jump && jump.name === active) {
       pendingJump.current = null;
-      window.setTimeout(() => editorRef.current?.jumpTo(jump.line, jump.column), 80);
+      window.setTimeout(() => {
+        if (!(jump.symbol && editorRef.current?.revealDefinition(jump.symbol))) editorRef.current?.jumpTo(jump.line, jump.column);
+      }, 80);
     }
     // الملف المعروض يُكشف في الشجرة (تُفتح مجلداته ويُحدَّد)
     if (active) void explorerRef.current?.reveal(active);
