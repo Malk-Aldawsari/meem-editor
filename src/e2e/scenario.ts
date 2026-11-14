@@ -1495,6 +1495,56 @@ const tests: Test[] = [
     return results.join("، ");
   }],
 
+  ["F2: إعادة تسمية متغير في الملف كله بتراجع واحد، والنص والتعليق كما هما، والاسم المستعمل يُرفض في اللوحة", async () => {
+    await openFile("ا.م");
+    const original = editorText();
+    const program = 'س = 1\nص = س + 2\nاطبع("س", س, ص)  # س\n';
+    await setEditorText(program);
+    const view = hooks().view()!;
+    const panel = () => document.querySelector<HTMLElement>('[data-testid="rename-panel"]');
+    const startAt = async (pos: number) => {
+      view.dispatch({ selection: { anchor: pos } });
+      view.focus();
+      await editorKey("F2");
+      return waitFor("لوحة إعادة التسمية", () => panel(), 3000);
+    };
+    let dom = await startAt(0);
+    let input = dom.querySelector<HTMLInputElement>("input[name=rename]")!;
+    check(document.activeElement === input && input.value === "س", `الحقل: ${input.value}، التركيز على ${document.activeElement?.tagName}`);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "قيمة");
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await waitFor("إغلاق اللوحة بعد التسمية", () => !panel(), 3000);
+    const renamed = 'قيمة = 1\nص = قيمة + 2\nاطبع("س", قيمة, ص)  # س\n';
+    check(editorText() === renamed, `بعد F2: ${JSON.stringify(editorText())}`);
+    await shot("rename-done");
+    await editorKey("z", { ctrlKey: true });
+    check(editorText() === program, `تراجع واحد: ${JSON.stringify(editorText())}`);
+    // اسم مستعمل: سبب الرفض في اللوحة، والنص كما هو، وEscape يغلقها
+    dom = await startAt(0);
+    input = dom.querySelector<HTMLInputElement>("input[name=rename]")!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "ص");
+    (dom.querySelector("button[name=apply]") as HTMLButtonElement).click();
+    await waitFor("سبب الرفض", () => dom.querySelector('[data-testid="rename-message"]')?.textContent?.includes("مستعمل"), 3000);
+    check(editorText() === program, "تغيّر النص مع اسم مستعمل");
+    await shot("rename-refused");
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await waitFor("Escape يغلق اللوحة", () => !panel(), 3000);
+    // دالة مدمجة: لا رمز يُعاد تسميته
+    dom = await startAt(program.indexOf("اطبع") + 1);
+    check(!dom.querySelector("input") && /لا رمز/.test(dom.textContent ?? ""), `لوحة اطبع: ${dom.textContent}`);
+    (dom.querySelector("button[name=close]") as HTMLButtonElement).click();
+    await waitFor("إغلاق", () => !panel(), 3000);
+    // المحتوى الأصلي يعود ويُحفظ، ويُغلق التبويب
+    await setEditorText(original);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", code: "KeyS", ctrlKey: true, bubbles: true, cancelable: true }));
+    for (let i = 0; i < 40 && (await diskContent("ا.م")) !== original; i++) await sleep(100);
+    check((await diskContent("ا.م")) === original, "Ctrl+S لم يحفظ الأصل");
+    await waitFor("لا تعديل غير محفوظ", () => (q("save") as HTMLButtonElement | null)?.disabled, 3000);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", code: "KeyW", ctrlKey: true, bubbles: true, cancelable: true }));
+    await waitFor("إغلاق التبويب", () => !q("tab-ا.م"), 3000);
+    return "س ← قيمة في 3 مواضع، والنص والتعليق كما هما، و«ص» مرفوض";
+  }],
+
   ["متعدد: «إصلاح الصيغة القديمة» على ملف مستورَد يعمل على ذلك الملف", async () => {
     await openFile("متعدد/قديمه.م");
     const before = editorText();

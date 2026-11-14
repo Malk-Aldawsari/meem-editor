@@ -1,9 +1,9 @@
-// الرموز في المحرر: F12 أو Ctrl+نقر للانتقال إلى التعريف (في الملف، أو في وحدة مستوردة يفتحها المحرر). المنطق كله
-// في language/definition.ts.
-import { Extension } from "@codemirror/state";
-import { EditorView, keymap } from "@codemirror/view";
+// الرموز في المحرر: F12 أو Ctrl+نقر للانتقال إلى التعريف (في الملف، أو في وحدة مستوردة يفتحها المحرر)، وF2 لإعادة
+// تسمية الرمز في الملف كله (لوحة صغيرة أسفل المحرر). المنطق كله في language/definition.ts.
+import { Extension, StateEffect, StateField } from "@codemirror/state";
+import { EditorView, Panel, keymap, showPanel } from "@codemirror/view";
 import type { ModuleInfo, ModuleServices } from "../language/assist";
-import { resolveAt } from "../language/definition";
+import { renameAt, renameTargetAt, resolveAt } from "../language/definition";
 import { LanguageTables } from "../language/info";
 
 /** يحدّد الاسم ويمرّر إليه. */
@@ -49,10 +49,100 @@ export function goToDefinition(view: EditorView, pos: number, tables: LanguageTa
   return true;
 }
 
+interface RenameState {
+  pos: number;
+  /** الاسم الحالي، أو null حين لا يُعاد تسمية شيء (message سبب ذلك). */
+  word: string | null;
+  message: string | null;
+}
+
+const setRename = StateEffect.define<RenameState | null>({
+  map: (value, changes) => value && { ...value, pos: changes.mapPos(value.pos) },
+});
+
 export function symbolKeys(tables: LanguageTables, services?: ModuleServices): Extension {
+  const renameField: StateField<RenameState | null> = StateField.define<RenameState | null>({
+    create: () => null,
+    update(value, tr) {
+      for (const e of tr.effects) if (e.is(setRename)) return e.value;
+      return value && tr.docChanged ? { ...value, pos: tr.changes.mapPos(value.pos) } : value;
+    },
+    provide: (field) => showPanel.from(field, (state) => (state ? (view) => renamePanel(view, state) : null)),
+  });
+
+  const close = (view: EditorView) => {
+    if (!view.state.field(renameField)) return false;
+    view.dispatch({ effects: setRename.of(null) });
+    view.focus();
+    return true;
+  };
+
+  const startRename = (view: EditorView) => {
+    const head = view.state.selection.main.head;
+    const target = renameTargetAt(view.state.doc.toString(), head, tables);
+    view.dispatch({
+      effects: setRename.of(target.ok ? { pos: head, word: target.word, message: null } : { pos: head, word: null, message: target.reason }),
+    });
+    return true;
+  };
+
+  function renamePanel(view: EditorView, state: RenameState): Panel {
+    const dom = document.createElement("div");
+    dom.className = "cm-rename-panel";
+    dom.dir = "rtl";
+    dom.dataset.testid = "rename-panel";
+    const message = document.createElement("span");
+    message.className = "cm-rename-message";
+    message.dataset.testid = "rename-message";
+    message.textContent = state.message ?? "";
+    const button = (name: string, label: string, run: () => void) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.name = name;
+      b.className = "cm-button";
+      b.textContent = label;
+      b.onclick = run;
+      return b;
+    };
+    if (state.word === null) {
+      dom.append(message, button("close", "إغلاق", () => close(view)));
+      dom.onkeydown = (e) => { if (e.key === "Escape") { e.preventDefault(); close(view); } };
+      return { dom, top: false, mount: () => (dom.querySelector("button") as HTMLButtonElement).focus() };
+    }
+    const label = document.createElement("label");
+    label.textContent = `إعادة تسمية «${state.word}» في هذا الملف إلى:`;
+    const input = document.createElement("input");
+    input.name = "rename";
+    input.className = "cm-textfield";
+    input.value = state.word;
+    input.setAttribute("aria-label", "الاسم الجديد");
+    label.append(" ", input);
+    const apply = () => {
+      const current = view.state.field(renameField);
+      if (!current) return;
+      const result = renameAt(view.state.doc.toString(), current.pos, input.value, tables);
+      if (!result.ok) {
+        message.textContent = result.reason;
+        input.focus();
+        return;
+      }
+      view.dispatch({ changes: result.changes, effects: setRename.of(null), userEvent: "input.rename", scrollIntoView: true });
+      view.focus();
+    };
+    input.onkeydown = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); apply(); }
+      else if (e.key === "Escape") { e.preventDefault(); close(view); }
+    };
+    dom.append(label, button("apply", "إعادة التسمية", apply), button("cancel", "إلغاء", () => close(view)), message);
+    return { dom, top: false, mount: () => { input.focus(); input.select(); } };
+  }
+
   return [
+    renameField,
     keymap.of([
       { key: "F12", run: (view) => goToDefinition(view, view.state.selection.main.head, tables, services), preventDefault: true },
+      { key: "F2", run: startRename, preventDefault: true },
+      { key: "Escape", run: close },
     ]),
     EditorView.domEventHandlers({
       mousedown(event, view) {
@@ -62,6 +152,11 @@ export function symbolKeys(tables: LanguageTables, services?: ModuleServices): E
         event.preventDefault();
         return true;
       },
+    }),
+    EditorView.theme({
+      ".cm-rename-panel": { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", padding: "6px 10px" },
+      ".cm-rename-panel input": { minWidth: "12em" },
+      ".cm-rename-message": { color: "#f48771" },
     }),
   ];
 }

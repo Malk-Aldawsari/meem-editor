@@ -1,11 +1,18 @@
 // الانتقال إلى التعريف داخل الملف (F12 وCtrl+نقر): الدوال والهياكل والتعدادات والمتغيرات، بنطاق الدالة والملف.
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
-import { definitionAt, indexDefinitions, resolveAt } from "../src/language/definition";
+import { definitionAt, indexDefinitions, renameAt, resolveAt } from "../src/language/definition";
 import { commonTypes } from "../src/language/info";
-import { HAS_PROGRAMS, PROGRAMS, tables } from "./helpers";
+import { HAS_PROGRAMS, PROGRAMS, compiler, tables } from "./helpers";
+
+/** أخطاء فحص المجمّع لنص الملف في مجلده (فيُحل استيراده كما هو)، بأولها. */
+function errorsOf(source: string, file: string) {
+  const r = JSON.parse(compiler(["--check", "--json", "--stdin", basename(file)], source, dirname(file)).stdout);
+  const errors = (r.diagnostics ?? []).filter((d: { severity: string }) => d.severity === "error");
+  return { count: errors.length, first: errors[0] ? `${errors[0].id} ${errors[0].line}:${errors[0].column} ${errors[0].message}` : "" };
+}
 
 const { int, float } = commonTypes(tables());
 
@@ -221,4 +228,100 @@ test("الوحدات المستوردة: اسم الوحدة.عضو، واسم �
   // متغير محلي باسم الوحدة يحجبها: ما بعد النقطة لا يُنسب إلى الوحدة
   const shadow = "استورد مكتبه\nمكتبه = 5\nاطبع(مكتبه.مربع)\n";
   assert.equal(resolveAt(shadow, shadow.lastIndexOf("مربع") + 1, tables()), null);
+});
+
+/** إعادة تسمية الكلمة عند الظهور nth في السطر line: النص الجديد، أو سبب الرفض. */
+function rename(line: number, word: string, to: string, nth = 1, text = PROGRAM): string {
+  const lines = text.split("\n");
+  const ident = new RegExp(tables().identChars);
+  let col = -1;
+  for (let i = 0; i < nth; i++) {
+    do col = lines[line - 1].indexOf(word, col + 1);
+    while (col >= 0 && (ident.test(lines[line - 1][col - 1] ?? " ") || ident.test(lines[line - 1][col + word.length] ?? " ")));
+  }
+  const pos = lines.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0) + col + 1;
+  const r = renameAt(text, pos, to, tables());
+  if (!r.ok) return `رفض: ${r.reason}`;
+  let out = text;
+  for (const c of [...r.changes].sort((a, b) => b.from - a.from)) out = out.slice(0, c.from) + c.insert + out.slice(c.to);
+  return out;
+}
+
+const linesOf = (text: string, ...n: number[]) => n.map((i) => text.split("\n")[i - 1]);
+
+test("F2: المتغير المحلي يتغير في دالته وحدها، ولا يُمسّ متغير الملف ولا الحقل ولا النص ولا التعليق", () => {
+  const out = rename(16, "س", "مسافة");
+  assert.deepEqual(linesOf(out, 13, 15, 16), ["    مسافة = ا.س - ب.س", "        مسافة = مسافة + ع", "    ارجع مسافة"]);
+  // س في مستوى الملف، وس الحقل، ووسيط س=3، ومعامل اخرى: كما هي
+  assert.deepEqual(linesOf(out, 3, 17, 19, 20, 21), linesOf(PROGRAM, 3, 17, 19, 20, 21));
+});
+
+test("F2: الدالة والهيكل والتعداد ومتغير الملف و«عام» في كل مواضعها، والنص والتعليق كما هما", () => {
+  let out = rename(10, "بعد", "المسافة");
+  assert.deepEqual(linesOf(out, 10, 17, 19), [
+    `داله المسافة(ا نقطة, ب نقطة) ${int}:`, "س = المسافة(نقطة(1, 2), نقطة(س=3, ص=4))", 'اطبع(س, " بعد ", عداد)  # بعد في تعليق',
+  ]);
+  out = rename(2, "نقطة", "موقع");
+  assert.equal(out.split("نقطة").length - 1, 0 + (PROGRAM.match(/"[^"]*نقطة[^"]*"|#.*نقطة/g)?.length ?? 0));
+  assert.deepEqual(linesOf(out, 2, 10), ["هيكل موقع:", `داله بعد(ا موقع, ب موقع) ${int}:`]);
+  out = rename(18, "لون", "صبغة");
+  assert.deepEqual(linesOf(out, 5, 18), ["تعداد صبغة:", "ل صبغة = صبغة.احمر"]);
+  out = rename(9, "عداد", "عدد_المرات");
+  assert.deepEqual(linesOf(out, 9, 11, 12, 19), [
+    "عدد_المرات = 0", "    عام عدد_المرات", "    عدد_المرات = عدد_المرات + 1", 'اطبع(س, " بعد ", عدد_المرات)  # بعد في تعليق',
+  ]);
+  // المعامل: في توقيع دالته وجسمها وحدهما
+  out = rename(21, "س", "قيمة");
+  assert.deepEqual(linesOf(out, 20, 21, 23), [`داله اخرى(قيمة ${int}) ${int}:`, "    ارجع قيمة * حد", "اطبع(ا + ب, اخرى(س))"]);
+});
+
+test("F2: يُرفض الاسم المستعمل، وكلمة اللغة، والاسم غير الصالح، والحقل وعضو التعداد، وما لا تعريف له", () => {
+  assert.match(rename(16, "س", "ع"), /^رفض: الاسم «ع» مستعمل/);
+  assert.match(rename(9, "عداد", "بعد"), /^رفض: الاسم «بعد» مستعمل/);
+  assert.match(rename(9, "عداد", "اذا"), /^رفض: .*كلمات اللغة/);
+  assert.match(rename(9, "عداد", "اطبع"), /^رفض: .*كلمات اللغة/);
+  assert.match(rename(9, "عداد", "1عداد"), /^رفض: .*ليس اسماً صالحاً/);
+  assert.match(rename(9, "عداد", "عد اد"), /^رفض: .*ليس اسماً صالحاً/);
+  assert.match(rename(3, "س", "سين"), /^رفض: .*حقل في هيكل/);
+  assert.match(rename(18, "احمر", "قرمزي"), /^رفض: .*عضو في تعداد/);
+  assert.match(rename(19, "اطبع", "اكتب"), /^رفض: لا رمز/);
+  // اسم يظهر في الكود بلا تعريف (خطأ مطبعي مثلاً) مستعمل كذلك: الإعادة كانت ستربطه بالرمز
+  assert.match(rename(1, "س", "غير_معرف", 1, "س = 1\nاطبع(غير_معرف)\n"), /^رفض: الاسم «غير_معرف» مستعمل/);
+  // اسم يظهر في نص أو تعليق فقط: ليس مستعملاً
+  assert.equal(rename(1, "س", "ناتج", 1, 'س = 1\nاطبع("ناتج", س)  # ناتج\n'), 'ناتج = 1\nاطبع("ناتج", ناتج)  # ناتج\n');
+  // الاسم نفسه: لا تغيير
+  assert.equal(rename(9, "عداد", "عداد"), PROGRAM);
+});
+
+test("F2 على البرامج المرجعية: إعادة تسمية كل دالة في ملفها تُبقي الملف يُفحص بلا أخطاء جديدة", { skip: !HAS_PROGRAMS }, () => {
+  const t = tables();
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) walk(join(dir, e.name));
+      else if (e.name.endsWith(".م") && !/خطأ|اخطاء/.test(join(dir, e.name))) files.push(join(dir, e.name));
+    }
+  };
+  walk(PROGRAMS);
+  let renamed = 0;
+  const broken: string[] = [];
+  for (const file of files.slice(0, 400)) {
+    const text = readFileSync(file, "utf-8");
+    if (errorsOf(text, file).count > 0) continue;
+    const index = indexDefinitions(text, t);
+    const fn = [...index.types.values()].find((d) => d.kind === "function");
+    if (!fn) continue;
+    const r = renameAt(text, fn.from + 1, `${fn.name}_جديد`, t);
+    if (!r.ok) {
+      broken.push(`${file}: ${r.reason}`);
+      continue;
+    }
+    let out = text;
+    for (const c of [...r.changes].sort((a, b) => b.from - a.from)) out = out.slice(0, c.from) + c.insert + out.slice(c.to);
+    const after = errorsOf(out, file);
+    renamed++;
+    if (after.count > 0) broken.push(`${file}: ${fn.name} ← ${after.first}`);
+  }
+  assert.ok(renamed >= 20, `ملفات أعيدت فيها تسمية دالة: ${renamed}`);
+  assert.deepEqual(broken, []);
 });

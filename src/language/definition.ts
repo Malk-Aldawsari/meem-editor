@@ -1,4 +1,4 @@
-// الرموز في الملف: الانتقال إلى التعريف (F12 وCtrl+نقر). استنباط سطري كالمخطط (outline.ts)، لكن
+// الرموز في الملف: الانتقال إلى التعريف (F12 وCtrl+نقر) وإعادة التسمية (F2). استنباط سطري كالمخطط (outline.ts)، لكن
 // بمواضع، وبنطاقين: جسم الدالة، والملف. كلمات اللغة كلها من جداول المجمّع (LanguageTables)؛ لا كلمة مكتوبة هنا.
 //
 // الحل كما في اللغة: داخل دالة، الاسم معاملٌ لها، أو متغير محلي (أول إسناد له في جسمها، ما لم يُصرَّح به «عام»)، وإلا
@@ -555,4 +555,74 @@ function calleeAt(line: string, column: number, tables: LanguageTables): string 
     }
   }
   return null;
+}
+
+/** كل موضع في الملف يدل على التعريف نفسه (ومنه التعريف). */
+export function referencesOf(text: string, def: Definition, tables: LanguageTables, index = indexDefinitions(text, tables)): Array<{ from: number; to: number }> {
+  let cached: Outline | null = null;
+  const outline = () => (cached ??= buildOutline(text, tables));
+  return occurrences(text, def.name, tables).filter(({ from }) => {
+    const r = resolveAt(text, from, tables, index, outline);
+    return r?.resolution.kind === "here" && r.resolution.def.from === def.from;
+  });
+}
+
+/** مواضع الاسم كلمةً كاملة في النص (خارج النصوص والتعليقات يحكم بها resolveAt). */
+function occurrences(text: string, name: string, tables: LanguageTables): Array<{ from: number; to: number }> {
+  const identChar = new RegExp(tables.identChars);
+  const out: Array<{ from: number; to: number }> = [];
+  for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + 1)) {
+    if (at > 0 && identChar.test(text[at - 1])) continue;
+    if (at + name.length < text.length && identChar.test(text[at + name.length])) continue;
+    out.push({ from: at, to: at + name.length });
+  }
+  return out;
+}
+
+/** الموضع في كود (لا نص ولا تعليق) وليس بعد نقطة. */
+function inCode(text: string, from: number, tables: LanguageTables): boolean {
+  const lineStart = text.lastIndexOf("\n", from - 1) + 1;
+  const lineEnd = text.indexOf("\n", from);
+  const lineText = text.slice(lineStart, lineEnd < 0 ? text.length : lineEnd);
+  return !insideTextOrComment(lineText, from - lineStart, tables) && !text.slice(lineStart, from).trimEnd().endsWith(".");
+}
+
+export type RenameTarget = { ok: true; def: Definition; word: string } | { ok: false; reason: string };
+
+/** ما يُعاد تسميته عند الموضع: تعريف في الملف نفسه، لا حقل ولا عضو تعداد ولا ما في وحدة أخرى. */
+export function renameTargetAt(text: string, pos: number, tables: LanguageTables, index = indexDefinitions(text, tables)): RenameTarget {
+  const r = resolveAt(text, pos, tables, index);
+  if (!r) return { ok: false, reason: "لا رمز معرَّف في هذا الملف عند المؤشر." };
+  const { resolution } = r;
+  if (resolution.kind !== "here") return { ok: false, reason: `«${r.word}» معرَّف في وحدة أخرى؛ إعادة التسمية داخل هذا الملف وحده.` };
+  if (resolution.def.kind === "field" || resolution.def.kind === "member") {
+    return { ok: false, reason: `«${r.word}» ${resolution.def.kind === "field" ? "حقل في هيكل" : "عضو في تعداد"}؛ إعادة تسمية الحقول والأعضاء غير مدعومة بعد.` };
+  }
+  return { ok: true, def: resolution.def, word: r.word };
+}
+
+export type RenameResult =
+  | { ok: true; changes: Array<{ from: number; to: number; insert: string }> }
+  | { ok: false; reason: string };
+
+/** تغييرات إعادة تسمية الرمز عند الموضع إلى newName في الملف كله، أو سبب الرفض. لا يُمسّ نص ولا تعليق. */
+export function renameAt(text: string, pos: number, newName: string, tables: LanguageTables): RenameResult {
+  const index = indexDefinitions(text, tables);
+  const target = renameTargetAt(text, pos, tables, index);
+  if (!target.ok) return target;
+  const name = newName.trim();
+  if (name === target.word) return { ok: true, changes: [] };
+  if (!new RegExp(`^${tables.identChars}+$`).test(name) || /^[0-9٠-٩۰-۹]/.test(name)) {
+    return { ok: false, reason: `«${name}» ليس اسماً صالحاً.` };
+  }
+  if (tables.keywords.has(name) || tables.builtins.has(name) || tables.constants.has(name) || tables.types.has(name)) {
+    return { ok: false, reason: `«${name}» من كلمات اللغة أو أسمائها المدمجة.` };
+  }
+  // الاسم الجديد مستعمل في الملف (تعريفاً أو استعمالاً أو وحدةً مستوردة): الإعادة قد تغيّر معنى الكود
+  const taken = index.types.has(name) || index.globals.has(name) || index.imports.some((imp) => imp.module === name) ||
+    index.functions.some((f) => f.params.has(name) || f.locals.has(name)) ||
+    occurrences(text, name, tables).some(({ from }) => inCode(text, from, tables));
+  if (taken) return { ok: false, reason: `الاسم «${name}» مستعمل في هذا الملف.` };
+  const changes = referencesOf(text, target.def, tables, index).map((r) => ({ ...r, insert: name }));
+  return { ok: true, changes };
 }
