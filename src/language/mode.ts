@@ -112,6 +112,7 @@ export function buildMode(tables: LanguageTables) {
   const genericDefs = has("generic-functions") || has("generic-types");
   const explicitTypeArgs = has("explicit-type-arguments");
   const opaqueCStruct = has("opaque-c-struct");
+  const traits = has("traits");
   const typeArgsInCalls = has("number-bases") && tuples;          // 0.14
   // مواضع وسائط النوع لكل مدمجة، من صيغة استعمالها في وصف المجمّع:  حوّل(قيمة, نوع) ← 1   احجز(نوع, عدد[, المخصص]) ← 0
   // (المجمّع يعرفها type_args ولا يعلنها في --list-keywords بعد)
@@ -504,6 +505,13 @@ export function buildMode(tables: LanguageTables) {
       }
       for (const op of tables.symbolOperators) {
         if (stream.match(op)) {
+          // دالة اسمها معامل (السمات، 0.17):  داله <(ا درجة, ب درجة) منطقي:  — تليها المعاملات كأي دالة
+          if (traits && state.expectDefinition && !state.definesStruct && !state.definesEnum && followedByCall(stream)) {
+            state.expectDefinition = false;
+            state.paramsNext = true;
+            state.atStart = false;
+            return "langOperator";
+          }
           other(state);
           return "langOperator";
         }
