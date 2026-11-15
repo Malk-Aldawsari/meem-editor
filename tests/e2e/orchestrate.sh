@@ -9,9 +9,11 @@ case "$DISPLAY" in 127.0.0.1:*) ;; *) echo "REFUSED: DISPLAY=$DISPLAY ليس خ�
 # كل تشغيل يبدأ بتخطيط US (اختبار التخطيط العربي يغيّره على هذا الخادم المشترك بين التشغيلات)
 setxkbmap -display "$DISPLAY" us 2>/dev/null
 xwin() { /usr/bin/python3 "$HERE/xwin.py" "$@"; }
-# اللقطة لنافذة المحرر وحدها (برقمها)، ولا تُحفظ إن كانت النافذة لا ترسم شيئاً (لون واحد)
+# اللقطة لنافذة المحرر وحدها (برقمها)، ولا تُحفظ إن كانت النافذة لا ترسم شيئاً (لون واحد).
+# قبلها يُبعد المؤشر عن النافذة ويُنتظر إغلاق تلميح GTK (title): «import -window» يقرأ ما يغطيه التلميح أسود
 shot() {
   id=$(xwin id 2>/dev/null) || return
+  xwin unhover >> "$OUT" 2>&1
   import -window "$id" "$W/shots/.capture.png" 2>/dev/null || return
   if [ "$(convert "$W/shots/.capture.png" -format '%[fx:standard_deviation<0.002?1:0]' info: 2>/dev/null)" = 1 ]; then
     rm -f "$W/shots/.capture.png"; echo "BLANK-WINDOW $1" >> "$OUT"; return

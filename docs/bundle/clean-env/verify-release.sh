@@ -26,6 +26,8 @@ xi() { /usr/bin/python3 "$E2E/xinput.py" "$@" >/dev/null 2>&1; }
 xw() { /usr/bin/python3 "$E2E/xwin.py" "$@" 2>/dev/null; }
 shot() {
   id=$(xw id) || return
+  # المؤشر خارج النافذة وتلميح GTK مغلق قبل اللقطة (وإلا قرأت «import -window» ما يغطيه التلميح أسود)
+  xw unhover >/dev/null
   import -window "$id" "$W/shots/.cap.png" 2>/dev/null || return
   if [ "$(convert "$W/shots/.cap.png" -format '%[fx:standard_deviation<0.002?1:0]' info:)" = 1 ]; then
     rm -f "$W/shots/.cap.png"; say "BLANK $1"; return 1
