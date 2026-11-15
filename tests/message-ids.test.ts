@@ -5,23 +5,26 @@ import { test } from "node:test";
 import { Text } from "@codemirror/state";
 import { toEditorDiagnostics } from "../src/language/diagnostics";
 import { buildProblems } from "../src/language/problems";
+import { commonTypes } from "../src/language/info";
 import { check, compiler, tables, tokenize } from "./helpers";
 
 const contract2 = () => (tables().info.contract ?? 1) >= 2;
 
 test("معرّف الرسالة: في كل تشخيص، وفي وسم تلميح المحرر كما يكتبه المجمّع، ويبقى في قائمة المشاكل", { skip: !contract2() }, () => {
-  const source = "س = 1\nس + 1\nاطبع(غير_معرف)\n";
+  // تحذير يبقى تحذيراً في كل إصدار (E0271: تعريف يحجب اسماً مستورداً؛ «تعبير بلا عمل» E0274 صار خطأ في 0.17)، وخطأ
+  const { float } = commonTypes(tables());
+  const source = `استورد رياضيات\nداله جذر(س ${float}) ${float}:\n    ارجع س\nاطبع(غير_معرف)\n`;
   const result = check(source);
   assert.equal(result.diagnostics.length, 2, JSON.stringify(result.diagnostics.map((d) => [d.id, d.message])));
   for (const d of result.diagnostics) assert.match(String(d.id), /^E\d{4}$/, JSON.stringify(d));
   const [warning, error] = [...result.diagnostics].sort((a, b) => a.line - b.line);
   // معرّفات العقد نفسه (tools-contract.md، «ما تغيّر في 0.8.0»): ثابتة لا تتغير بتحسين نص الرسالة
-  assert.deepEqual([warning.id, error.id], ["E0274", "E0138"]);
+  assert.deepEqual([warning.id, warning.severity, error.id, error.severity], ["E0271", "warning", "E0138", "error"]);
   const marks = toEditorDiagnostics(Text.of(source.split("\n")), result.diagnostics);
-  assert.ok(marks.some((m) => m.message.startsWith("[تحذير دلالي E0274] ")), marks.map((m) => m.message).join(" | "));
+  assert.ok(marks.some((m) => m.message.startsWith("[تحذير دلالي E0271] ")), marks.map((m) => m.message).join(" | "));
   assert.ok(marks.some((m) => m.message.startsWith("[خطأ دلالي E0138] ")));
   // قائمة المشاكل تحمل التشخيص كما هو (فيه id) فيعرضه صفّها وزر نسخه
-  assert.deepEqual(buildProblems("ا.م", result.diagnostics, "/").map((p) => p.diag.id).sort(), ["E0138", "E0274"]);
+  assert.deepEqual(buildProblems("ا.م", result.diagnostics, "/").map((p) => p.diag.id).sort(), ["E0138", "E0271"]);
   // ووسم التشخيص النصي على stderr فيه المعرّف أيضاً
   const text = compiler(["--check", "--stdin", "س.م"], source);
   assert.match(text.stderr, /\[خطأ دلالي E0138\]/);

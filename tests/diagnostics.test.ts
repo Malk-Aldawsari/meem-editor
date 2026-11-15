@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Text } from "@codemirror/state";
 import { positionOf, toEditorDiagnostics } from "../src/language/diagnostics";
+import { commonTypes } from "../src/language/info";
 import { check, tables } from "./helpers";
 
 /** العلامات كما تظهر في المحرر: «النص المعلَّم | الشدة | أول سطر من الرسالة». */
@@ -35,12 +36,17 @@ test("العمود لا ينزاح مع التشكيل والأحرف خارج �
 });
 
 test("التحذيرات تقع على موضعها وتُميَّز عن الأخطاء", () => {
+  // التحذيران تحذيران في كل إصدار: تعريف يحجب اسماً مستورداً (E0271). (حجب دالة مدمجة ونتيجة «جديد» المهملة كانا
+  // تحذيرين وصارا خطأين في 0.17، فلا يصلحان مثالاً للتحذير.)
+  const { float } = commonTypes(tables());
   const source = [
+    "استورد رياضيات",
     "هيكل شخص:",
     "    اسم",                               // صيغة قديمة: حقل بلا نوع
-    "داله طول(س عدد) عدد:",                 // حجب دالة مدمجة
+    `داله جذر(س ${float}) ${float}:`,       // يحجب جذر المستورد من رياضيات: تحذير
     "    ارجع س",
-    "جديد(5)",                              // نتيجة جديد مهملة
+    `داله اس(س ${float}) ${float}:`,        // يحجب اس المستورد: تحذير ثانٍ
+    "    ارجع س",
     "م[3] = [1, 2, 3]",                     // صيغة قديمة للمصفوفة
     'ش = شخص("ع")',
     "اطبع(ش, م, غير_معرف)",
@@ -49,19 +55,18 @@ test("التحذيرات تقع على موضعها وتُميَّز عن الأ
   const at = (line: number) => got.filter((m) => m.line === line);
   // الصيغة القديمة (حقل بلا نوع، والمصفوفة القديمة) خطأ منذ 0.8.0 وتحذير قبله
   const oldForm = (tables().info.contract ?? 1) >= 2 ? "error" : "warning";
-  assert.deepEqual(at(2).map((m) => [m.text, m.severity]), [["اسم", oldForm]]);
-  assert.equal(at(3).length, 1);
-  assert.equal(at(3)[0].severity, "warning");
-  assert.deepEqual(at(5).map((m) => [m.text, m.severity]), [["جديد", "warning"]]);
-  assert.equal(at(6)[0].severity, oldForm);
-  assert.deepEqual(at(8).map((m) => [m.text, m.severity]), [["غير_معرف", "error"]]);
+  assert.deepEqual(at(3).map((m) => [m.text, m.severity]), [["اسم", oldForm]]);
+  assert.deepEqual(at(4).map((m) => m.severity), ["warning"], JSON.stringify(at(4)));
+  assert.deepEqual(at(6).map((m) => m.severity), ["warning"], JSON.stringify(at(6)));
+  assert.equal(at(8)[0].severity, oldForm);
+  assert.deepEqual(at(10).map((m) => [m.text, m.severity]), [["غير_معرف", "error"]]);
   // الوسم كما يكتبه المجمّع: [تحذير دلالي E0274] أو [خطأ دلالي E0138]؛ ولا وسم «صيغة مهجورة» بعد اليوم
   assert.ok(got.every((m) => (m.severity === "warning" ? m.message.startsWith("[تحذير") : m.message.startsWith("[خطأ"))));
   assert.ok(got.every((m) => !m.message.includes("مهجورة")), "وسم المهجور");
   // مع --strict يصير كل تحذير خطأ في الموضع نفسه
   const strict = marks(source, ["--strict"]);
   assert.ok(strict.length >= got.length && strict.every((m) => m.severity === "error"));
-  assert.deepEqual(strict.filter((m) => m.line === 5).map((m) => m.text), ["جديد"]);
+  assert.deepEqual(strict.filter((m) => m.line === 4 || m.line === 6).map((m) => [m.line, m.severity]), [[4, "error"], [6, "error"]]);
 });
 
 test("أخطاء لفظية ونحوية: موضع في نهاية السطر أو بعده لا يخرج عن السطر", () => {

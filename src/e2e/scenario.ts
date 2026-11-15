@@ -563,7 +563,9 @@ const languageTests: Test[] = [
     const before = await diskContent("خطأ_كود.م");
 
     const t0 = Date.now();
-    await setEditorText('اطبع("لا يُنفَّذ")\nعداد = 5\nعداد + 1\nاطبع(عدد + 1)\n');
+    // تحذير يبقى تحذيراً في كل إصدار: تعريف يحجب اسماً مستورداً (E0271). («تعبير بلا عمل» كان تحذيراً وصار خطأ في 0.17.)
+    const { float: floatType } = commonTypes(hooks().tables());
+    await setEditorText(`استورد رياضيات\nاطبع("لا يُنفَّذ")\nقيمة = 5\nداله جذر(س ${floatType}) ${floatType}:\n    ارجع س\nاطبع(قيمه + 1)\n`);
     await sleep(500);
     check(problemsCount()![0] === 1 && problemsCount()![1] === 0, "فُحص قبل مرور ثانية من التوقف عن الكتابة");
     await waitProblems(1, 1);
@@ -571,7 +573,7 @@ const languageTests: Test[] = [
     diags = await waitFor("علامات المحرر", () => (editorDiagnostics().length === 2 ? editorDiagnostics() : null), 3000);
     const error = diags.find((d) => d.severity === "error")!;
     const warning = diags.find((d) => d.severity === "warning")!;
-    check(error.text === "عدد" && error.message.includes("هل تقصد 'عداد'؟"), JSON.stringify(error));
+    check(error.text === "قيمه" && error.message.includes("هل تقصد 'قيمة'؟"), JSON.stringify(error));
     check(warning && document.querySelector(".cm-lintRange-warning"), "لا علامة تحذير");
     check((await diskContent("خطأ_كود.م")) === before, "الفحص كتب على القرص");
     check(!terminal().includes("لا يُنفَّذ"), "الفحص نفّذ البرنامج");
@@ -631,7 +633,7 @@ const stdlibTests: Test[] = [
     const expected: Record<string, string[]> = {
       نظام: ["وسائط", "بيئة", "انهِ", "الوقت", "مؤقت"],
       ملفات: ["اقرأ_ملف", "اكتب_ملف", "الحق_بملف", "يوجد_ملف"],
-      عشوائي: ["بذرة", "صحيح", "كسر"],
+      عشوائي: ["بذرة", "صحيح", program.includes("عشوائي.نسبة") ? "نسبة" : "كسر"],
       رياضيات: ["جذر", "اس", "قرب", "قاسم_مشترك", "باي", "اويلر"],
     };
     const counts: string[] = [];
@@ -686,7 +688,8 @@ const stdlibTests: Test[] = [
     check(row.textContent!.includes("ا.م:2:7"), row.textContent!);
     await shot("n3-cases-on-float");
     // 2) حقل بلا قيمة افتراضية بعد حقل له قيمة: الخطأ عند اسم الحقل
-    await setEditorText("هيكل نقطة:\n    س عدد = 1\n    ص عدد\nاطبع(1)\n");
+    const intType = commonTypes(hooks().tables()).int;
+    await setEditorText(`هيكل نقطة:\n    س ${intType} = 1\n    ص ${intType}\nاطبع(1)\n`);
     await waitFor("تشخيص الحقل", () => editorDiagnostics().some((d) => d.message.includes("بلا قيمة افتراضية")), 15000);
     const field = await only("حقل بلا قيمة افتراضية");
     check(at(field) === "3:5" && field.text === "ص" && field.message.includes("'س'"), `الحقل: ${at(field)} ${JSON.stringify(field)}`);
@@ -809,7 +812,10 @@ const stdlibTests: Test[] = [
     await openFile("ا.م");
     const original = editorText();
     // من «أخطاء محتملة» في الكتاب المرجعي (13-errors و12-enums)
-    await setEditorText('داله نصف(ن نص) !عدد:\n    ارجع جرّب عدد(ن) / 2\nس = نصف("8")\n');
+    // قراءة العدد من النص: عدد(ن) حتى 0.11، وحلل(ن, عدد64) منذ 0.12
+    const intName = commonTypes(hooks().tables()).int;
+    const parse = hooks().tables().builtins.has("حلل") ? `حلل(ن, ${intName})` : `${intName}(ن)`;
+    await setEditorText(`داله نصف(ن نص) !${intName}:\n    ارجع جرّب ${parse} / 2\nس = نصف("8")\n`);
     await waitProblems(1, 0, 15000);
     await waitFor("تشخيص !ن", () => editorDiagnostics().some((d) => d.severity === "error"), 8000);
     const misuse = editorDiagnostics().find((d) => d.severity === "error")!;
@@ -1407,7 +1413,8 @@ const tests: Test[] = [
     await openFile("متعدد/مكتبه.م");
     const library = editorText();
     const libraryDisk = await diskContent("متعدد/مكتبه.م");
-    await setEditorText(library + "\nداله لم_تُحفظ_بعد(س عدد) عدد:\n    ارجع س * 2\n");
+    const intType = commonTypes(hooks().tables()).int;
+    await setEditorText(library + `\nداله لم_تُحفظ_بعد(س ${intType}) ${intType}:\n    ارجع س * 2\n`);
     await openFile("متعدد/1_رئيسي.م");
     const main = editorText();
     await waitProblems(0, 0, 8000);
@@ -1589,7 +1596,8 @@ const tests: Test[] = [
     await sleep(800);
     await click("fix");
     await waitFor("تطبيق الإصلاح", () => editorText() !== before, 10000);
-    check(editorText().includes("ا عدد = 0") && editorText().includes("ب عدد = 0"), `الناتج: ${editorText()}`);
+    const intType = commonTypes(hooks().tables()).int;
+    check(editorText().includes(`ا ${intType} = 0`) && editorText().includes(`ب ${intType} = 0`), `الناتج: ${editorText()}`);
     check((await diskContent("متعدد/قديمه.م")) === disk, "الإصلاح كتب على ملف المكتبة");
     const names = (await invoke<{ name: string }[]>("list_files")).map((f) => f.name);
     check(names.filter((n) => n.includes("قديمه")).join() === "متعدد/قديمه.م", `ملفات جديدة: ${names.filter((n) => n.includes("قديمه"))}`);
@@ -1798,7 +1806,9 @@ const tests: Test[] = [
     await click("settings");
     const flags = await waitFor("خيارات المجمّع في الإعدادات", () => (shownFlags().length ? shownFlags() : null), 8000);
     check(flags.join() === supported.join(), `المعروض ${flags} والمجمّع يعلن ${supported}`);
-    check(flags.includes("--strict") && flags.includes("--wrap-overflow"), `ناقص: ${flags}`);
+    // المعروض هو ما يعلنه المجمّع (أعلاه)؛ ولا اسم خيار مكتوب هنا إلا --strict الذي يستعمله هذا الاختبار
+    // (--wrap-overflow كان مثالاً ثانياً حتى 0.16، ولم يعد في 0.17)
+    check(flags.includes("--strict") && flags.length >= 3, `ناقص: ${flags}`);
     for (const managed of ["--check", "--fix", "--json", "--stdin", "--overlay", "--version", "--list-keywords"]) check(!flags.includes(managed), `${managed} معروض`);
     const debugMem = flagBox("--debug-mem");
     check(Boolean(debugMem) === supported.includes("--debug-mem"), "--debug-mem معروض بلا دعم من المجمّع (أو العكس)");

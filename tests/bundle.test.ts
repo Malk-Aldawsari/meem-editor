@@ -14,7 +14,10 @@ const bwrap = spawnSync("bwrap", ["--version"]).status === 0;
 test("الحزمة فيها ما يحتاجه المحرر: المنفِّذ، معلومات الحزمة، NOTICE والرخص", { skip: !BUNDLE }, () => {
   const info = JSON.parse(readFileSync(join(BUNDLE, "bundle-info.json"), "utf-8"));
   const pin = JSON.parse(readFileSync(join(process.cwd(), "src-tauri", "meem-bundle.json"), "utf-8"));
-  assert.equal(info.version, pin.version);
+  // حزمة بإصدار آخر لفحص التوافق قبل التثبيت (MEEM_BUNDLE_ANY_VERSION=1، كما يقبلها scripts/bundle-path.sh): العقد
+  // نفسه، والإصدار الذي تعلنه معلوماتها هو الذي يطبعه منفِّذها؛ وإلا فهي النسخة المثبَّتة نفسها
+  const anyVersion = process.env.MEEM_BUNDLE_ANY_VERSION === "1";
+  if (!anyVersion) assert.equal(info.version, pin.version);
   assert.equal(info.contract, pin.contract);
   assert.equal(info.bundled, true);
   assert.ok(readFileSync(join(BUNDLE, "NOTICE"), "utf-8").includes("llvmlite"));
@@ -25,7 +28,7 @@ test("الحزمة فيها ما يحتاجه المحرر: المنفِّذ، �
   assert.deepEqual(named, shipped, "ملفات الرخص و NOTICE");
   assert.ok(shipped.length >= 9, `ملفات الرخص: ${shipped.length}`);
   const version = JSON.parse(spawnSync(MEEM, ["--version", "--json"], { encoding: "utf-8" }).stdout);
-  assert.equal(version.version, pin.version);
+  assert.equal(version.version, anyVersion ? info.version : pin.version);
   assert.equal(version.bundled, true);
   const self = spawnSync(MEEM, ["--self-test"], { encoding: "utf-8" });
   assert.equal(self.status, 0, self.stdout + self.stderr);

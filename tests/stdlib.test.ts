@@ -11,7 +11,9 @@ import { buildMode } from "../src/language/mode";
 import { check, compiler, tables, tokenize } from "./helpers";
 
 const ROOT = process.cwd();
-const PROGRAM = readFileSync(join(ROOT, "tests/e2e/fixtures/وحدات_قياسية.م"), "utf-8");
+// البرنامج بصيغة ميم 0.17؛ ومع مجمّع لا يعلن collections-library (0.10 المثبَّت الآن) نسخته القديمة (تُحذف عند التثبيت)
+const FIXTURE = join(ROOT, tables().info.features.includes("collections-library") ? "tests/e2e/fixtures/وحدات_قياسية.م" : "tests/e2e/fixtures-0.10/وحدات_قياسية.م");
+const PROGRAM = readFileSync(FIXTURE, "utf-8");
 const json = <T>(args: string[]) => JSON.parse(compiler([...args, "--json"]).stdout) as T;
 const STANDARD = json<{ modules: ModuleCandidate[] }>(["--list-modules"]).modules.filter((m) => m.origin === "standard");
 const describe = (name: string) => json<ModuleInfo>(["--list-module", name]);
@@ -42,7 +44,7 @@ test("البرنامج يستعمل كل وحدة قياسية يعلنها ال
     const used = members(info).filter((name) => PROGRAM.includes(`${module.name}.${name}`));
     assert.ok(info.functions.length > 6 ? used.length >= 5 : used.length === members(info).length, `${module.name}: المستعمل ${used} من ${members(info)}`);
   }
-  const result = check(PROGRAM, [], join(ROOT, "tests/e2e/fixtures/وحدات_قياسية.م"));
+  const result = check(PROGRAM, [], FIXTURE);
   assert.deepEqual(result.diagnostics, []);
   assert.equal(result.ok, true);
 });
