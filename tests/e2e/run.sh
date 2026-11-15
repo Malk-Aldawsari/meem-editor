@@ -38,12 +38,8 @@ if [ ! -d "$PROGRAMS" ]; then PROGRAMS="$(env -u MEEM_BUNDLE "$EDITOR_ROOT/scrip
 cd "$W/proj" || exit 1
 find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 cp "$HERE"/fixtures/* . && cp "$PROGRAMS/كل_اللغة.م" "$PROGRAMS/كل_اللغة.in" .
-# البرامج بصيغة ميم 0.17؛ ومع مجمّع أقدم لا يعلن collections-library (0.10 المثبَّت الآن) نسخها القديمة
-# (tests/e2e/fixtures-0.10، تُحذف عند تثبيت 0.17.x). واسم نوع العدد الصحيح من وصف المجمّع (عدد، أو عدد64 منذ 0.12)
+# اسم نوع العدد الصحيح من وصف المجمّع (عدد، أو عدد64 منذ 0.12)
 LANG_INFO="$("$BUNDLE/meem" --list-keywords --json)"
-if ! printf '%s' "$LANG_INFO" | /usr/bin/python3 -c 'import json,sys; sys.exit(0 if "collections-library" in json.load(sys.stdin)["features"] else 1)'; then
-  cp "$HERE"/fixtures-0.10/*.م .
-fi
 # (كما يفعل commonTypes في src/language/info.ts)
 INT="$(printf '%s' "$LANG_INFO" | /usr/bin/python3 -c 'import json,sys
 types = [(t["word"], t.get("description", "")) for t in json.load(sys.stdin)["types"]]

@@ -242,6 +242,8 @@ export function buildMode(tables: LanguageTables) {
     if (afterDot && afterModuleDot) {
       if (state.expectType || top === "type" || top === "functype") {
         state.expectType = false;
+        // نوع معمَّم من وحدة (0.17):  مجموعات.كومة[عدد64]  — وسائطه أنواع كما بعد الاسم غير المؤهَّل
+        state.typeArgsNext = Boolean(followedByTypeArgs(stream));
         return "langType";
       }
       return followedByCall(stream) ? "langCall" : "langVariable";
