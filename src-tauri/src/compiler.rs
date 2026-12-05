@@ -477,7 +477,8 @@ pub fn about_info(app: AppHandle, state: State<AppState>) -> About {
         bundle: read("bundle-info.json").and_then(|text| serde_json::from_str(&text).ok()),
         notice: read("NOTICE"),
         licenses,
-        license: bundled(&app).dir.and_then(|d| std::fs::read_to_string(d.join("LICENSE")).ok()),
+        // الترجمة الإنجليزية (LICENSE.en) للعرض في الواجهة الإنجليزية، والعربي (LICENSE، النص المعتمد) إن غابت
+        license: bundled(&app).dir.and_then(|d| std::fs::read_to_string(d.join("LICENSE.en")).or_else(|_| std::fs::read_to_string(d.join("LICENSE"))).ok()),
     }
 }
 

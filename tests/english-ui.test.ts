@@ -44,6 +44,8 @@ test("لا عربية في نص الواجهة: سلاسل src (عدا e2e) ور
     ["index.html", readFileSync(join(ROOT, "index.html"), "utf-8")],
     ["src-tauri/meem-editor.desktop", readFileSync(join(ROOT, "src-tauri/meem-editor.desktop"), "utf-8")],
     ["src-tauri/tauri.conf.json", readFileSync(join(ROOT, "src-tauri/tauri.conf.json"), "utf-8")],
+    // أسماء المكوّنات ورخصها في نافذة «حول»
+    ["scripts/collect-licenses.mjs", readFileSync(join(ROOT, "scripts/collect-licenses.mjs"), "utf-8")],
   ];
   for (const [file, src] of sources) {
     codeLines(src).forEach((line, i) => {

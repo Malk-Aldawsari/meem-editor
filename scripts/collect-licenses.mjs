@@ -48,7 +48,7 @@ function npmComponents() {
     const pkg = JSON.parse(readFileSync(join(found, "package.json"), "utf-8"));
     const license = typeof pkg.license === "string" ? pkg.license : pkg.license?.type ?? (pkg.licenses ?? []).map((l) => l.type).join(" OR ") ?? "";
     out.set(`${pkg.name}@${pkg.version}`, {
-      name: pkg.name, version: pkg.version, license: license || "غير مذكورة", kind: "npm",
+      name: pkg.name, version: pkg.version, license: license || "not stated", kind: "npm",
       url: typeof pkg.repository === "string" ? pkg.repository : pkg.repository?.url ?? pkg.homepage ?? "",
       texts: licenseTexts(found),
     });
@@ -79,7 +79,7 @@ function rustComponents() {
   walk(meta.resolve.root);
   used.delete(meta.resolve.root);
   return [...used].map((id) => packages.get(id)).map((p) => ({
-    name: p.name, version: p.version, license: p.license ?? (p.license_file ? `ملف: ${p.license_file}` : "غير مذكورة"), kind: "rust",
+    name: p.name, version: p.version, license: p.license ?? (p.license_file ? `file: ${p.license_file}` : "not stated"), kind: "rust",
     url: p.repository ?? p.homepage ?? "", texts: licenseTexts(dirname(p.manifest_path)),
   }));
 }
@@ -93,7 +93,7 @@ function fontComponents() {
     return key;
   };
   return [{
-    name: "Cairo (خط)", version: "2.051", license: "OFL-1.1", kind: "font",
+    name: "Cairo (font)", version: "2.051", license: "OFL-1.1", kind: "font",
     url: "https://github.com/Gue3bara/Cairo", texts: [text("Cairo-OFL.txt")],
   }];
 }
@@ -107,4 +107,4 @@ mkdirSync(dirname(target), { recursive: true });
 writeFileSync(target, JSON.stringify({ generated: new Date().toISOString().slice(0, 10), components, texts }));
 const count = (kind) => components.filter((c) => c.kind === kind).length;
 const missing = components.filter((c) => c.texts.length === 0).length;
-console.log(`رخص المكوّنات: خطوط ${count("font")}، npm ${count("npm")}، Rust ${count("rust")}، نصوص مختلفة ${Object.keys(texts).length}، بلا ملف رخصة في حزمته ${missing} → ${target}`);
+console.log(`component licenses: fonts ${count("font")}, npm ${count("npm")}, Rust ${count("rust")}, distinct texts ${Object.keys(texts).length}, without a license file in the package ${missing} → ${target}`);

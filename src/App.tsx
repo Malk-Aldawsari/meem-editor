@@ -1806,7 +1806,7 @@ function AboutModal({ onClose }: { onClose: () => void }) {
           {about.license
             ? <pre className="about-notice about-meem-license" data-testid="about-meem-license">{about.license}</pre>
             : <p className="field-hint">The license text is missing from the bundled compiler (LICENSE).</p>}
-          <p className="field-hint">The license files are LICENSE and LICENSE.en, also in /usr/share/doc/meem-editor/ after installing.</p>
+          <p className="field-hint">Shown above: the English translation (LICENSE.en). The Arabic text in LICENSE is the authoritative one. Both files are also in /usr/share/doc/meem-editor/ after installing.</p>
           <h4 className="about-heading">Licenses of the components bundled with the compiler</h4>
           {about.notice
             ? <pre className="about-notice" dir="auto" data-testid="about-notice">{about.notice}</pre>
