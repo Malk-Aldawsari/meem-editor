@@ -44,11 +44,11 @@ sleep 3; xw resize 1340 730 >/dev/null; sleep 2; xw resize 1340 730 >/dev/null; 
 shot o1-start-offline
 say "container-network: $(podman inspect -f '{{.HostConfig.NetworkMode}}' mce-offline-run)"
 # تشغيل enum.me بزر التشغيل (أول ملف في الشجرة)، ثم مقارنة ما في الطرفية بالمرجع بمجمّع الحزمة نفسه
-xi click 1240 93; sleep 2; xi click 802 22; sleep 9; shot o2-run-offline
+xi click 100 93; sleep 2; xi click 539 22; sleep 9; shot o2-run-offline
 podman exec -w /proj mce-offline-run sh -c 'for m in /usr/lib/meem-editor/meem/meem /tmp/.mount_*/usr/lib/meem-editor/meem/meem; do [ -x "$m" ] && exec "$m" enum.me; done' > "$W/run.out" 2>&1
 say "run-offline: $(diff -q "$W/run.out" <(grep -v '^--- exit' "$PROGRAMS/features/enum.out") >/dev/null && echo 'يطابق enum.out' || echo 'يختلف')"
 # بناء مستقل بزر «بناء» ثم Enter (الاسم الافتراضي: enum)، وتشغيل الناتج في الحاوية نفسها
-xi click 578 22; sleep 2; xi key Return
+xi click 741 22; sleep 2; xi key Return
 for _ in $(seq 1 120); do [ -x "$W/proj/enum" ] && break; sleep 1; done
 sleep 2; shot o3-built-offline
 if [ -x "$W/proj/enum" ]; then

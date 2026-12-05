@@ -50,7 +50,7 @@ say "window-first-ever: $(echo "$(date +%s.%N) - $t0" | bc | xargs printf '%.2f'
 sleep 1; xw resize 1340 730 >/dev/null; sleep 6
 shot v0-fresh-start || { say "نافذة فارغة عند البدء: توقف. اسأل صاحب المشروع."; xw close >/dev/null; exit 4; }
 # الإعدادات ⚙ ثم «حفظ»، كما يحفظها المستخدم أول مرة: هنا ينشئ المحرر مجلد إعداداته
-xi click 57 22; sleep 2; shot v0-fresh-settings; xi click 905 675; sleep 2
+xi click 1240 22; sleep 2; shot v0-fresh-settings; xi click 433 676; sleep 2
 xw close >/dev/null; sleep 4; podman rm -f mce-distro-run >/dev/null 2>&1
 say "fresh-folders: $(cd "$W/home" && find .config .local/share .cache -maxdepth 1 -mindepth 1 2>/dev/null | sort | tr '\n' ' ')"
 say "fresh-settings: $([ -f "$W/home/.config/meem-editor/settings.json" ] && echo "أنشأ المحرر .config/meem-editor/settings.json" || echo 'لم يُنشأ')"
@@ -66,7 +66,7 @@ sleep 1; xw resize 1340 730 >/dev/null; sleep 7
 shot v1-start || { say "نافذة فارغة عند البدء: توقف. اسأل صاحب المشروع."; xw close >/dev/null; exit 4; }
 
 # «حول»
-xi click 22 22; sleep 3; shot v2-about; xi key Escape; sleep 1
+xi click 1318 22; sleep 3; shot v2-about; xi key Escape; sleep 1
 say "desktop-entry: $(podman exec mce-distro-run sh -c 'cat /usr/share/applications/meem-editor.desktop 2>/dev/null || cat /tmp/.mount_*/meem-editor.desktop 2>/dev/null' | grep -E '^(Name|Exec|Icon|StartupWMClass)=' | tr '\n' ' ')"
 say "window-title: $(/usr/bin/python3 -c 'from Xlib import display; import sys
 d=display.Display()
@@ -112,12 +112,14 @@ if [ -z "${APPIMAGE:-}" ]; then
   say "license-doc: $(podman exec mce-distro-run sh -c 'ls /usr/share/doc/meem-editor/ | tr "\n" " "; head -1 /usr/share/doc/meem-editor/LICENSE' 2>&1 | tr '\n' ' ')"
 else
   say "license-doc: $(podman exec mce-distro-run sh -c 'ls /tmp/.mount_*/usr/share/doc/meem-editor/ | tr "\n" " "' 2>&1)"
+  # نوع ملفات .me وأيقونته (شعار اللغة) داخل AppImage، لأدوات دمجه في النظام (appimaged وAppImageLauncher)
+  say "appimage-mime: $(podman exec mce-distro-run sh -c 'cd /tmp/.mount_*/usr/share && grep -c "x-meem" mime/packages/meem-editor.xml; ls icons/hicolor/*/mimetypes/text-x-meem.* | wc -l' 2>&1 | tr '\n' ' ')(تعريف MIME، وأيقونات النوع)"
 fi
 say "meem-in-package: $(podman exec mce-distro-run sh -c 'for m in /usr/lib/meem-editor/meem/meem /tmp/.mount_*/usr/lib/meem-editor/meem/meem; do [ -x "$m" ] && exec "$m" --version; done; echo غير موجود' 2>&1 | head -1)"
 
 # مثال الأخطاء ثم التعداد بزر التشغيل (الشجرة مرتّبة: enum، errors_try_iferr، typing، x_error)
-xi click 1240 117; sleep 2; xi click 802 22; sleep 9; shot v3-run-errors
-xi click 1240 93; sleep 2; xi click 802 22; sleep 9; shot v4-run-enum
+xi click 100 117; sleep 2; xi click 539 22; sleep 9; shot v3-run-errors
+xi click 100 93; sleep 2; xi click 539 22; sleep 9; shot v4-run-enum
 
 # الخرج نفسه بمجمّع الحزمة في الحاوية نفسها (الطرفية في وضع التطوير يلحق بها --debug-mem تقرير الذاكرة فيدفع الخرج)
 for ex in errors_try_iferr enum; do
@@ -126,7 +128,7 @@ for ex in errors_try_iferr enum; do
 done
 
 # الكتابة بتخطيط عربي: المحرر (يُحفظ ويُقارن) ثم الطرفية
-xi click 1240 141; sleep 2; xi click 540 200; sleep 0.5
+xi click 100 141; sleep 2; xi click 540 200; sleep 0.5
 setxkbmap -display "$DISPLAY" ara; sleep 0.5
 xi codes "sghl lvpfh"; sleep 1
 setxkbmap -display "$DISPLAY" us; sleep 0.5
@@ -140,16 +142,16 @@ setxkbmap -display "$DISPLAY" us; sleep 1
 shot v7-arabic-terminal
 
 # مثال الخطأ: الصف الرابع في الشجرة، ثم قائمة المشاكل من شريط الحالة (عدّاد ✖)، ومعرّف الرسالة بمجمّع الحزمة نفسه
-xi click 1240 165; sleep 4
+xi click 100 165; sleep 4
 # تلميح العلامة في الهامش (فيه [semantic error E0138]) ثم قائمة المشاكل من عدّادها في شريط الحالة
-xi move 1037 93; sleep 2; shot v8-error-tooltip
-xi click 1020 717; sleep 2; shot v8-error-id
+xi move 309 135; sleep 2; shot v8-error-tooltip
+xi click 143 717; sleep 2; shot v8-error-id
 say "error-id: $(podman exec -w /proj mce-distro-run sh -c 'for m in /usr/lib/meem-editor/meem/meem /tmp/.mount_*/usr/lib/meem-editor/meem/meem; do [ -x "$m" ] && exec "$m" --check --json "x_error.me"; done' 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin)["diagnostics"][0]; print(d["id"], d["message"])' 2>/dev/null || echo 'تعذّر')"
-xi click 1020 717; sleep 1
+xi click 143 717; sleep 1
 
 # بناء مستقل لمثال التعداد (الاسم الافتراضي: enum)، ثم تشغيله في الحاوية نفسها
-xi click 1240 93; sleep 2
-xi click 578 22; sleep 2; xi key Return; sleep 1
+xi click 100 93; sleep 2
+xi click 741 22; sleep 2; xi key Return; sleep 1
 for _ in $(seq 1 120); do [ -x "$W/proj/enum" ] && break; sleep 1; done
 sleep 2; shot v5-built
 if [ -x "$W/proj/enum" ]; then
@@ -161,7 +163,7 @@ fi
 
 # نافذة «فتح مجلد» (GTK): تعرض أيقونة كل ملف بنوعه، فملفات .me بأيقونة text-x-meem إن عرفها النظام. لقطة الشاشة كلها
 # (النافذة منفصلة عن نافذة المحرر)
-xi click 1025 22; sleep 4
+xi click 316 22; sleep 4
 import -window root "$W/shots/v9-file-dialog.png" 2>/dev/null
 xi key Escape; sleep 2
 
