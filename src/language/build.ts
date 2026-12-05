@@ -36,14 +36,14 @@ export function defaultOutput(source: string, extension: string): string {
 /** لماذا لا يصلح هذا الاسم ناتجاً (أو null). مسار نسبي داخل المشروع. */
 export function outputProblem(output: string, source: string, extension: string): string | null {
   const name = output.trim();
-  if (name === "") return "اكتب اسم الملف الناتج";
+  if (name === "") return "Type the output file name";
   if (name.startsWith("/") || name.includes("\\") || name.split("/").some((part) => part === "" || part === "." || part === "..")) {
-    return "اسم الناتج مسار نسبي داخل المشروع، بلا '..' ولا '/' في أوله";
+    return "The output name is a relative path inside the project, with no '..' and no leading '/'";
   }
-  if (name === source || name.endsWith(extension)) return `اسم الناتج لا يكون ملفاً مصدرياً (${extension}): سيُكتب فوقه`;
+  if (name === source || name.endsWith(extension)) return `The output cannot be a source file (${extension}): it would be overwritten`;
   const last = name.slice(name.lastIndexOf("/") + 1);
-  if (last.startsWith("-")) return "الاسم لا يبدأ بـ '-'";
-  if (/[:*?"<>|\u0000-\u001f]/.test(last)) return "في الاسم رمز غير مسموح";
+  if (last.startsWith("-")) return "A name cannot start with '-'";
+  if (/[:*?"<>|\u0000-\u001f]/.test(last)) return "The name has a character that is not allowed";
   return null;
 }
 
@@ -61,10 +61,10 @@ export function runLine(output: string, projectDir: string): string {
 
 /** وصف قصير لما بُني. */
 export function describeBuild(build: BuildInfo): string {
-  if (build.object) return "ملف كائني (بلا ربط)";
-  const parts = [build.static ? "ساكن: يعمل بلا ميم ولا مكتبات" : "حركي: يعتمد على مكتبة C للنظام"];
-  if (build.optimized) parts.push("محسّن");
+  if (build.object) return "object file (not linked)";
+  const parts = [build.static ? "static: runs without Meem or libraries" : "dynamic: depends on the system C library"];
+  if (build.optimized) parts.push("optimized");
   if (build.target) parts.push(build.target);
-  if (build.libraries.length) parts.push(`مكتبات C: ${build.libraries.join("، ")}`);
+  if (build.libraries.length) parts.push(`C libraries: ${build.libraries.join(", ")}`);
   return parts.join(" · ");
 }

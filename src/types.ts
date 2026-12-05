@@ -1,4 +1,4 @@
-export const SOURCE_EXT = ".م";
+export const SOURCE_EXT = ".me";
 
 /** ملف في قائمة المشروع (الاسم فقط؛ المحتوى يُقرأ عند الفتح). */
 export interface FileEntry {

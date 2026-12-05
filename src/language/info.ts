@@ -32,6 +32,8 @@ export interface BuiltinInfo {
   /** اسم محجوز: لا يصلح اسماً لمتغير، ويُلوَّن كدالة مدمجة أينما ظهر. */
   reserved: boolean;
   loop_only: boolean;
+  /** مواضع الوسائط التي هي أنواع (احجز(نوع، عدد)) — منذ 0.18. */
+  type_args?: number[];
 }
 
 export interface LanguageInfo {
@@ -40,6 +42,8 @@ export interface LanguageInfo {
   /** امتداد الملف المصدري (في وصف المجمّع الحديث). */
   file_extension?: string;
   comment: string;
+  /** تعليق الكتلة (منذ 0.18.1): open و close متداخلان، و«#!» في أول سطر الملف سطر تنفيذ لا شيفرة. */
+  block_comment?: { open: string; close: string; nested: boolean; shebang?: string };
   indent: { unit: number; tab_width: number };
   /** escapes: الحرف بعد «\\» (n، t، r ...)؛ numeric_escapes (منذ 0.8.0): عدد الأرقام الست عشرية بعد \\x و\\u. */
   string: { quote: string; char_quote: string; escapes: string[]; numeric_escapes?: Record<string, number> };
@@ -168,17 +172,15 @@ export function buildTables(info: LanguageInfo): LanguageTables {
  */
 export function commonTypes(tables: Pick<LanguageTables, "types">): { int: string | null; float: string | null } {
   const byDescription = (needle: string) => [...tables.types].find(([, d]) => d.includes(needle))?.[0] ?? null;
-  return {
-    int: tables.types.has("عدد") ? "عدد" : byDescription("العدد الصحيح الحرفي"),
-    float: tables.types.has("كسر") ? "كسر" : byDescription("الكسر الحرفي"),
-  };
+  // منذ 0.18: i64 «the type of an integer literal» وf64 «the type of a fraction literal»
+  return { int: byDescription("integer literal"), float: byDescription("fraction literal") };
 }
 
 /** وصف فارغ يُستخدم إلى أن يصل وصف المجمّع (أو إن تعذّر): نصوص وأعداد وتعليقات فقط. */
 export const EMPTY_LANGUAGE: LanguageInfo = {
   version: 0,
   features: [],
-  comment: "#",
+  comment: "//",
   indent: { unit: 4, tab_width: 4 },
   string: { quote: '"', char_quote: "'", escapes: [] },
   identifier_stop_chars: "!\"#$%&'()*+,-./:;<=>?@[\\]^{|}~،؛؟",

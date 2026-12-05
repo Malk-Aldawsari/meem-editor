@@ -69,6 +69,55 @@ export function stripComment(line: string, comment: string): string {
   return line;
 }
 
+/**
+ * النص نفسه وقد صار كل تعليق كتلة (متداخل) وسطر «#!» الأول فراغاتٍ بطوله، والأسطر في مواضعها: كل موضع فيه كما في الأصل.
+ * ما بين علامتي التنصيص لا يُمسّ (فيه «/*» نصاً). تعليق السطر تتركه هذه وتحذفه stripComment.
+ */
+export function blankBlockComments(text: string, tables: LanguageTables): string {
+  const block = tables.info.block_comment;
+  if (!block) return text;
+  const out = text.split("");
+  const blank = (from: number, to: number) => {
+    for (let i = from; i < to; i++) if (out[i] !== "\n") out[i] = " ";
+  };
+  let i = 0;
+  if (block.shebang && text.startsWith(block.shebang)) {
+    const end = text.indexOf("\n");
+    blank(0, end < 0 ? text.length : end);
+    i = end < 0 ? text.length : end;
+  }
+  const quote = tables.info.string.quote;
+  const charQuote = tables.info.string.char_quote;
+  const line = tables.info.comment;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === quote || ch === charQuote) {
+      // نص أو رمز إلى إغلاقه في السطر نفسه
+      let j = i + 1;
+      while (j < text.length && text[j] !== ch && text[j] !== "\n") j += text[j] === "\\" ? 2 : 1;
+      i = j + 1;
+    } else if (text.startsWith(line, i)) {
+      const end = text.indexOf("\n", i);
+      i = end < 0 ? text.length : end;
+    } else if (text.startsWith(block.open, i)) {
+      const start = i;
+      let depth = 1;
+      i += block.open.length;
+      while (i < text.length && depth > 0) {
+        if (text.startsWith(block.close, i)) {
+          depth--;
+          i += block.close.length;
+        } else if (block.nested && text.startsWith(block.open, i)) {
+          depth++;
+          i += block.open.length;
+        } else i++;
+      }
+      blank(start, i);
+    } else i++;
+  }
+  return out.join("");
+}
+
 /** يقسم عند الفاصل في المستوى الأعلى فقط (خارج الأقواس والنصوص). */
 export function splitTop(text: string, separator = ","): string[] {
   const parts: string[] = [];
@@ -128,7 +177,8 @@ export function elementType(type: string | null): string | null {
   return args.length ? args[args.length - 1] : null;
 }
 
-export function buildOutline(text: string, tables: LanguageTables): Outline {
+export function buildOutline(source: string, tables: LanguageTables): Outline {
+  const text = blankBlockComments(source, tables);
   const id = `${tables.identChars}+`;
   const leadingWord = new RegExp(`^(${id})`);
   const typeAtStart = new RegExp(`^(${id}(?:\\.${id})?)[ \\t]*`);       // اسم، أو مؤهَّل بوحدته: شكل1.نقطة
@@ -145,7 +195,7 @@ export function buildOutline(text: string, tables: LanguageTables): Outline {
     if (source.startsWith("(")) {
       const close = matchingClose(source, 0);
       if (close < 0) return [null, source];
-      const end = source[close + 1] === "؟" ? close + 2 : close + 1;
+      const end = source[close + 1] === "?" ? close + 2 : close + 1;
       return [source.slice(0, close + 1).replace(/\s+/g, " "), source.slice(end).trim()];
     }
     const m = typeAtStart.exec(source);

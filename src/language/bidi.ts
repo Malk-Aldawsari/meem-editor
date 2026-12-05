@@ -1,51 +1,50 @@
-// اتجاه الشيفرة داخل المحرر، بالطريقة التي يعرض بها موقع ميم الشيفرة (meemlang/src/lib/ec-bidi.mjs و site.css):
-// السطر فقرة من اليمين، وكل قطعة (token) معزولة عن جاراتها (unicode-bidi: isolate)، فترتيب القطع دائماً من اليمين
-// وداخل القطعة اتجاهها هي. «10-3» تُعرض كما كُتبت (10 ثم - ثم 3 من اليمين) لا كعدد لاتيني واحد.
-// الاستثناء الوحيد، كما في الموقع: السالب الملتصق بعدد («-5») يُضم إليه في قطعة واحدة يسارية.
-// العزل يُعلَن لـ CodeMirror نفسه (bidiIsolatedRanges)، فحركة المؤشر والتحديد تطابقان ما يُرسم.
+// اتجاه النص داخل الشيفرة الإنجليزية (منذ 0.6.0، ميم 0.18): الشيفرة يسارية، والنص العربي داخل علامتي التنصيص أو في
+// تعليق يُعرض صحيحاً بعزل كل نص (أو تعليق) فيه حرف يميني في مدى مستقل باتجاه تلقائي (dir=auto): يُقرأ من اليمين في
+// داخله، ولا يختلط بما حوله، فلا يتبادل نصان عربيان موضعيهما حول عامل بينهما:  "مرحبا" + "عالم".
 import { syntaxTree } from "@codemirror/language";
 import { Extension, RangeSetBuilder } from "@codemirror/state";
-import { Decoration, DecorationSet, Direction, EditorView, ViewPlugin, ViewUpdate } from "@codemirror/view";
-import { LanguageTables } from "./info";
+import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate } from "@codemirror/view";
 
-/** قطعة من سطر: مداها ونصها، وهل هي عامل أو عدد (لقاعدة السالب). */
-export interface BidiToken { from: number; to: number; text: string; operator: boolean; number: boolean }
-/** مدى معزول واتجاهه. */
-export interface Isolate { from: number; to: number; ltr: boolean }
+/** قطعة من سطر: مداها ونصها، وفئتها في شجرة التلوين. */
+export interface BidiToken { from: number; to: number; text: string; kind: string }
 
-/** «-» سالب (لا طرح) إن جاء أول السطر، أو بعد رمز ليس معامَلاً، أو بعد كلمة مفتاحية. (قاعدة الموقع نفسها.) */
-export function isUnaryMinus(before: string, keywords: Set<string>): boolean {
-  const s = before.trimEnd();
-  if (s === "" || /[=(\[{,:<>!+\-*/%.]$/.test(s)) return true;
-  return keywords.has(s.split(/[\s()[\]{},:]+/).pop() ?? "");
-}
+/** حرف قوي الاتجاه يميني (عربي، عبري...). */
+const RTL = /[֐-ࣿיִ-﷿ﹰ-﻿]/;
+
+/** هل القطعة نص أو رمز أو تعليق؟ (فئات التلوين: langString وlangEscape وlangCharacter وlangComment) */
+const isText = (kind: string) => /String|Escape|Character|Comment/.test(kind);
 
 /**
- * المديات المعزولة لقطع سطر واحد. lineText نص السطر و lineFrom بدايته في المستند.
- * كل قطعة مدى من اليمين؛ والعامل المنتهي بـ «-» الملتصق بعدد بعده، في موضع سالب، يُضم إلى العدد في مدى يساري.
+ * المديات المعزولة في سطر: كل سلسلة متصلة من قطع النص (نص وصيغه، أو تعليق) فيها حرف يميني مدى واحد. ما سواها
+ * (الأسماء والكلمات والعوامل) يبقى في تدفق السطر اليساري.
  */
-export function isolatesOf(tokens: BidiToken[], lineText: string, lineFrom: number, keywords: Set<string>): Isolate[] {
-  const out: Isolate[] = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
-    const next = tokens[i + 1];
-    if (token.operator && token.text.endsWith("-") && next?.number && next.from === token.to
-      && isUnaryMinus(lineText.slice(0, token.to - 1 - lineFrom), keywords)) {
-      if (token.to - 1 > token.from) out.push({ from: token.from, to: token.to - 1, ltr: false });
-      out.push({ from: token.to - 1, to: next.to, ltr: true });
-      i++;
+export function isolatesOf(tokens: BidiToken[]): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = [];
+  let run: { from: number; to: number; rtl: boolean } | null = null;
+  const flush = () => {
+    if (run?.rtl) out.push({ from: run.from, to: run.to });
+    run = null;
+  };
+  for (const token of tokens) {
+    if (!isText(token.kind)) {
+      flush();
       continue;
     }
-    out.push({ from: token.from, to: token.to, ltr: false });
+    if (run && run.to === token.from) {
+      run.to = token.to;
+      run.rtl ||= RTL.test(token.text);
+    } else {
+      flush();
+      run = { from: token.from, to: token.to, rtl: RTL.test(token.text) };
+    }
   }
+  flush();
   return out;
 }
 
-const rtlMark = Decoration.mark({ class: "cm-bidi-token", bidiIsolate: Direction.RTL });
-const ltrMark = Decoration.mark({ class: "cm-bidi-token cm-bidi-ltr", bidiIsolate: Direction.LTR });
+const isolate = Decoration.mark({ class: "cm-bidi-text", attributes: { dir: "auto" }, bidiIsolate: null });
 
-/** قطع الأسطر المرئية من شجرة التلوين (كل ورقة فيها قطعة). */
-function build(view: EditorView, keywords: Set<string>): DecorationSet {
+function build(view: EditorView): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
   const { doc } = view.state;
   const tree = syntaxTree(view.state);
@@ -54,7 +53,7 @@ function build(view: EditorView, keywords: Set<string>): DecorationSet {
     const last = doc.lineAt(range.to).number;
     for (let n = first; n <= last; n++) {
       const line = doc.line(n);
-      if (line.length === 0) continue;
+      if (line.length === 0 || !RTL.test(line.text)) continue;
       const tokens: BidiToken[] = [];
       tree.iterate({
         from: line.from, to: line.to,
@@ -63,24 +62,23 @@ function build(view: EditorView, keywords: Set<string>): DecorationSet {
           const from = Math.max(node.from, line.from);
           const to = Math.min(node.to, line.to);
           if (to <= from) return;
-          tokens.push({ from, to, text: doc.sliceString(from, to), operator: /Operator/.test(node.name), number: /Number/.test(node.name) });
+          tokens.push({ from, to, text: doc.sliceString(from, to), kind: node.name });
         },
       });
-      for (const iso of isolatesOf(tokens, line.text, line.from, keywords)) builder.add(iso.from, iso.to, iso.ltr ? ltrMark : rtlMark);
+      for (const iso of isolatesOf(tokens)) builder.add(iso.from, iso.to, isolate);
     }
   }
   return builder.finish();
 }
 
-/** عزل قطع الشيفرة في المحرر (للملفات المصدرية). */
-export function bidiIsolation(tables: LanguageTables): Extension {
-  const keywords = new Set(tables.keywords.keys());
+/** عزل النصوص والتعليقات اليمينية في المحرر (للملفات المصدرية). */
+export function bidiIsolation(): Extension {
   const plugin = ViewPlugin.fromClass(class {
     decorations: DecorationSet;
-    constructor(view: EditorView) { this.decorations = build(view, keywords); }
+    constructor(view: EditorView) { this.decorations = build(view); }
     update(update: ViewUpdate) {
       if (update.docChanged || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
-        this.decorations = build(update.view, keywords);
+        this.decorations = build(update.view);
       }
     }
   }, { decorations: (value) => value.decorations });

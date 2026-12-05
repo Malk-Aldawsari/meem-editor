@@ -53,15 +53,15 @@ export interface Problem {
 
 /** ما يقوله كل نوع علاقة، للعرض في قائمة المشاكل وعلى العلامة المشتقة. */
 export const RELATED_LABEL: Record<string, string> = {
-  origin: "موضع السبب",
-  imported_from: "استُورد من",
-  first_definition: "التعريف الأول",
-  candidate: "تعريف محتمل",
-  shadowed: "التعريف المحجوب",
-  conflicting_file: "الملف المتعارض",
+  origin: "cause",
+  imported_from: "imported from",
+  first_definition: "first definition",
+  candidate: "possible definition",
+  shadowed: "shadowed definition",
+  conflicting_file: "conflicting file",
   // أخطاء التشغيل E0429/E0430 (ميم 0.10.0): أين أُنشئت القيمة وأين حُرّرت
-  created: "أُنشئت في",
-  freed: "حُرّرت في",
+  created: "made at",
+  freed: "freed at",
 };
 
 /**
@@ -116,10 +116,10 @@ export function markersFor(file: string, problems: Problem[]): CompilerDiagnosti
       out.push({
         severity: r.kind === "imported_from" ? p.diag.severity : ("info" as CompilerDiagnostic["severity"]),
         phase: p.diag.phase,
-        phase_label: `${p.diag.phase_label} في ${elsewhere}`,
+        phase_label: `${p.diag.phase_label} in ${elsewhere}`,
         message: p.diag.message,
         line: r.line, column: 1, length: Number.MAX_SAFE_INTEGER,
-        hint: null, notes: [`${RELATED_LABEL[r.kind] ?? r.kind}: ${p.label}، سطر ${p.diag.line}`],
+        hint: null, notes: [`${RELATED_LABEL[r.kind] ?? r.kind}: ${p.label}, line ${p.diag.line}`],
         wholeLine: true,
       });
     }

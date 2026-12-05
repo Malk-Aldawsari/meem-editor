@@ -52,6 +52,10 @@ type BracketKind = "call" | "params" | "type" | "functype" | "other" | "tuple" |
 
 interface ModeState {
   inString: boolean;
+  /** عمق تعليق الكتلة المفتوح (متداخل، منذ 0.18.1): يمتد عبر الأسطر. */
+  blockDepth: number;
+  /** رقم السطر الحالي (من 1): «#!» في السطر الأول وحده سطر تنفيذ. */
+  line: number;
   /** الاسم التالي هو اسم دالة أو هيكل يُعرَّف الآن؛ definesStruct: هيكل (يتبعه جسم من الحقول). */
   expectDefinition: boolean;
   definesStruct: boolean;
@@ -114,15 +118,10 @@ export function buildMode(tables: LanguageTables) {
   const opaqueCStruct = has("opaque-c-struct");
   const traits = has("traits");
   const typeArgsInCalls = has("number-bases") && tuples;          // 0.14
-  // مواضع وسائط النوع لكل مدمجة، من صيغة استعمالها في وصف المجمّع:  حوّل(قيمة, نوع) ← 1   احجز(نوع, عدد[, المخصص]) ← 0
-  // (المجمّع يعرفها type_args ولا يعلنها في --list-keywords بعد)
   const typeArgPositions = new Map<string, number[]>();
+  // منذ 0.18 يعلنها المجمّع في type_args لكل مدمجة
   for (const [name, b] of tables.builtins) {
-    const params = /\(([^)]*)\)/.exec(b.usage ?? "")?.[1];
-    if (!params) continue;
-    const positions = params.replace(/[[\]]/g, "").split(",").map((p) => p.trim())
-      .flatMap((p, i) => (p === "نوع" || p === "النوع" ? [i] : []));
-    if (positions.length) typeArgPositions.set(name, positions);
+    if (b.type_args?.length) typeArgPositions.set(name, b.type_args);
   }
   // منذ 0.14 (number-bases): 0xFF و0b1010، والأُسّ 1.5e10 (أضافه 0.12؛ يُتبع هنا الميزة التي يعلنها المجمّع)
   const number = has("number-bases")
@@ -138,6 +137,8 @@ export function buildMode(tables: LanguageTables) {
   const escape = new RegExp(`^\\\\(?:${escapeBody})`);
   const character = new RegExp(`^'(?:\\\\(?:${escapeBody})|[^'\\\\])'`);
   const comment = tables.info.comment;
+  const block = tables.info.block_comment;
+  const shebang = block?.shebang;
   const blankOrComment = new RegExp(`^[ \\t]*(?:${escapeRegExp(comment)}|$)`);
   // "غير ذلك": كلمتان بينهما فراغ تُلوَّنان كرمز واحد (وما بعدها، مثل "اذا"، كلمة مفتاحية عادية)
   const compoundPatterns = tables.compounds
@@ -394,7 +395,7 @@ export function buildMode(tables: LanguageTables) {
   }
 
   const fresh = (): ModeState => ({
-    inString: false, expectDefinition: false, definesStruct: false, expectType: false, typeArgsNext: false, funcTypeNext: false, paramsNext: false,
+    inString: false, blockDepth: 0, line: 0, expectDefinition: false, definesStruct: false, expectType: false, typeArgsNext: false, funcTypeNext: false, paramsNext: false,
     expectParam: false, atStart: true, afterDot: false, prev: "", brackets: [], structIndent: -1, inStructBody: false,
     importStage: 0, modules: [], modulePending: false, afterModuleDot: false,
     typeParamsNext: false, errSetNext: false, definesEnum: false, enumHeader: false, enumIndent: -1, inEnumBody: false, generics: [],
@@ -414,7 +415,7 @@ export function buildMode(tables: LanguageTables) {
     const open = state.brackets.length > 0 ? { brackets: state.brackets, calls: state.calls, expectParam: state.expectParam, atStart: false } : {};
     Object.assign(state, fresh(), {
       structIndent, inStructBody: structIndent >= 0, enumIndent, inEnumBody: enumIndent >= 0,
-      modules: state.modules, generics: state.generics,
+      modules: state.modules, generics: state.generics, blockDepth: state.blockDepth, line: state.line + 1,
     }, open);
   }
 
@@ -432,7 +433,7 @@ export function buildMode(tables: LanguageTables) {
   }
 
   return StreamLanguage.define<ModeState>({
-    name: "arabic-lang",
+    name: "meem",
     startState: fresh,
     token(stream, state): TokenKind | null {
       if (stream.sol()) startLine(stream, state);
@@ -446,8 +447,33 @@ export function buildMode(tables: LanguageTables) {
         if (!stream.match(/^[^"\\]+/)) stream.next();
         return "langString";
       }
+      // تعليق كتلة مفتوح (متداخل): إلى إغلاقه أو آخر السطر
+      if (state.blockDepth > 0) {
+        while (!stream.eol()) {
+          if (block && stream.match(block.close)) {
+            if (--state.blockDepth === 0) break;
+          } else if (block && block.nested && stream.match(block.open)) state.blockDepth++;
+          else stream.next();
+        }
+        return "langComment";
+      }
+      // سطر التنفيذ «#!» في أول الملف
+      if (shebang && state.line === 1 && stream.pos === 0 && stream.match(shebang)) {
+        stream.skipToEnd();
+        return "langComment";
+      }
       if (stream.eatSpace()) return null;
 
+      if (block && stream.match(block.open)) {
+        state.blockDepth = 1;
+        while (!stream.eol()) {
+          if (stream.match(block.close)) {
+            if (--state.blockDepth === 0) break;
+          } else if (block.nested && stream.match(block.open)) state.blockDepth++;
+          else stream.next();
+        }
+        return "langComment";
+      }
       if (stream.match(comment)) {
         stream.skipToEnd();
         return "langComment";
@@ -532,13 +558,14 @@ export function buildMode(tables: LanguageTables) {
     },
     blankLine(state) {
       state.inString = false;
+      state.line++;
     },
     copyState: (s) => ({
       ...s, brackets: s.brackets.slice(), modules: s.modules.slice(), generics: s.generics.slice(),
       calls: s.calls.map((c) => ({ ...c })),
     }),
     tokenTable: tags,
-    languageData: { commentTokens: { line: comment } },
+    languageData: { commentTokens: block ? { line: comment, block: { open: block.open, close: block.close } } : { line: comment } },
   });
 }
 

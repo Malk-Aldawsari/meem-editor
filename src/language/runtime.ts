@@ -7,11 +7,13 @@
 import type { CompilerDiagnostic } from "./diagnostics";
 import { Problem, RelatedLocation, baseName, dirOf, resolvePath } from "./problems";
 
-const HEAD = /^\[خطأ تشغيل(?: (E\d{4}))?\] (?:سطر (\d+):(\d+)|(.+?):(\d+):(\d+)) - (.+)$/;
-// خطأ تشغيل بلا موضع (E0342 تجاوز عمق العودية: «[خطأ تشغيل E0342] تجاوز عمق العودية: …»): للملف كله
-const BARE = /^\[خطأ تشغيل(?: (E\d{4}))?\] (.+)$/;
-const PLACES = /\s*\(أُنشئت في (.+?) وحُرّرت في (.+?)\)\s*$/;
-const PLACE = /^(?:السطر (\d+)|(.+):(\d+))$/;
+// منذ 0.18:  [runtime error E0429] line 6:7 - ... (it was made on line 2 and freed on line 4)
+//            [runtime error E0430] app.me:7:1 - ... (it was made at <stdlib>/path.me:29 and freed at app.me:6)
+const HEAD = /^\[runtime error(?: (E\d{4}))?\] (?:line (\d+):(\d+)|(.+?):(\d+):(\d+)) - (.+)$/;
+// خطأ تشغيل بلا موضع (E0342 تجاوز عمق العودية): للملف كله
+const BARE = /^\[runtime error(?: (E\d{4}))?\] (.+)$/;
+const PLACES = /\s*\(it was made (?:on|at) (.+?) and freed (?:on|at) (.+?)\)\s*$/;
+const PLACE = /^(?:line (\d+)|(.+):(\d+))$/;
 
 /** اسم الملف كما طبعه البرنامج إلى اسمه في المشروع: نسبةً لمجلد الملف المشغَّل؛ <stdlib>/... ليس في المشروع. */
 function fileIn(main: string, printed: string): string | null {
@@ -29,7 +31,7 @@ function place(main: string, text: string, kind: string): RelatedLocation | null
 
 function bareProblem(main: string, id: string | undefined, message: string): Problem {
   const diag: CompilerDiagnostic = {
-    id: id ?? null, severity: "error", phase: "runtime", phase_label: "خطأ تشغيل", message,
+    id: id ?? null, severity: "error", phase: "runtime", phase_label: "runtime", message,
     line: 0, column: 0, length: 0, hint: null, notes: [], file: baseName(main), path: null,
   };
   return { main, file: main, label: baseName(main), diag, related: [] };
@@ -62,7 +64,7 @@ export function parseRuntimeErrors(lines: string[], main: string): Problem[] {
       id: id ?? null,
       severity: "error",
       phase: "runtime",
-      phase_label: "خطأ تشغيل",
+      phase_label: "runtime",
       message,
       line: Number(line ?? fileLine),
       column: Number(column ?? fileColumn),

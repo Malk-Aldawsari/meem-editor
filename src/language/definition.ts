@@ -6,7 +6,7 @@
 // (وحدة.دالة)، أو عضو تعداد (لون.احمر)، أو حقل هيكل حين يُستنبط نوع ما قبلها. واسم بلا تعريف في ملف يستورد وحدات قد
 // يكون عضواً في إحداها (يُسأل عنه المجمّع). لا يُحل ما في نص أو تعليق، ولا كلمات اللغة ودوالها المدمجة.
 import { LanguageTables } from "./info";
-import { Outline, buildOutline, expressionBefore, matchingClose, splitTop, stripComment, structOf, tupleFields, typeOfExpression } from "./outline";
+import { Outline, blankBlockComments, buildOutline, expressionBefore, matchingClose, splitTop, stripComment, structOf, tupleFields, typeOfExpression } from "./outline";
 
 export type DefinitionKind =
   | "function" | "struct" | "enum" | "variable" | "constant" | "parameter" | "loop" | "global" | "binding"
@@ -57,7 +57,8 @@ export interface ImportRef {
 const roleWords = (tables: LanguageTables, role: string) =>
   new Set([...tables.keywords.values()].filter((k) => k.role === role).flatMap((k) => [k.word, ...k.aliases]));
 
-export function indexDefinitions(text: string, tables: LanguageTables): DefinitionIndex {
+export function indexDefinitions(source: string, tables: LanguageTables): DefinitionIndex {
+  const text = blankBlockComments(source, tables);
   const ident = new RegExp(`^${tables.identChars}+`);
   const comment = tables.info.comment;
   const quote = tables.info.string.quote;
@@ -394,13 +395,13 @@ function isTypeTail(tail: string, tables: LanguageTables): boolean {
   if (t === "") return true;
   if (t.startsWith("!")) return isTypeTail(t.slice(1), tables);
   if (t.startsWith("(")) {
-    const body = t.endsWith("؟") ? t.slice(0, -1) : t;
+    const body = t.endsWith("?") ? t.slice(0, -1) : t;
     const close = matchingClose(body, 0);
     if (close !== body.length - 1) return false;
     const parts = splitTop(body.slice(1, -1));
     return parts.length > 0 && tupleFields(body, tables).length === parts.length;
   }
-  return new RegExp(`^${tables.identChars}+(\\.${tables.identChars}+)?(\\[.*\\])?؟?$`).test(t) && !tables.keywords.has(t);
+  return new RegExp(`^${tables.identChars}+(\\.${tables.identChars}+)?(\\[.*\\])?\\??$`).test(t) && !tables.keywords.has(t);
 }
 
 /** الكلمة عند الموضع (أو قبله مباشرة) في النص، بحدودها. */
@@ -446,6 +447,8 @@ export function resolveAt(
   const target = wordAt(text, pos, tables);
   if (!target) return null;
   const { word, from, to } = target;
+  // في تعليق كتلة أو سطر «#!»: لا شيء (الأصل يُقرأ بعدها كما هو، فالمواضع نفسها)
+  if (blankBlockComments(text, tables).slice(from, to) !== word) return null;
   const lineStart = text.lastIndexOf("\n", from - 1) + 1;
   const lineEnd = text.indexOf("\n", to);
   const lineText = text.slice(lineStart, lineEnd < 0 ? text.length : lineEnd);
@@ -605,11 +608,11 @@ export type RenameTarget = { ok: true; def: Definition; word: string } | { ok: f
 /** ما يُعاد تسميته عند الموضع: تعريف في الملف نفسه، لا حقل ولا عضو تعداد ولا ما في وحدة أخرى. */
 export function renameTargetAt(text: string, pos: number, tables: LanguageTables, index = indexDefinitions(text, tables)): RenameTarget {
   const r = resolveAt(text, pos, tables, index);
-  if (!r) return { ok: false, reason: "لا رمز معرَّف في هذا الملف عند المؤشر." };
+  if (!r) return { ok: false, reason: "No symbol defined in this file at the cursor." };
   const { resolution } = r;
-  if (resolution.kind !== "here") return { ok: false, reason: `«${r.word}» معرَّف في وحدة أخرى؛ إعادة التسمية داخل هذا الملف وحده.` };
+  if (resolution.kind !== "here") return { ok: false, reason: `"${r.word}" is defined in another module; renaming works inside this file only.` };
   if (resolution.def.kind === "member") {
-    return { ok: false, reason: `«${r.word}» عضو في تعداد؛ إعادة تسمية أعضاء التعداد غير مدعومة بعد.` };
+    return { ok: false, reason: `"${r.word}" is an enum member; renaming enum members is not supported yet.` };
   }
   return { ok: true, def: resolution.def, word: r.word };
 }
@@ -626,17 +629,17 @@ export function renameAt(text: string, pos: number, newName: string, tables: Lan
   const name = newName.trim();
   if (name === target.word) return { ok: true, changes: [] };
   if (!new RegExp(`^${tables.identChars}+$`).test(name) || /^[0-9٠-٩۰-۹]/.test(name)) {
-    return { ok: false, reason: `«${name}» ليس اسماً صالحاً.` };
+    return { ok: false, reason: `"${name}" is not a valid name.` };
   }
   if (tables.keywords.has(name) || tables.builtins.has(name) || tables.constants.has(name) || tables.types.has(name)) {
-    return { ok: false, reason: `«${name}» من كلمات اللغة أو أسمائها المدمجة.` };
+    return { ok: false, reason: `"${name}" is a keyword or a built-in name of the language.` };
   }
   if (target.def.kind === "field") return renameField(text, target.def, name, tables, index);
   // الاسم الجديد مستعمل في الملف (تعريفاً أو استعمالاً أو وحدةً مستوردة): الإعادة قد تغيّر معنى الكود
   const taken = index.types.has(name) || index.globals.has(name) || index.imports.some((imp) => imp.module === name) ||
     index.functions.some((f) => f.params.has(name) || f.locals.has(name)) ||
     occurrences(text, name, tables).some(({ from }) => inCode(text, from, tables));
-  if (taken) return { ok: false, reason: `الاسم «${name}» مستعمل في هذا الملف.` };
+  if (taken) return { ok: false, reason: `The name "${name}" is already used in this file.` };
   const changes = referencesOf(text, target.def, tables, index).map((r) => ({ ...r, insert: name }));
   return { ok: true, changes };
 }
@@ -647,12 +650,12 @@ export function renameAt(text: string, pos: number, newName: string, tables: Lan
  */
 function renameField(text: string, def: Definition, name: string, tables: LanguageTables, index: DefinitionIndex): RenameResult {
   const owner = [...index.members].find(([, fields]) => [...fields.values()].some((f) => f.from === def.from))?.[0];
-  if (!owner) return { ok: false, reason: `لم يُعرف هيكل الحقل «${def.name}».` };
-  if (index.members.get(owner)!.has(name)) return { ok: false, reason: `في الهيكل «${owner}» حقل باسم «${name}».` };
+  if (!owner) return { ok: false, reason: `Could not find the struct of the field "${def.name}".` };
+  if (index.members.get(owner)!.has(name)) return { ok: false, reason: `The struct "${owner}" already has a field named "${name}".` };
   // ما بعد النقطة بالاسم الجديد موجود في الكود (حقل آخر، أو دالة تُستدعى استدعاءً موحَّداً): قد يتغير معناه
   const after = occurrences(text, name, tables).filter(({ from }) => inCodeAfterDot(text, from, tables));
   if (after.length || index.types.get(name)?.kind === "function") {
-    return { ok: false, reason: `الاسم «${name}» مستعمل بعد نقطة أو اسمٌ لدالة في هذا الملف؛ قد يتغير معنى الكود.` };
+    return { ok: false, reason: `The name "${name}" is used after a dot or names a function in this file; the meaning of the code could change.` };
   }
   let cached: Outline | null = null;
   const outline = () => (cached ??= buildOutline(text, tables));
@@ -661,7 +664,7 @@ function renameField(text: string, def: Definition, name: string, tables: Langua
     const r = resolveAt(text, from, tables, index, outline);
     if (r?.resolution.kind === "here" && r.resolution.def.from === def.from) changes.push({ from, to, insert: name });
     else if (!r && inCodeAfterDot(text, from, tables)) {
-      return { ok: false, reason: `لا يُعرف نوع ما قبل «.${def.name}» في السطر ${lineNumberAt(text, from)}؛ لم يُغيَّر شيء.` };
+      return { ok: false, reason: `The type before ".${def.name}" on line ${lineNumberAt(text, from)} is not known; nothing was changed.` };
     }
   }
   return { ok: true, changes };

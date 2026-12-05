@@ -24,12 +24,12 @@ export function documentSymbols(text: string, tables: LanguageTables, outline = 
   const signature = (list: { name: string; type: string | null }[]) =>
     list.map((p) => (p.type ? `${p.name} ${p.type}` : p.name)).join(", ");
   for (const f of outline.functions.values()) {
-    add(f.name, "function", `داله (${signature(f.params)})${f.returns ? " " + f.returns : ""}`);
+    add(f.name, "function", `func (${signature(f.params)})${f.returns ? " " + f.returns : ""}`);
   }
-  for (const s of outline.structs.values()) add(s.name, "class", `هيكل (${signature(s.fields)})`);
+  for (const s of outline.structs.values()) add(s.name, "class", `struct (${signature(s.fields)})`);
   const KIND: Record<string, [string, string]> = {
-    variable: ["variable", "متغير"], constant: ["constant", "ثابت"], parameter: ["variable", "معامل"],
-    loop: ["variable", "متغير حلقة"], global: ["variable", "متغير عام"],
+    variable: ["variable", "variable"], constant: ["constant", "constant"], parameter: ["variable", "parameter"],
+    loop: ["variable", "loop variable"], global: ["variable", "global variable"],
   };
   for (const v of outline.variables.values()) {
     const [type, label] = KIND[v.kind];
@@ -43,10 +43,10 @@ function languageCompletions(tables: LanguageTables): Completion[] {
   const out: Completion[] = [];
   for (const kw of info.keywords) {
     if (kw.word === "_") continue;
-    out.push({ label: kw.word, type: "keyword", detail: "كلمة مفتاحية", info: kw.description });
+    out.push({ label: kw.word, type: "keyword", detail: "keyword", info: kw.description });
   }
   for (const c of info.compound_keywords) {
-    out.push({ label: c.words, type: "keyword", detail: "كلمة مفتاحية", info: c.description });
+    out.push({ label: c.words, type: "keyword", detail: "keyword", info: c.description });
   }
   out.push(...typeCompletions(tables));
   for (const c of info.constants) out.push({ label: c.word, type: "constant", detail: c.type, info: c.description });
@@ -54,7 +54,7 @@ function languageCompletions(tables: LanguageTables): Completion[] {
     out.push({
       label: b.name,
       type: "function",
-      detail: b.returns ? `← ${b.returns}` : "أمر",
+      detail: b.returns ? `→ ${b.returns}` : "command",
       info: `${b.summary}\n${b.usage}`,
       apply: b.name + "(",
     });
@@ -66,85 +66,78 @@ function languageCompletions(tables: LanguageTables): Completion[] {
 function typeCompletions(tables: LanguageTables): Completion[] {
   return tables.info.types.map((t) => {
     const form = tables.typeForms.get(t.word);
-    return { label: t.word, type: "type", detail: form ?? "نوع", info: t.description || undefined };
+    return { label: t.word, type: "type", detail: form ?? "type", info: t.description || undefined };
   });
 }
 
 /**
  * القوالب: كل قالب يذكر كلمات اللغة التي يستعملها، ولا يُعرض إلا إن وصفها المجمّع الحالي كلها
  * (فلا يقترح المحرر صيغة لا يعرفها المجمّع). #{اسم} موضع يُتنقّل إليه بـ Tab، و \t مستوى إزاحة.
- * {INT} و{FLOAT} اسما نوعي العدد والكسر كما يصفهما المجمّع (عدد/كسر حتى 0.11، عدد64/كسر64 منذ 0.12: commonTypes)،
- * و{PARSE} تحويل نص إلى عدد: عدد("…") حتى 0.11، حلل("…", عدد64) منذ 0.12.
+ * {INT} و{FLOAT} اسما نوعي العدد والكسر كما يصفهما المجمّع (i64 وf64: commonTypes).
  */
 const SNIPPETS: { label: string; title: string; words: string[]; template: string }[] = [
-  { label: "هيكل", title: "تعريف هيكل بحقل", words: ["هيكل", "{INT}"], template: "هيكل #{الاسم}:\n\t#{حقل} #{{INT}}" },
+  { label: "struct", title: "A struct with a field", words: ["struct", "{INT}"], template: "struct #{Name}:\n\t#{field} #{{INT}}" },
   {
-    label: "داله", title: "تعريف دالة", words: ["داله", "{INT}", "فراغ"],
-    template: "داله #{الاسم}(#{معامل} #{{INT}}) #{فراغ}:\n\t#{}",
+    label: "func", title: "A function", words: ["func", "{INT}", "void"],
+    template: "func #{name}(#{param} #{{INT}}) #{void}:\n\t#{}",
   },
   {
-    label: "مؤشر", title: "مؤشر إلى خانة جديدة", words: ["مؤشر", "{INT}", "جديد"],
-    template: "#{م} مؤشر[#{{INT}}] = جديد(#{0})",
+    label: "pointer", title: "A pointer to a new slot", words: ["pointer", "{INT}", "new"],
+    template: "#{p} pointer[#{{INT}}] = new(#{0})",
   },
-  { label: "لكل", title: "حلقة على مدى", words: ["لكل", "في", "مدى"], template: "لكل #{ع} في مدى(#{10}):\n\t#{}" },
-  { label: "طالما", title: "حلقة شرطية", words: ["طالما"], template: "طالما #{الشرط}:\n\t#{}" },
+  { label: "for", title: "A loop over a range", words: ["for", "in", "range"], template: "for #{i} in range(#{10}):\n\t#{}" },
+  { label: "while", title: "A conditional loop", words: ["while"], template: "while #{condition}:\n\t#{}" },
   {
-    label: "حالات", title: "مطابقة قيمة", words: ["حالات", "حاله", "_"],
-    template: "حالات #{القيمة}:\n\tحاله #{1}:\n\t\t#{}\n\tحاله _:\n\t\t#{}",
-  },
-  {
-    label: "خارجي", title: "تصريح دالة من مكتبة C", words: ["خارجي", "داله", "{FLOAT}", "باسم"],
-    template: 'خارجي "#{m}" داله #{الاسم}(#{س} #{{FLOAT}}) #{{FLOAT}} باسم "#{sqrt}"',
-  },
-  { label: "اذا", title: "شرط مع فرع بديل", words: ["اذا", "غير ذلك"], template: "اذا #{الشرط}:\n\t#{}\nغير ذلك:\n\t#{}" },
-  // منذ 0.7.0 (الكتاب المرجعي في مستودع المجمّع: docs/handbook/language/08 و09 و12 و13). لا يظهر أيٌّ منها إلا إن
-  // وصف المجمّع الحالي كلماته كلها.
-  {
-    label: "تعداد", title: "تعريف تعداد: عضو في كل سطر، والقيمة الاسم.العضو", words: ["تعداد"],
-    template: "تعداد #{لون}:\n\t#{احمر}\n\t#{اخضر}",
-  },
-  { label: "اخطاء", title: "أخطاء البرنامج فوق المجموعة القياسية", words: ["اخطاء"], template: "اخطاء:\n\t#{غير_صالح}" },
-  {
-    label: "داله !", title: "دالة قد تفشل: ! قبل نوع الإرجاع، و ارجع خطأ.اسم عند الفشل",
-    words: ["داله", "اذا", "ارجع", "خطأ", "{INT}"],
-    template: "داله #{نصف}(#{ن} #{{INT}}) !#{{INT}}:\n\tاذا #{ن < 0}:\n\t\tارجع خطأ.#{خارج_المدى}\n\tارجع #{ن / 2}",
+    label: "match", title: "Match a value", words: ["match", "case", "_"],
+    template: "match #{value}:\n\tcase #{1}:\n\t\t#{}\n\tcase _:\n\t\t#{}",
   },
   {
-    label: "والا", title: "معالجة خطأ تعبير !ن: كل خطأ بطريقته، وآخر سطر في كل فرع هو القيمة البديلة",
-    words: ["والا", "حالات", "حاله", "_", "خطأ", "{PARSE}"],
+    label: "extern", title: "Declare a function from a C library", words: ["extern", "func", "{FLOAT}", "as"],
+    template: 'extern "#{m}" func #{c_sqrt}(#{x} #{{FLOAT}}) #{{FLOAT}} as "#{sqrt}"',
+  },
+  { label: "if", title: "A condition with an else branch", words: ["if", "else"], template: "if #{condition}:\n\t#{}\nelse:\n\t#{}" },
+  {
+    label: "enum", title: "An enum: one member per line, used as Name.member", words: ["enum"],
+    template: "enum #{Color}:\n\t#{red}\n\t#{green}",
+  },
+  { label: "errors", title: "The program's errors, beyond the standard set", words: ["errors"], template: "errors:\n\t#{Invalid}" },
+  {
+    label: "func !", title: "A function that can fail: ! before the return type, and return error.Name on failure",
+    words: ["func", "if", "return", "error", "{INT}"],
+    template: "func #{half}(#{n} #{{INT}}) !#{{INT}}:\n\tif #{n < 0}:\n\t\treturn error.#{OutOfRange}\n\treturn #{n / 2}",
+  },
+  {
+    label: "iferr", title: "Handle the error of a !T expression: each error its own way; the last line of each branch is the fallback value",
+    words: ["iferr", "match", "case", "_", "error", "parse", "{INT}"],
     template:
-      '#{ناتج} = #{{PARSE}} والا خ:\n\tحالات خ:\n\t\tحاله خطأ.#{صيغة_خاطئة}:\n\t\t\t#{0}\n\t\tحاله _:\n\t\t\t#{-1}',
+      '#{result} = parse(#{"42"}, #{{INT}}) iferr e:\n\tmatch e:\n\t\tcase error.#{InvalidFormat}:\n\t\t\t#{0}\n\t\tcase _:\n\t\t\t#{-1}',
   },
   {
-    label: "خطر", title: "منطقة الطبقة المنخفضة: ذاكرة خام بلا فحص حدود (يمنعها --no-unsafe)",
-    words: ["خطر", "احجز_خام", "حرر", "عدد32"],
-    template: "خطر:\n\t#{م} = احجز_خام(#{عدد32}, #{4})\n\t#{م}[0] = #{1}\n\tحرر(#{م})",
-  },
-  // منذ 0.8.0 (builtins.md في الكتاب المرجعي): ترتيب قائمة بمقارن
-  {
-    label: "رتب_ب", title: "ترتيب قائمة في مكانها بمقارن: قبل(ا, ب) صواب إن كان ا قبل ب",
-    words: ["داله", "منطقي", "ارجع", "رتب_ب", "{INT}", "قائمة"],
-    template: "داله #{قبل}(#{ا} #{{INT}}, #{ب} #{{INT}}) منطقي:\n\tارجع #{ا < ب}\n#{ارقام} قائمة[#{{INT}}] = [#{3, 1, 2}]\nرتب_ب(#{ارقام}, #{قبل})",
+    label: "danger", title: "A low-level block: raw memory with no bounds checks (refused by --no-unsafe)",
+    words: ["danger", "alloc_raw", "free", "i32"],
+    template: "danger:\n\t#{p} = alloc_raw(#{i32}, #{4})\n\t#{p}[0] = #{1}\n\tfree(#{p})",
   },
   {
-    label: "ساحة", title: "مخصص ساحة يُعاد كله عند الخروج من الكتلة (خاتمه)",
-    words: ["ساحة", "الافتراضي", "خاتمه", "اعد"],
-    template: "#{ساحه} = ساحة(الافتراضي)\nخاتمه اعد(#{ساحه})",
+    label: "sort_by", title: "Sort a list in place with a comparator: before(a, b) is true when a comes before b",
+    words: ["func", "bool", "return", "sort_by", "{INT}", "list"],
+    template: "func #{before}(#{a} #{{INT}}, #{b} #{{INT}}) bool:\n\treturn #{a < b}\n#{numbers} list[#{{INT}}] = [#{3, 1, 2}]\nsort_by(#{numbers}, #{before})",
+  },
+  {
+    label: "arena", title: "An arena allocator, reset all at once when the block ends (closure)",
+    words: ["arena", "default", "closure", "reset"],
+    template: "#{scratch} = arena(default)\nclosure reset(#{scratch})",
   },
 ];
 
-/** القوالب بأسماء هذا المجمّع: {INT} {FLOAT} {PARSE} محلولة، وما لا يُعرف له اسم يُسقط القالب. */
+/** القوالب بأسماء هذا المجمّع: {INT} {FLOAT} محلولة، وما لا يُعرف له اسم يُسقط القالب. */
 export function resolvedSnippets(tables: LanguageTables): { label: string; title: string; words: string[]; template: string }[] {
   const { int, float } = commonTypes(tables);
-  // تحويل نص إلى عدد: الدالة «عدد» حتى 0.11، و«حلل(النص, النوع)» منذ 0.12
-  const parse = tables.builtins.has("عدد") && int === "عدد" ? { word: "عدد", text: 'عدد("٤٢")' }
-    : tables.builtins.has("حلل") && int ? { word: "حلل", text: `حلل("٤٢", ${int})` } : null;
-  const names: Record<string, string | null> = { "{INT}": int, "{FLOAT}": float, "{PARSE}": parse?.word ?? null };
+  const names: Record<string, string | null> = { "{INT}": int, "{FLOAT}": float };
   const out = [];
   for (const s of SNIPPETS) {
     const words = s.words.map((w) => (w in names ? names[w] : w));
     if (words.some((w) => w === null)) continue;
-    const template = s.template.split("{INT}").join(int ?? "").split("{FLOAT}").join(float ?? "").split("{PARSE}").join(parse?.text ?? "");
+    const template = s.template.split("{INT}").join(int ?? "").split("{FLOAT}").join(float ?? "");
     out.push({ ...s, words: words as string[], template });
   }
   return out;
@@ -156,7 +149,7 @@ export function snippetCompletions(tables: LanguageTables): Completion[] {
     tables.compounds.some((c) => c.words === w);
   return resolvedSnippets(tables).filter((s) => s.words.every(known)).map((s) =>
     snippetCompletion(s.template, {
-      label: s.label, type: "text", detail: "قالب", boost: -1,
+      label: s.label, type: "text", detail: "template", boost: -1,
       info: `${s.title}\n${s.template.replace(/#\{([^}]*)\}/g, "$1").replace(/\t/g, "    ")}`,
     }),
   );
@@ -198,19 +191,19 @@ const docText = (summary: string, doc: string[], fallback: string) => [summary, 
 
 /** أعضاء الوحدة كاقتراحات؛ onlyTypes في موضع النوع (وحدة.هيكل). */
 export function moduleMembers(info: ModuleInfo, onlyTypes: boolean): Completion[] {
-  const from = `من الوحدة ${info.module}`;
+  const from = `from the module ${info.module}`;
   const structs: Completion[] = info.structs.map((s) => ({
     label: s.name, type: "class",
-    detail: `هيكل (${s.fields.map((f) => (f.type ? `${f.name} ${f.type}` : f.name)).join(", ")})`,
+    detail: `struct (${s.fields.map((f) => (f.type ? `${f.name} ${f.type}` : f.name)).join(", ")})`,
     info: docText(s.summary, s.doc, from),
   }));
   if (onlyTypes) return structs;
   const functions: Completion[] = info.functions.map((f) => ({
-    label: f.name, type: "function", detail: f.returns ? `← ${f.returns}` : "داله",
+    label: f.name, type: "function", detail: f.returns ? `→ ${f.returns}` : "func",
     info: docText(f.summary, f.doc, from) + `\n${f.usage}`, apply: f.name + "(",
   }));
   const constants: Completion[] = info.constants.map((c) => ({
-    label: c.name, type: "constant", detail: c.type ? `ثابت ${c.type}` : "ثابت", info: docText(c.summary, c.doc, from),
+    label: c.name, type: "constant", detail: c.type ? `constant ${c.type}` : "constant", info: docText(c.summary, c.doc, from),
   }));
   return [...functions, ...structs, ...constants];
 }
@@ -333,7 +326,7 @@ export function completionSource(tables: LanguageTables, services?: ModuleServic
 
     if (place === "import") {
       const candidates = services ? await services.availableModules().catch(() => []) : [];
-      const ORIGIN: Record<string, string> = { standard: "المكتبة القياسية", local: "بجوار الملف", project: "مكتبات/", path: "MEEM_PATH" };
+      const ORIGIN: Record<string, string> = { standard: "standard library", local: "next to the file", project: "libraries/", path: "MEEM_PATH" };
       const options: Completion[] = candidates.filter((c) => !c.shadowed).map((c) => ({
         label: c.name, type: "namespace", detail: ORIGIN[c.origin] ?? c.origin, info: c.path,
         boost: c.origin === "standard" ? 2 : c.origin === "project" ? 1 : 0,
@@ -361,8 +354,8 @@ export function completionSource(tables: LanguageTables, services?: ModuleServic
       if (enumDef) {
         const options = enumDef.members.map((m): Completion => ({
           label: m.name, type: "enum", boost: 2,
-          detail: m.fields.length ? `(${m.fields.map((f) => `${f.name} ${f.type ?? ""}`.trim()).join(", ")})` : "عضو",
-          info: `عضو في التعداد ${enumDef.name}`,
+          detail: m.fields.length ? `(${m.fields.map((f) => `${f.name} ${f.type ?? ""}`.trim()).join(", ")})` : "member",
+          info: `member of the enum ${enumDef.name}`,
         }));
         return options.length ? { from: before.from, options, validFor } : null;
       }
@@ -370,14 +363,14 @@ export function completionSource(tables: LanguageTables, services?: ModuleServic
       // حقول صف (0.14):  ن = قسم(7, 2)  ثم  ن.خارج
       const tuple = tupleFields(type, tables);
       if (tuple.length) {
-        const options = tuple.map((f): Completion => ({ label: f.name, type: "property", detail: f.type ?? "حقل", info: "حقل في الصف", boost: 2 }));
+        const options = tuple.map((f): Completion => ({ label: f.name, type: "property", detail: f.type ?? "field", info: "field of the tuple", boost: 2 }));
         return { from: before.from, options, validFor };
       }
       const struct = structOf(type, outline);
       const options: Completion[] = [];
       if (struct) {
         for (const f of struct.fields) {
-          options.push({ label: f.name, type: "property", detail: f.type ?? "حقل", info: `حقل في الهيكل ${struct.name}`, boost: 2 });
+          options.push({ label: f.name, type: "property", detail: f.type ?? "field", info: `field of the struct ${struct.name}`, boost: 2 });
         }
       } else {
         // تعذّر استنباط النوع: حقول كل هياكل الملف
@@ -386,7 +379,7 @@ export function completionSource(tables: LanguageTables, services?: ModuleServic
           for (const f of s.fields) {
             if (seen.has(f.name)) continue;
             seen.add(f.name);
-            options.push({ label: f.name, type: "property", detail: `${f.type ?? "حقل"} · ${s.name}` });
+            options.push({ label: f.name, type: "property", detail: `${f.type ?? "field"} · ${s.name}` });
           }
         }
       }
@@ -394,18 +387,18 @@ export function completionSource(tables: LanguageTables, services?: ModuleServic
     }
 
     // الوحدات المستوردة بأسمائها، وأعضاؤها العلنية (متاحة مباشرة بعد الاستيراد ما لم يحجبها الملف)
-    const moduleNames: Completion[] = [...modules.keys()].map((m) => ({ label: m, type: "namespace", detail: "وحدة مستوردة", boost: 1 }));
+    const moduleNames: Completion[] = [...modules.keys()].map((m) => ({ label: m, type: "namespace", detail: "imported module", boost: 1 }));
 
     if (place === "type") {
       const structs: Completion[] = [...local.structs.values()].map((s) => ({
-        label: s.name, type: "class", detail: "هيكل", boost: 1,
+        label: s.name, type: "class", detail: "struct", boost: 1,
       }));
       const taken = new Set(structs.map((s) => s.label));
       const imported = [...modules.values()].flatMap((m) => moduleMembers(m, true)).filter((o) => !taken.has(o.label) && taken.add(o.label));
       // في توقيع «خارجي»: أنواع تواقيع الدوال الخارجية أيضاً (بعضها لا يُكتب إلا هناك)
       const known = new Set(types.map((t) => t.label));
       const externTypes: Completion[] = externRest(lineBefore, tables) === null ? [] :
-        [...tables.externTypes].filter(([w]) => !known.has(w)).map(([w, c]) => ({ label: w, type: "type", detail: `نوع C: ${c}` }));
+        [...tables.externTypes].filter(([w]) => !known.has(w)).map(([w, c]) => ({ label: w, type: "type", detail: `C type: ${c}` }));
       return { from: before.from, options: [...structs, ...imported, ...moduleNames, ...types, ...externTypes], validFor };
     }
 
@@ -439,7 +432,6 @@ function countOccurrences(text: string, word: string): number {
 function tooltipDom(title: string, lines: string[]): HTMLElement {
   const dom = document.createElement("div");
   dom.className = "lang-tooltip";
-  dom.dir = "rtl";
   const head = document.createElement("div");
   head.className = "lang-tooltip-title";
   head.textContent = title;
@@ -454,8 +446,8 @@ function tooltipDom(title: string, lines: string[]): HTMLElement {
 
 function builtinLines(b: BuiltinInfo): string[] {
   const lines = [b.summary];
-  if (b.returns) lines.push(`يُرجع: ${b.returns}`);
-  if (b.aliases.length) lines.push(`يُكتب أيضاً: ${b.aliases.join("، ")}`);
+  if (b.returns) lines.push(`returns: ${b.returns}`);
+  if (b.aliases.length) lines.push(`also written: ${b.aliases.join(", ")}`);
   return lines;
 }
 
@@ -504,7 +496,7 @@ export function assistance(tables: LanguageTables): Extension {
     if (builtin) dom = tooltipDom(builtin.usage, builtinLines(builtin));
     else if (tables.constants.has(text)) dom = tooltipDom(text, [tables.constants.get(text)!]);
     else if (kw) dom = tooltipDom(text, [kw.description]);
-    else if (tables.types.has(text)) dom = tooltipDom(`النوع ${text}`, [tables.types.get(text)!]);
+    else if (tables.types.has(text)) dom = tooltipDom(`the type ${text}`, [tables.types.get(text)!]);
     if (!dom) return null;
     const content = dom;
     return { pos: line.from + from, end: line.from + to, above: true, create: () => ({ dom: content }) };

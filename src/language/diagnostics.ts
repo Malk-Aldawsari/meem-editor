@@ -80,14 +80,14 @@ export function toEditorDiagnostics(doc: Text, items: CompilerDiagnostic[]): Dia
       to = Math.min(Math.max(to, Math.min(from + 1, l.to)), l.to);
       if (startUnits >= l.text.length) to = from;      // موضع بعد نهاية السطر (مثل ':' ناقصة)
     }
-    const label = d.severity === "warning" ? "تحذير" : d.severity === "error" ? "خطأ" : "ملاحظة";
-    // الوسم كما يكتبه المجمّع في تشخيصه النصي: [خطأ دلالي E0138]
-    const lines = [`[${label} ${d.phase_label}${d.id ? ` ${d.id}` : ""}] ${d.message}`];
-    for (const note of d.notes ?? []) lines.push(`ملاحظة: ${note}`);
-    if (d.hint) lines.push(`تلميح: ${d.hint}`);
+    const label = d.severity === "warning" ? "warning" : d.severity === "error" ? "error" : "note";
+    // الوسم كما يكتبه المجمّع في تشخيصه النصي (منذ 0.18): [semantic error E0138]
+    const lines = [`[${d.phase_label ? `${d.phase_label} ` : ""}${label}${d.id ? ` ${d.id}` : ""}] ${d.message}`];
+    for (const note of d.notes ?? []) lines.push(`note: ${note}`);
+    if (d.hint) lines.push(`hint: ${d.hint}`);
     // شدة لا يعرفها المحرر (من مجمّع أحدث) تُعرض ملاحظة لا خطأ
     const severity = d.severity === "error" || d.severity === "warning" ? d.severity : "info";
-    return { from, to, severity, message: lines.join("\n"), source: "المجمّع" };
+    return { from, to, severity, message: lines.join("\n"), source: "meem" };
   });
 }
 
@@ -107,9 +107,10 @@ export interface OutputLocation {
  */
 export function findLocations(text: string, extension: string, loose: boolean): OutputLocation[] {
   const ext = extension.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const file = `[^\\s،,:«»"'()\\[\\]]+${ext}`;
+  const file = `[^\\s,:"'()\\[\\]]+${ext}`;
+  // منذ 0.18:  app.me:4:6   app.me, line 3   line 4:6
   const pattern = new RegExp(
-    `(${file}):(\\d+):(\\d+)|(${file})[،,] سطر (\\d+)|سطر (\\d+)(?::(\\d+))?`, "g");
+    `(${file}):(\\d+):(\\d+)|(${file}), line (\\d+)|\\bline (\\d+)(?::(\\d+))?`, "g");
   const out: OutputLocation[] = [];
   for (const m of text.matchAll(pattern)) {
     const base = { index: m.index ?? 0, length: m[0].length };
