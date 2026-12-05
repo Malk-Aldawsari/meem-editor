@@ -108,86 +108,88 @@ async function dropOn(to: string | null) {
 const BASE = "مستكشف";
 
 export const explorerTests: Test[] = [
-  ["مستكشف 1: شجرة مشروع متعدد الملفات، فتح وطي بالسهم، إزاحة وخطوط إرشاد، وحفظ الحالة", async () => {
+  ["مستكشف 1: شجرة مشروع multi الملفات، فتح وطي بالسهم، إزاحة وخطوط إرشاد، وحفظ الحالة", async () => {
     await closeAllTabs();
     q("tree-collapse")!.click();
     await sleep(200);
     const top = ex().rows();
     check(top.every((r) => r.depth === 0), "بقيت مجلدات مفتوحة بعد «طيّ الكل»");
     check(top.findIndex((r) => !r.dir) > top.map((r) => r.dir).lastIndexOf(true), "المجلدات ليست قبل الملفات");
-    await clickRow("متعدد");
-    await waitFor("محتويات المجلد", () => paths().includes("متعدد/1_رئيسي.م"));
-    await clickRow("متعدد/ادوات");
-    await waitFor("المجلد الفرعي", () => paths().includes("متعدد/ادوات/هندسة.م"));
-    const dirRow = row("متعدد")!;
-    const child = await reveal("متعدد/ادوات/هندسة.م");
+    await clickRow("multi");
+    await waitFor("محتويات المجلد", () => paths().includes("multi/1_main.me"));
+    await clickRow("multi/tools");
+    await waitFor("المجلد الفرعي", () => paths().includes("multi/tools/geometry.me"));
+    const dirRow = row("multi")!;
+    const child = await reveal("multi/tools/geometry.me");
     check(dirRow.getAttribute("aria-expanded") === "true", "aria-expanded");
-    // واجهة يمين-يسار: الإزاحة من اليمين، والابن أبعد عن الحافة اليمنى من أبيه
-    const edge = tree().getBoundingClientRect().right;
-    const iconRight = (el: HTMLElement) => edge - el.querySelector(".tree-icon")!.getBoundingClientRect().right;
-    check(iconRight(child) > iconRight(row("متعدد/ادوات")!) + 8 && iconRight(row("متعدد/ادوات")!) > iconRight(row("متعدد")!) + 8, "الإزاحة الهرمية ليست من اليمين");
+    // واجهة يسار-يمين: الإزاحة من اليسار، والابن أبعد عن الحافة اليسرى من أبيه
+    const edge = tree().getBoundingClientRect().left;
+    const iconLeft = (el: HTMLElement) => el.querySelector(".tree-icon")!.getBoundingClientRect().left - edge;
+    check(iconLeft(child) > iconLeft(row("multi/tools")!) + 8 && iconLeft(row("multi/tools")!) > iconLeft(row("multi")!) + 8, "الإزاحة الهرمية ليست من اليسار");
     check(child.querySelectorAll(".tree-guide").length === 2, "خطوط الإرشاد");
     const guide = child.querySelector(".tree-guide")!.getBoundingClientRect();
-    check(guide.left > child.querySelector(".tree-icon")!.getBoundingClientRect().right, "خط الإرشاد ليس يمين الأيقونة");
-    // السهم: المطوي يشير يساراً (اتجاه القراءة)، والمفتوح للأسفل
+    check(guide.right < child.querySelector(".tree-icon")!.getBoundingClientRect().left, "خط الإرشاد ليس يسار الأيقونة");
+    // ملف ميم بشعار اللغة
+    check(child.querySelector('.tree-icon[data-icon="meem"]')?.tagName === "IMG", "أيقونة ملف .me ليست شعار اللغة");
+    // السهم: المطوي يشير يميناً (اتجاه القراءة)، والمفتوح للأسفل
     const arrow = (path: string) => getComputedStyle(row(path)!.querySelector(".tree-chevron svg")!).transform;
     const collapsed = ex().rows().find((r) => r.dir && !r.expanded);
     if (collapsed) {
       await reveal(collapsed.path);
-      check(arrow(collapsed.path) === "matrix(-1, 0, 0, 1, 0, 0)", `سهم المطوي: ${arrow(collapsed.path)}`);
+      check(arrow(collapsed.path) === "none", `سهم المطوي: ${arrow(collapsed.path)}`);
     }
-    check(/^matrix\([^,]+, 1, -1, /.test(arrow("متعدد")), `سهم المفتوح: ${arrow("متعدد")}`);
-    await reveal("متعدد/ادوات/هندسة.م");
+    check(/^matrix\([^,]+, 1, -1, /.test(arrow("multi")), `سهم المفتوح: ${arrow("multi")}`);
+    await reveal("multi/tools/geometry.me");
     await shot("x1-tree");
     // الحالة تُحفظ للمشروع
     await waitFor("حفظ المجلدات المفتوحة", () => {
       const saved = hooks().settings()?.projects?.[project()]?.expanded ?? [];
-      return saved.includes("متعدد") && saved.includes("متعدد/ادوات");
+      return saved.includes("multi") && saved.includes("multi/tools");
     }, 4000);
     // طيّ الأب يخفي ما تحته، وفتحه يعيد المجلد الفرعي مفتوحاً كما كان
-    await clickRow("متعدد");
-    check(!paths().some((p) => p.startsWith("متعدد/")), "الطي لم يُخفِ المحتويات");
+    await clickRow("multi");
+    check(!paths().some((p) => p.startsWith("multi/")), "الطي لم يُخفِ المحتويات");
     await shot("x1b-collapsed");
-    await clickRow("متعدد");
-    await waitFor("إعادة الفتح", () => paths().includes("متعدد/ادوات/هندسة.م"));
+    await clickRow("multi");
+    await waitFor("إعادة الفتح", () => paths().includes("multi/tools/geometry.me"));
     return `${ex().rows().length} صفاً`;
   }],
 
   ["مستكشف 2: نقرة تعاين (تبويب مائل يُستبدل)، نقر مزدوج يثبّت، والتعديل يثبّت", async () => {
     await closeAllTabs();
-    await clickRow("ا.م");
-    await waitFor("معاينة ا", () => headerText().includes("ا.م") && tabClass("ا.م").includes("preview"));
-    await clickRow("ب.م");
-    await waitFor("معاينة ب تحل محل ا", () => tabClass("ب.م").includes("preview") && !q("tab-ا.م"));
-    check(hooks().tabs().tabs.length === 1 && !hooks().docs()["ا.م"], "تبويب المعاينة السابق لم يُغلق");
-    check(getComputedStyle(q("tab-ب.م")!.querySelector(".editor-tab-name")!).fontStyle === "italic", "اسم تبويب المعاينة ليس مائلاً");
-    mouse(row("ب.م")!, "dblclick");
-    await waitFor("التثبيت بالنقر المزدوج", () => q("tab-ب.م") && !tabClass("ب.م").includes("preview"));
-    await clickRow("تحذير.م");
-    await waitFor("معاينة بجانب المثبّت", () => tabClass("تحذير.م").includes("preview") && hooks().tabs().tabs.length === 2);
+    await clickRow("a.me");
+    await waitFor("معاينة ا", () => headerText().includes("a.me") && tabClass("a.me").includes("preview"));
+    await clickRow("b.me");
+    await waitFor("معاينة ب تحل محل ا", () => tabClass("b.me").includes("preview") && !q("tab-a.me"));
+    check(hooks().tabs().tabs.length === 1 && !hooks().docs()["a.me"], "تبويب المعاينة السابق لم يُغلق");
+    check(getComputedStyle(q("tab-b.me")!.querySelector(".editor-tab-name")!).fontStyle === "italic", "اسم تبويب المعاينة ليس مائلاً");
+    mouse(row("b.me")!, "dblclick");
+    await waitFor("التثبيت بالنقر المزدوج", () => q("tab-b.me") && !tabClass("b.me").includes("preview"));
+    await clickRow("warning.me");
+    await waitFor("معاينة بجانب المثبّت", () => tabClass("warning.me").includes("preview") && hooks().tabs().tabs.length === 2);
     await shot("x2a-preview-tab");
-    await clickRow("عربي.م");
-    await waitFor("استبدال المعاينة", () => tabClass("عربي.م").includes("preview") && !q("tab-تحذير.م") && hooks().tabs().tabs.join() === "ب.م,عربي.م");
+    await clickRow("arabic.me");
+    await waitFor("replace almaayna", () => tabClass("arabic.me").includes("preview") && !q("tab-warning.me") && hooks().tabs().tabs.join() === "b.me,arabic.me");
     // النقر المزدوج على التبويب يثبّته
-    mouse(q("tab-عربي.م")!, "dblclick");
-    await waitFor("تثبيت من التبويب", () => !tabClass("عربي.م").includes("preview"));
+    mouse(q("tab-arabic.me")!, "dblclick");
+    await waitFor("تثبيت من التبويب", () => !tabClass("arabic.me").includes("preview"));
     // التعديل في تبويب معاينة يثبّته
-    await clickRow("تحذير.م");
-    await waitFor("معاينة تحذير", () => tabClass("تحذير.م").includes("preview") && headerText().includes("تحذير.م"));
+    await clickRow("warning.me");
+    await waitFor("معاينة تحذير", () => tabClass("warning.me").includes("preview") && headerText().includes("warning.me"));
     const original = editorText();
-    await setText(original + "# تعديل\n");
-    await waitFor("التعديل يثبّت", () => !tabClass("تحذير.م").includes("preview") && tabClass("تحذير.م").includes("dirty"));
-    await clickRow("ا.م");
-    await waitFor("معاينة جديدة والمعدَّل باقٍ", () => tabClass("ا.م").includes("preview") && q("tab-تحذير.م") && hooks().tabs().tabs.length === 4);
+    await setText(original + "// تعديل\n");
+    await waitFor("التعديل يثبّت", () => !tabClass("warning.me").includes("preview") && tabClass("warning.me").includes("dirty"));
+    await clickRow("a.me");
+    await waitFor("معاينة جديدة والمعدَّل باقٍ", () => tabClass("a.me").includes("preview") && q("tab-warning.me") && hooks().tabs().tabs.length === 4);
     await shot("x2b-pinned-and-preview");
     // إغلاق تبويب فيه تعديلات يسأل
-    q("tab-close-تحذير.م")!.click();
+    q("tab-close-warning.me")!.click();
     await waitFor("سؤال الإغلاق", () => q("close-tab-modal"));
     q("close-tab-cancel")!.click();
     await sleep(100);
-    check(q("tab-تحذير.م"), "الإلغاء أغلق التبويب");
-    q("tab-تحذير.م")!.click();
-    await waitFor("عرض تحذير", () => headerText().includes("تحذير.م"));
+    check(q("tab-warning.me"), "الإلغاء أغلق التبويب");
+    q("tab-warning.me")!.click();
+    await waitFor("عرض تحذير", () => headerText().includes("warning.me"));
     await setText(original);
     await closeAllTabs();
   }],
@@ -207,48 +209,48 @@ export const explorerTests: Test[] = [
     q("tree-new-file")!.click();
     await waitFor("صف الملف الجديد داخل المجلد", () => q("tree-draft"));
     check(q("tree-draft")!.querySelectorAll(".tree-guide").length === 1, "صف الملف الجديد ليس داخل المجلد");
-    await typeName("سيء/اسم.م", false);
-    check(q("tree-input-error")!.textContent!.includes("غير مسموح"), "لا رسالة للرمز الممنوع");
+    await typeName("سيء/اسم.me", false);
+    check(q("tree-input-error")!.textContent!.includes("not allowed"), "لا رسالة للرمز الممنوع");
     await shot("x3a-invalid-name");
-    await typeName("جديد.م");
-    await waitFor("فتح الملف الجديد", () => headerText().includes(`${BASE}/جديد.م`) && hooks().view());
-    check((await disk(`${BASE}/جديد.م`)) === "" && !tabClass(`${BASE}/جديد.م`).includes("preview"), "الملف الجديد ليس على القرص أو فُتح معاينةً");
+    await typeName("جديد.me");
+    await waitFor("فتح الملف الجديد", () => headerText().includes(`${BASE}/جديد.me`) && hooks().view());
+    check((await disk(`${BASE}/جديد.me`)) === "" && !tabClass(`${BASE}/جديد.me`).includes("preview"), "الملف الجديد ليس على القرص أو فُتح معاينةً");
     // اسم موجود يُمنع
     await reveal(BASE);
     q("tree-new-file")!.click();
-    await typeName("جديد.م", false);
-    check(q("tree-input-error")!.textContent!.includes("يوجد عنصر"), "لم يُمنع الاسم الموجود");
+    await typeName("جديد.me", false);
+    check(q("tree-input-error")!.textContent!.includes("already has an item"), "لم يُمنع الاسم الموجود");
     q("tree-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     await waitFor("إلغاء", () => !q("tree-draft"));
     // إعادة تسمية بـ F2 وفي المحرر تعديل غير محفوظ: التبويب يتبع، والتعديل وسجل التراجع باقيان
-    await setText('اطبع("قبل التسمية")\n');
-    await reveal(`${BASE}/جديد.م`);
+    await setText('print("قبل التسمية")\n');
+    await reveal(`${BASE}/جديد.me`);
     await treeKey("F2");
     const input = (await waitFor("حقل إعادة التسمية", () => q("tree-input"))) as HTMLInputElement;
-    check(input.value === "جديد.م" && input.selectionStart === 0 && input.selectionEnd === 4, `التحديد المسبق: ${input.value} ${input.selectionStart}-${input.selectionEnd}`);
-    await typeName("مُعاد تسميته.م");
-    const renamed = `${BASE}/مُعاد تسميته.م`;
-    await waitFor("التبويب يتبع الاسم الجديد", () => q(`tab-${renamed}`) && !q(`tab-${BASE}/جديد.م`) && headerText().includes(renamed));
-    check(editorText() === 'اطبع("قبل التسمية")\n' && tabClass(renamed).includes("dirty"), "ضاع التعديل غير المحفوظ عند إعادة التسمية");
-    check((await listed(BASE))!.join() === "مُعاد تسميته.م" && (await disk(renamed)) === "", "القرص بعد إعادة التسمية");
+    check(input.value === "جديد.me" && input.selectionStart === 0 && input.selectionEnd === 4, `التحديد المسبق: ${input.value} ${input.selectionStart}-${input.selectionEnd}`);
+    await typeName("مُعاد تسميته.me");
+    const renamed = `${BASE}/مُعاد تسميته.me`;
+    await waitFor("التبويب يتبع الاسم الجديد", () => q(`tab-${renamed}`) && !q(`tab-${BASE}/جديد.me`) && headerText().includes(renamed));
+    check(editorText() === 'print("قبل التسمية")\n' && tabClass(renamed).includes("dirty"), "ضاع التعديل غير المحفوظ عند إعادة التسمية");
+    check((await listed(BASE))!.join() === "مُعاد تسميته.me" && (await disk(renamed)) === "", "القرص بعد إعادة التسمية");
     undo(hooks().view()!);
     await sleep(120);
     check(editorText() === "", "سجل التراجع لم يتبع الملف");
-    await setText('اطبع("بعد التسمية")\n');
+    await setText('print("بعد التسمية")\n');
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
     await waitFor("الحفظ بالاسم الجديد", () => !tabClass(renamed).includes("dirty"));
-    check((await disk(renamed)).includes("بعد التسمية") && !(await listed(BASE))!.includes("جديد.م"), "الحفظ لم يذهب للاسم الجديد");
+    check((await disk(renamed)).includes("بعد التسمية") && !(await listed(BASE))!.includes("جديد.me"), "الحفظ لم يذهب للاسم الجديد");
     await shot("x3b-renamed");
     // الحذف بمفتاح Delete: تأكيد، ثم إلى السلة ويُغلق التبويب
-    await setText('اطبع("تعديل قبل الحذف")\n');
+    await setText('print("تعديل قبل الحذف")\n');
     await reveal(renamed);
     await treeKey("Delete");
     await waitFor("تأكيد الحذف", () => q("delete-modal"));
-    check(q("delete-dirty")!.textContent!.includes("مُعاد تسميته.م"), "لا إنذار بالتعديلات غير المحفوظة");
+    check(q("delete-dirty")!.textContent!.includes("مُعاد تسميته.me"), "لا إنذار بالتعديلات غير المحفوظة");
     await shot("x3c-delete-confirm");
     q("delete-cancel")!.click();
     await sleep(120);
-    check((await listed(BASE))!.includes("مُعاد تسميته.م") && q(`tab-${renamed}`), "الإلغاء حذف");
+    check((await listed(BASE))!.includes("مُعاد تسميته.me") && q(`tab-${renamed}`), "الإلغاء حذف");
     await treeKey("Delete");
     (await waitFor("زر الحذف", () => q("delete-confirm"))).click();
     await waitFor("الحذف", () => !q("delete-modal") && !row(renamed) && !q(`tab-${renamed}`));
@@ -257,23 +259,23 @@ export const explorerTests: Test[] = [
 
   ["مستكشف 4: النقل بالسحب والإفلات داخل المشروع، والتبويب المفتوح يتبع مساره", async () => {
     await invoke("tree_create", { path: `${BASE}/هدف`, dir: true });
-    await invoke("tree_create", { path: `${BASE}/منقول.م`, dir: false });
+    await invoke("tree_create", { path: `${BASE}/منقول.me`, dir: false });
     // لا تحديث يدوي: المراقبة تُظهر ما أُنشئ من خارج الشجرة
     await reveal(BASE);
-    await waitFor("ظهور العناصر بالمراقبة", () => row(`${BASE}/هدف`) && row(`${BASE}/منقول.م`), 5000);
-    mouse(row(`${BASE}/منقول.م`)!, "dblclick");
-    await waitFor("فتح منقول", () => headerText().includes("منقول.م") && hooks().view());
-    await setText('اطبع("منقول")\n');
-    await dragRow(`${BASE}/منقول.م`, `${BASE}/هدف`, false);
+    await waitFor("ظهور العناصر بالمراقبة", () => row(`${BASE}/هدف`) && row(`${BASE}/منقول.me`), 5000);
+    mouse(row(`${BASE}/منقول.me`)!, "dblclick");
+    await waitFor("فتح منقول", () => headerText().includes("منقول.me") && hooks().view());
+    await setText('print("منقول")\n');
+    await dragRow(`${BASE}/منقول.me`, `${BASE}/هدف`, false);
     const badge = await waitFor("شارة السحب", () => q("tree-drag"));
     check(!badge.className.includes("bad") && row(`${BASE}/هدف`)!.className.includes("drop"), "المجلد الهدف غير مميَّز");
     await shot("x4a-dragging");
     await dropOn(`${BASE}/هدف`);
     (await waitFor("تأكيد النقل", () => q("move-confirm"))).click();
-    const moved = `${BASE}/هدف/منقول.م`;
-    await waitFor("النقل", () => row(moved) && !row(`${BASE}/منقول.م`) && q(`tab-${moved}`) && headerText().includes(moved));
-    check(editorText() === 'اطبع("منقول")\n' && tabClass(moved).includes("dirty"), "ضاع التعديل غير المحفوظ عند النقل");
-    check((await listed(`${BASE}/هدف`))!.join() === "منقول.م" && !(await listed(BASE))!.includes("منقول.م"), "القرص بعد النقل");
+    const moved = `${BASE}/هدف/منقول.me`;
+    await waitFor("النقل", () => row(moved) && !row(`${BASE}/منقول.me`) && q(`tab-${moved}`) && headerText().includes(moved));
+    check(editorText() === 'print("منقول")\n' && tabClass(moved).includes("dirty"), "ضاع التعديل غير المحفوظ عند النقل");
+    check((await listed(`${BASE}/هدف`))!.join() === "منقول.me" && !(await listed(BASE))!.includes("منقول.me"), "القرص بعد النقل");
     await shot("x4b-moved");
     // مجلد إلى داخل نفسه: ممنوع، ولا سؤال
     await dragRow(`${BASE}/هدف`, moved, false);
@@ -282,8 +284,8 @@ export const explorerTests: Test[] = [
     await sleep(100);
     check(!q("move-modal"), "سُئل عن نقل ممنوع");
     // إفلات بفأرة حقيقية (XTEST): من المجلد الفرعي إلى صف المجلد الأب (والصفان ظاهران)
-    await invoke("tree_create", { path: `${BASE}/ثابت.م`, dir: false });
-    await waitFor("صف ثابت", () => ex().rows().some((r) => r.path === `${BASE}/ثابت.م`), 5000);
+    await invoke("tree_create", { path: `${BASE}/ثابت.me`, dir: false });
+    await waitFor("row const", () => ex().rows().some((r) => r.path === `${BASE}/ثابت.me`), 5000);
     await reveal(BASE);
     await reveal(moved);
     const a = row(moved)!.getBoundingClientRect();
@@ -297,16 +299,16 @@ export const explorerTests: Test[] = [
     const real = await waitFor("تأكيد النقل بالفأرة الحقيقية", () => q("move-confirm"), 8000).then((button) => { button.click(); return true; }, () => false);
     for (const type of ["mousedown", "mousemove", "mouseup", "dragstart"]) window.removeEventListener(type, log as EventListener, true);
     if (!real) return `السحب بفأرة حقيقية (XTEST) لم يصل؛ السحب بأحداث الفأرة نجح. الأحداث: ${seen.join(" ")} | الصف ${Math.round(a.top)}-${Math.round(a.bottom)} نافذة ${window.innerWidth}x${window.innerHeight}`;
-    await waitFor("العودة إلى المجلد الأب", () => row(`${BASE}/منقول.م`) && q(`tab-${BASE}/منقول.م`));
+    await waitFor("العودة إلى المجلد الأب", () => row(`${BASE}/منقول.me`) && q(`tab-${BASE}/منقول.me`));
     return "السحب بأحداث الفأرة وبفأرة حقيقية (XTEST)";
   }],
 
   ["مستكشف 5: القائمة السياقية، الملف الرئيسي المحفوظ للمشروع وتشغيله، وتشغيل ملف بعينه", async () => {
     await closeAllTabs();
-    const main = "متعدد/1_رئيسي.م";
+    const main = "multi/1_main.me";
     await menuOn(main);
     for (const id of ["new-file", "new-folder", "open", "run", "set-main", "cut", "copy", "paste", "duplicate", "copy-path", "copy-relative", "reveal", "rename", "delete"]) {
-      check(q(`menu-${id}`), `لا بند ${id} في القائمة`);
+      check(q(`menu-${id}`), `no bnd ${id} in list`);
     }
     check((q("menu-paste") as HTMLButtonElement).disabled, "اللصق مفعّل والحافظة فارغة");
     await shot("x5a-context-menu");
@@ -314,23 +316,23 @@ export const explorerTests: Test[] = [
     await waitFor("علامة الملف الرئيسي", () => row(main)?.querySelector('[data-testid="tree-main"]'));
     check(hooks().settings()?.projects?.[project()]?.main_file === main, "الملف الرئيسي لم يُحفظ في إعدادات المشروع");
     // المعروض ملف آخر، وزر التشغيل يشغّل الرئيسي
-    mouse(await reveal("ب.م"), "dblclick");
-    await waitFor("فتح ب", () => headerText().includes("ب.م") && hooks().view());
+    mouse(await reveal("b.me"), "dblclick");
+    await waitFor("فتح ب", () => headerText().includes("b.me") && hooks().view());
     check(q("run")!.title.includes(main), `تلميح زر التشغيل: ${q("run")!.title}`);
     await showTerminal();
     await clear();
     q("run")!.click();
-    await waitFor("تشغيل الملف الرئيسي", () => screenText().includes(`meem '${main}'`), 8000);
+    await waitFor("تشغيل الملف الرئيسي", () => (screenText().includes(`meem ${main}`) || screenText().includes(`meem '${main}'`)), 8000);
     await sleep(400);
     await waitFor("انتهاء التشغيل", () => q("run-status")?.getAttribute("data-kind") === "finished", 30000);
-    check(q("main-file")!.textContent!.includes("1_رئيسي.م"), "شريط الحالة لا يذكر الملف الرئيسي");
+    check(q("main-file")!.textContent!.includes("1_main.me"), "شريط الحالة لا يذكر الملف الرئيسي");
     await reveal(main);
     await shot("x5b-run-main-file");
     // تشغيل ملف بعينه من القائمة، والرئيسي باقٍ
     await clear();
-    await menuOn("عربي.م");
+    await menuOn("arabic.me");
     await pick("run");
-    await waitFor("تشغيل هذا الملف", () => screenText().includes("meem 'عربي.م'"), 8000);
+    await waitFor("تشغيل هذا الملف", () => /meem '?arabic\.me'?/.test(screenText()), 8000);
     await sleep(400);
     await waitFor("انتهاء التشغيل", () => q("run-status")?.getAttribute("data-kind") === "finished", 30000);
     check(hooks().settings()?.projects?.[project()]?.main_file === main, "تشغيل ملف غيّر الملف الرئيسي");
@@ -343,14 +345,14 @@ export const explorerTests: Test[] = [
     await pick("copy-path");
     await sleep(300);
     check((await readText()) === `${project()}/${main}`, `المسار المطلق: ${await readText()}`);
-    await menuOn(`${BASE}/ثابت.م`);
+    await menuOn(`${BASE}/ثابت.me`);
     await pick("duplicate");
-    await waitFor("النسخة المكررة", () => row(`${BASE}/ثابت - نسخة.م`), 5000);
+    await waitFor("النسخة المكررة", () => row(`${BASE}/ثابت - copy.me`), 5000);
     // إلغاء الملف الرئيسي: الزر يعود للملف المعروض
     await menuOn(main);
     await pick("unset-main");
     await waitFor("زوال العلامة", () => !document.querySelector('[data-testid="tree-main"]'));
-    check(hooks().settings()?.projects?.[project()]?.main_file === null && q("run")!.title.includes("ب.م"), "الإلغاء لم يُحفظ");
+    check(hooks().settings()?.projects?.[project()]?.main_file === null && q("run")!.title.includes("b.me"), "الإلغاء لم يُحفظ");
   }],
 
   ["مستكشف 6: تغيير الملفات من الطرفية يظهر في الشجرة والتبويبات دون تحديث", async () => {
@@ -361,23 +363,23 @@ export const explorerTests: Test[] = [
     await clickRow(`${BASE}/هدف`);
     await showTerminal();
     await clear();
-    await send(`touch '${BASE}/من الطرفية.م' && mkdir -p ${BASE}/مجلد_طرفية\r`);
-    await waitFor("ظهور ما أنشأته الطرفية", () => row(`${BASE}/من الطرفية.م`) && row(`${BASE}/مجلد_طرفية`), 5000);
-    mouse(row(`${BASE}/من الطرفية.م`)!, "dblclick");
-    await waitFor("فتحه", () => headerText().includes("من الطرفية.م") && hooks().view());
-    await send(`echo 'اطبع(7)' > '${BASE}/من الطرفية.م'\r`);
-    await waitFor("المحرر يأخذ محتوى القرص الجديد", () => editorText().includes("اطبع(7)"), 5000);
-    check(!tabClass(`${BASE}/من الطرفية.م`).includes("dirty"), "الملف المحمَّل من القرص معلَّم غير محفوظ");
+    await send(`touch '${BASE}/من الطرفية.me' && mkdir -p ${BASE}/مجلد_طرفية\r`);
+    await waitFor("ظهور ما أنشأته الطرفية", () => row(`${BASE}/من الطرفية.me`) && row(`${BASE}/مجلد_طرفية`), 5000);
+    mouse(row(`${BASE}/من الطرفية.me`)!, "dblclick");
+    await waitFor("فتحه", () => headerText().includes("من الطرفية.me") && hooks().view());
+    await send(`echo 'print(7)' > '${BASE}/من الطرفية.me'\r`);
+    await waitFor("المحرر يأخذ محتوى القرص الجديد", () => editorText().includes("print(7)"), 5000);
+    check(!tabClass(`${BASE}/من الطرفية.me`).includes("dirty"), "الملف المحمَّل من القرص معلَّم غير محفوظ");
     // تعديل غير محفوظ في المحرر لا يُمسّ حين يتغير القرص
-    await setText("# في المحرر\n");
-    await send(`echo 'اطبع(8)' > '${BASE}/من الطرفية.م'\r`);
+    await setText("// في المحرر\n");
+    await send(`echo 'print(8)' > '${BASE}/من الطرفية.me'\r`);
     await sleep(1500);
-    check(editorText() === "# في المحرر\n", "تغيّر القرص محا تعديلاً غير محفوظ");
+    check(editorText() === "// في المحرر\n", "تغيّر القرص محا تعديلاً غير محفوظ");
     // حذف الملف المفتوح من الطرفية: يختفي من الشجرة، وتبويبه يبقى بمحتواه معلَّماً
-    await send(`rm '${BASE}/من الطرفية.م' && mv ${BASE}/مجلد_طرفية ${BASE}/مجلد_آخر\r`);
-    await waitFor("اختفاء المحذوف وظهور المنقول", () => !row(`${BASE}/من الطرفية.م`) && row(`${BASE}/مجلد_آخر`) && !row(`${BASE}/مجلد_طرفية`), 5000);
-    await waitFor("تعليم التبويب", () => tabClass(`${BASE}/من الطرفية.م`).includes("missing"), 5000);
-    check(editorText() === "# في المحرر\n", "ضاع محتوى التبويب بعد حذف ملفه");
+    await send(`rm '${BASE}/من الطرفية.me' && mv ${BASE}/مجلد_طرفية ${BASE}/مجلد_آخر\r`);
+    await waitFor("اختفاء المحذوف وظهور المنقول", () => !row(`${BASE}/من الطرفية.me`) && row(`${BASE}/مجلد_آخر`) && !row(`${BASE}/مجلد_طرفية`), 5000);
+    await waitFor("تعليم التبويب", () => tabClass(`${BASE}/من الطرفية.me`).includes("missing"), 5000);
+    check(editorText() === "// في المحرر\n", "ضاع محتوى التبويب بعد حذف ملفه");
     await shot("x6-terminal-changes");
     await closeAllTabs();
   }],
@@ -385,7 +387,7 @@ export const explorerTests: Test[] = [
   ["مستكشف 7: مجلد بآلاف الملفات، تحميل كسول وتمرير بلا تجمّد", async () => {
     await showTerminal();
     await clear();
-    await send(`mkdir -p ${BASE}/كبير && (cd ${BASE}/كبير && touch ملف_{1..5000}.م) && echo تم-الإنشاء\r`);
+    await send(`mkdir -p ${BASE}/كبير && (cd ${BASE}/كبير && touch ملف_{1..5000}.me) && echo تم-الإنشاء\r`);
     await waitFor("إنشاء الملفات", () => /^تم-الإنشاء$/m.test(screenText()), 30000);
     await reveal(BASE);
     const big = await waitFor("صف المجلد الكبير", () => row(`${BASE}/كبير`), 5000);
@@ -407,44 +409,44 @@ export const explorerTests: Test[] = [
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       worst = Math.max(worst, performance.now() - t);
     }
-    await waitFor("آخر ملف مرسوم", () => q(`file-${BASE}/كبير/ملف_5000.م`), 3000);
+    await waitFor("آخر ملف مرسوم", () => q(`file-${BASE}/كبير/ملف_5000.me`), 3000);
     check(drawn() < 120, `صفوف مرسومة بعد التمرير: ${drawn()}`);
     check(worst < 250, `أطول إطار أثناء التمرير ${worst.toFixed(0)}ms`);
     await shot("x7-thousands");
     // الترتيب بقيمة الأرقام، والتنقل بالمفاتيح داخل القائمة الطويلة
     const names = ex().rows().filter((r) => r.path.startsWith(`${BASE}/كبير/`)).map((r) => r.name);
-    check(names[0] === "ملف_1.م" && names[1] === "ملف_2.م" && names[9] === "ملف_10.م" && names[4999] === "ملف_5000.م", `الترتيب: ${names.slice(0, 3)}`);
+    check(names[0] === "ملف_1.me" && names[1] === "ملف_2.me" && names[9] === "ملف_10.me" && names[4999] === "ملف_5000.me", `الترتيب: ${names.slice(0, 3)}`);
     await treeKey("Home");
     await waitFor("العودة لأول الشجرة", () => list.scrollTop === 0);
     // البحث السريع يجد من المجلد الكبير
     const filter = q("tree-filter") as HTMLInputElement;
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(filter, "ملف_4999");
     filter.dispatchEvent(new Event("input", { bubbles: true }));
-    await waitFor("نتيجة البحث", () => q(`found-${BASE}/كبير/ملف_4999.م`), 5000);
+    await waitFor("نتيجة البحث", () => q(`found-${BASE}/كبير/ملف_4999.me`), 5000);
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(filter, "");
     filter.dispatchEvent(new Event("input", { bubbles: true }));
     await waitFor("عودة الشجرة", () => q("file-tree"));
     await clickRow(`${BASE}/كبير`);
     await invoke("tree_delete", { paths: [`${BASE}/كبير`] });
     await waitFor("زوال المجلد الكبير", () => !row(`${BASE}/كبير`), 8000);
-    return `فتح مجلد 5000 ملف: ${loadMs.toFixed(0)}ms، صفوف مرسومة ${drawn()}، أطول إطار في التمرير ${worst.toFixed(0)}ms`;
+    return `fth folder 5000 file: ${loadMs.toFixed(0)}ms, rows mrswma ${drawn()}, atwl itar in passing ${worst.toFixed(0)}ms`;
   }],
 
   ["مستكشف 8: أسماء عربية ومختلطة معزولة الاتجاه، وأيقونات حسب النوع", async () => {
-    const names = ["تقرير final (2).م", "main.م", "10_ماسي.م", "2_ماسي.م", "README.md", "بيانات.in", "اسم عربي طويل فيه مسافات.م"];
+    const names = ["تقرير final (2).me", "main.me", "10_ماسي.me", "2_ماسي.me", "README.md", "بيانات.in", "اسم عربي طويل فيه مسافات.me"];
     await invoke("tree_create", { path: `${BASE}/اسماء`, dir: true });
     for (const name of names) await invoke("tree_create", { path: `${BASE}/اسماء/${name}`, dir: false });
-    await reveal(`${BASE}/اسماء/main.م`);
+    await reveal(`${BASE}/اسماء/main.me`);
     await waitFor("صفوف الأسماء", () => names.every((n) => ex().rows().some((r) => r.path === `${BASE}/اسماء/${n}`)), 5000);
     for (const name of names) {
       const el = await reveal(`${BASE}/اسماء/${name}`);
       const bdi = el.querySelector("bdi")!;
-      check(bdi.textContent === name && getComputedStyle(bdi).unicodeBidi === "isolate", `عزل الاتجاه في «${name}»`);
+      check(bdi.textContent === name && getComputedStyle(bdi).unicodeBidi === "isolate", `azl dir in «${name}»`);
     }
     const order = ex().rows().filter((r) => r.path.startsWith(`${BASE}/اسماء/`)).map((r) => r.name);
-    check(order.indexOf("2_ماسي.م") < order.indexOf("10_ماسي.م"), `ترتيب الأرقام: ${order}`);
+    check(order.indexOf("2_ماسي.me") < order.indexOf("10_ماسي.me"), `ترتيب الأرقام: ${order}`);
     // الاسم اللاتيني يُقرأ يساراً-يميناً وهو ملاصق للأيقونة من جهة اليمين
-    const latin = (await reveal(`${BASE}/اسماء/main.م`)).querySelector("bdi")!;
+    const latin = (await reveal(`${BASE}/اسماء/main.me`)).querySelector("bdi")!;
     const range = document.createRange();
     range.setStart(latin.firstChild!, 0);
     range.setEnd(latin.firstChild!, 1);
@@ -460,7 +462,7 @@ export const explorerTests: Test[] = [
   ["مستكشف 9: التحديد المتعدد بـ Ctrl و Shift، الأسهم حسب اتجاه الواجهة، ونسخ وقص ولصق بالمفاتيح", async () => {
     await closeAllTabs();
     const dir = `${BASE}/اسماء`;
-    await reveal(`${dir}/main.م`);
+    await reveal(`${dir}/main.me`);
     const inDir = ex().rows().filter((r) => r.path.startsWith(`${dir}/`)).map((r) => r.path);
     await clickRow(inDir[0]);
     check(selectedCount() === 1, "نقرة واحدة");
@@ -470,43 +472,43 @@ export const explorerTests: Test[] = [
     check(selectedCount() === 3 && row(inDir[3])!.className.includes("selected"), `Shift+نقرة: ${selectedCount()}`);
     await shot("x9-multi-select");
     check(hooks().active() === inDir[0], "Ctrl/Shift فتحا ملفاً");
-    // الأسهم: واجهة يمين-يسار، الأيسر يفتح والأيمن يطوي
+    // الأسهم: واجهة يسار-يمين، الأيمن يفتح والأيسر يطوي
     await reveal(`${BASE}/هدف`);
     const open = () => ex().rows().find((r) => r.path === `${BASE}/هدف`)!.expanded;
-    if (open()) await treeKey("ArrowRight");
-    check(!open(), "الأيمن لم يطوِ");
+    if (open()) await treeKey("ArrowLeft");
+    check(!open(), "الأيسر لم يطوِ");
+    await treeKey("ArrowRight");
+    await waitFor("الأيمن يفتح", open);
     await treeKey("ArrowLeft");
-    await waitFor("الأيسر يفتح", open);
-    await treeKey("ArrowRight");
-    check(!open(), "الأيمن لم يطوِ بعد الفتح");
-    await treeKey("ArrowRight");
-    check(row(BASE)!.className.includes("focused"), "الأيمن على مطوي لم يصعد للأب");
+    check(!open(), "الأيسر لم يطوِ بعد الفتح");
+    await treeKey("ArrowLeft");
+    check(row(BASE)!.className.includes("focused"), "الأيسر على مطوي لم يصعد للأب");
     await treeKey("ArrowDown");
     await treeKey("ArrowDown");
     await treeKey("ArrowUp");
     const second = ex().rows()[ex().rows().findIndex((r) => r.path === BASE) + 1].path;
     check(row(second)!.className.includes("focused"), "الأسهم لأعلى وأسفل");
     // Enter يفتح مثبّتاً
-    await reveal(`${dir}/main.م`);
+    await reveal(`${dir}/main.me`);
     await treeKey("Enter");
-    await waitFor("Enter يفتح", () => headerText().includes("main.م") && !tabClass(`${dir}/main.م`).includes("preview"));
+    await waitFor("Enter يفتح", () => headerText().includes("main.me") && !tabClass(`${dir}/main.me`).includes("preview"));
     // نسخ ولصق في مجلد آخر، ثم قص ولصق (المفاتيح بموضعها، فتعمل والتخطيط عربي)
-    await reveal(`${dir}/main.م`);
+    await reveal(`${dir}/main.me`);
     await treeKey("ؤ", { ctrlKey: true, code: "KeyC" });
     await reveal(`${BASE}/هدف`);
     await treeKey("ر", { ctrlKey: true, code: "KeyV" });
-    await waitFor("اللصق نسخةً", () => row(`${BASE}/هدف/main.م`) && row(`${dir}/main.م`), 5000);
-    await reveal(`${BASE}/هدف/main.م`);
+    await waitFor("اللصق نسخةً", () => row(`${BASE}/هدف/main.me`) && row(`${dir}/main.me`), 5000);
+    await reveal(`${BASE}/هدف/main.me`);
     await treeKey("ء", { ctrlKey: true, code: "KeyX" });
-    check(row(`${BASE}/هدف/main.م`)!.className.includes("cut"), "المقصوص غير مميَّز");
+    check(row(`${BASE}/هدف/main.me`)!.className.includes("cut"), "المقصوص غير مميَّز");
     await reveal(`${BASE}/مجلد_آخر`);
     await treeKey("ر", { ctrlKey: true, code: "KeyV" });
-    await waitFor("اللصق نقلاً", () => row(`${BASE}/مجلد_آخر/main.م`) && !row(`${BASE}/هدف/main.م`), 5000);
+    await waitFor("اللصق نقلاً", () => row(`${BASE}/مجلد_آخر/main.me`) && !row(`${BASE}/هدف/main.me`), 5000);
     // لصق نسخة حيث يوجد الاسم: اسم جديد لا استبدال
-    await reveal(`${dir}/main.م`);
+    await reveal(`${dir}/main.me`);
     await treeKey("ؤ", { ctrlKey: true, code: "KeyC" });
     await treeKey("ر", { ctrlKey: true, code: "KeyV" });
-    await waitFor("نسخة باسم جديد", () => row(`${dir}/main - نسخة.م`), 5000);
+    await waitFor("نسخة باسم جديد", () => row(`${dir}/main - copy.me`), 5000);
   }],
 
   ["مستكشف 10: الملفات المخفية، البحث السريع، والروابط الرمزية لا تُخرج من المشروع", async () => {
@@ -529,8 +531,8 @@ export const explorerTests: Test[] = [
     check(!paths().some((p) => p.startsWith(`${BASE}/رابط_خارجي/`)), "سُرد ما وراء رابط خارجي");
     for (const [command, args] of [
       ["tree_list", { dir: `${BASE}/رابط_خارجي`, hidden: true }], ["read_file", { name: `${BASE}/رابط_خارجي/hostname` }],
-      ["tree_create", { path: `${BASE}/رابط_خارجي/جديد.م`, dir: false }], ["tree_rename", { from: `${BASE}/ثابت.م`, to: `${BASE}/رابط_خارجي/ثابت.م` }],
-      ["save_file", { name: `${BASE}/رابط_خارجي/س.م`, content: "x", expectedStamp: null, force: true }],
+      ["tree_create", { path: `${BASE}/رابط_خارجي/جديد.me`, dir: false }], ["tree_rename", { from: `${BASE}/ثابت.me`, to: `${BASE}/رابط_خارجي/ثابت.me` }],
+      ["save_file", { name: `${BASE}/رابط_خارجي/س.me`, content: "x", expectedStamp: null, force: true }],
     ] as [string, Record<string, unknown>][]) {
       check(await invoke(command, args).then(() => false, () => true), `عبر الرابط: قُبل ${command}`);
     }
@@ -538,12 +540,12 @@ export const explorerTests: Test[] = [
     // البحث السريع يجد ملفاً في مجلد لم يُفتح
     q("tree-collapse")!.click();
     const filter = q("tree-filter") as HTMLInputElement;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(filter, "هندس");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(filter, "geomet");
     filter.dispatchEvent(new Event("input", { bubbles: true }));
-    const hit = await waitFor("نتيجة البحث", () => q("found-متعدد/ادوات/هندسة.م"), 5000);
+    const hit = await waitFor("نتيجة البحث", () => q("found-multi/tools/geometry.me"), 5000);
     await shot("x10-filter");
     hit.click();
-    await waitFor("فتح النتيجة", () => headerText().includes("هندسة.م"));
+    await waitFor("فتح النتيجة", () => headerText().includes("geometry.me"));
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(filter, "");
     filter.dispatchEvent(new Event("input", { bubbles: true }));
     // الملف المعروض يُكشف في الشجرة بعد العودة إليها

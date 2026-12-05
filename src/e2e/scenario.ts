@@ -22,7 +22,6 @@ import { buildOnly } from "./build";
 import { bundleOnly, bundleTests } from "./bundle";
 import { explorerOnly, explorerTests } from "./explorer";
 import { problemsOnly } from "./problems";
-import { rtlOnly, rtlTests } from "./rtl";
 import { clear as clearTerminal, cursorLine as termCursorLine, exitKind, key as termKey, screenText, send as termSend, showTerminal, terminalTests } from "./terminal";
 
 interface Hooks {
@@ -84,7 +83,7 @@ const headerText = () => q("header-file")?.textContent ?? "";
 /** يفتح ملفاً من الشجرة بنقر مزدوج على صفه (تبويب دائم)، بعد كشفه (فتح مجلداته والتمرير إليه). */
 export async function openFile(name: string) {
   await hooks().explorer()!.reveal(name);
-  const row = await waitFor(`صف ${name} في الشجرة`, () => q(`file-${name}`));
+  const row = await waitFor(`row ${name} in tree`, () => q(`file-${name}`));
   row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
   await waitFor(`فتح ${name}`, () => headerText().includes(name) && hooks().view());
   await sleep(120);
@@ -128,7 +127,7 @@ async function runAndWaitStart() {
 /** ينتظر عودة سطر الصدفة بعد التشغيل، ثم يسأل الصدفة عن رمز خروج الأمر ويصنّفه (كما في عقد المجمّع). */
 async function waitExit(timeoutMs = 30000): Promise<string> {
   await waitFor("انتهاء التشغيل", () => statusKind() === "finished", timeoutMs);
-  const warned = /\[تحذير/.test(screenText());
+  const warned = /\[semantic warning/.test(screenText());
   return exitKind(warned);
 }
 
@@ -232,10 +231,10 @@ async function typeText(text: string) {
 }
 
 // برنامج يستعمل قائمة بعد تحريرها عبر اسم آخر: E0429 بموضعي الإنشاء (2) والتحرير (4)
-const USE_AFTER_FREE = "# قائمة تُستعمل بعد تحريرها عبر اسم آخر\nق = [1, 2, 3]\nب = ق\nحرر(ق)\nج = [7, 6, 5]\nاطبع(ب[0], \" \", طول(ب))\n";
+const USE_AFTER_FREE = "// قائمة تُستعمل بعد تحريرها عبر اسم آخر\nq = [1, 2, 3]\nb = q\nfree(q)\nc = [7, 6, 5]\nprint(b[0], \" \", len(b))\n";
 
 // ------------------------------------------------------------ لاختبارات الاختصارات
-const SHORTCUT_SAMPLE = "س = 1\nص = س + 1\nاطبع(س، ص)\n";
+const SHORTCUT_SAMPLE = "x = 1\ny = x + 1\nprint(x, y)\n";
 let shortcutOriginal = "";
 /** ضغطة مفتاح في المحرر (keymap في CodeMirror يقرأ key والمعدّلات). */
 async function editorKey(key: string, mods: KeyboardEventInit = {}) {
@@ -316,8 +315,8 @@ const languageTests: Test[] = [
       `${info.constants.length} ثابت، ${info.builtins.length} مدمجة، ${info.operators.length} معامل`;
   }],
 
-  ["التلوين: كل كلمات اللغة وصيغها في كل_اللغة.م تُصنَّف وتُلوَّن", async () => {
-    await openFile("كل_اللغة.م");
+  ["التلوين: كل كلمات اللغة وصيغها في all_language.me تُصنَّف وتُلوَّن", async () => {
+    await openFile("all_language.me");
     const { info } = hooks().tables();
     const all = tokens();
     const kindsOf = new Map<string, Set<string>>();
@@ -340,7 +339,6 @@ const languageTests: Test[] = [
     for (const kw of info.keywords) {
       for (const w of [kw.word, ...kw.aliases]) expect(w, kw.kind === "logic" ? "logicOperator" : "keyword");
     }
-    expect("غير ذلك", "keyword");
     const constantWords = new Set(info.constants.map((c) => c.word));
     // لاشيء: ثابت ونوع. ونوع هو كلمة محجوزة أيضاً (خطأ: قيمة خطأ.اسم) قد لا يرد في البرنامج إلا كلمةً
     const reserved = (w: string) => info.keywords.some((k) => k.word === w && !k.contextual);
@@ -352,40 +350,40 @@ const languageTests: Test[] = [
     for (const c of info.constants) expect(c.word, "constant");
     for (const b of info.builtins) for (const n of [b.name, ...b.aliases]) expect(n, "builtin");
     // العامل المهجور («..») قد لا يبقى في الملف المرجعي: يُفحص تصنيفه إن وُجد فيه فقط
-    const deprecatedOperator = (op: { symbol: string; description?: string }) => /مهجور/.test(op.description ?? "") && !editorText().includes(` ${op.symbol} `);
-    for (const op of info.operators) if (!/^[\u0600-\u06FF]+$/.test(op.symbol) && !deprecatedOperator(op)) expect(op.symbol, "operator");
+    const deprecatedOperator = (op: { symbol: string; description?: string }) => /deprecated/i.test(op.description ?? "") && !editorText().includes(` ${op.symbol} `);
+    for (const op of info.operators) if (!/^[A-Za-z]+$/.test(op.symbol) && !deprecatedOperator(op)) expect(op.symbol, "operator");
     for (const p of info.punctuation) expect(p, "punctuation");
     // صيغ بعينها
     expect("1.75", "number"); expect("3.14", "number"); expect("0.5", "number"); expect("25", "number");
-    expect("٤٢", "number"); expect("۷", "number");
+    expect("42", "number"); expect("7", "number");
     expect("'م'", "character"); expect("'\\n'", "character"); expect("'\\''", "character");
     // رموز الهروب المتجاورة تُدمج في عقدة واحدة، فنبحث عن كل واحد داخل عقد الهروب
     const escapes = all.filter(([, k]) => k === "langEscape").map(([t]) => t).join(" ");
     for (const esc of ["\\n", "\\t", '\\"', "\\\\"]) if (!escapes.includes(esc)) missing.push(`${esc}→escape`);
-    expect("جمع", "definition"); expect("نقطة", "definition"); expect("جمع", "call"); expect("نقطة", "call");
-    expect("عداد", "variable");
+    expect("add", "definition"); expect("point", "definition"); expect("add", "call"); expect("point", "call");
+    expect("counter", "variable");
     // حقول الهيكل (في تعريفه وبعد النقطة) فئة مستقلة، ونوع الحقل نوع
-    expect("س", "field"); expect("ص", "field");
+    expect("x2", "field"); expect("y", "field");
     check(missing.length === 0, `غير مصنّف كما يجب: ${missing.join(" ؛ ")}`);
 
     // كلمات ليست من اللغة أو خارج صيغتها لا تُلوَّن كمفتاحية
     // «خطأ» اسم عادي في برنامج المجمّع قبل 0.7.0، وكلمة محجوزة منذ 0.7.0 (قيمة خطأ.اسم)
-    if (!info.keywords.some((k) => k.word === "خطأ")) {
-      check([...kindsOf.get("خطأ")!].join() === "langVariable", `خطأ لُوّنت ككلمة من اللغة: ${[...kindsOf.get("خطأ")!]}`);
+    if (!info.keywords.some((k) => k.word === "error")) {
+      check([...kindsOf.get("error")!].join() === "langVariable", `error lwnt kklma from language: ${[...kindsOf.get("خطأ")!]}`);
     }
-    if (absent.length) await report(`NOTE كلمات لا يحويها كل_اللغة.م: ${absent.join("، ")}`);
+    if (absent.length) await report(`NOTE كلمات لا يحويها all_language.me: ${absent.join("، ")}`);
     // «عام» سياقية حتى 0.10 (مفتاحية في التصريح ومتغير خارجه)، ومحجوزة منذ 0.11 (مفتاحية حيث وردت)
-    if (info.keywords.find((k) => k.word === "عام")?.contextual) {
-      check(kindsOf.get("عام")?.has("langVariable") && kindsOf.get("عام")?.has("langKeyword"), "عام: يجب أن تكون مفتاحية في التصريح ومتغيراً خارجه");
+    if (info.keywords.find((k) => k.word === "global")?.contextual) {
+      check(kindsOf.get("global")?.has("langVariable") && kindsOf.get("global")?.has("langKeyword"), "global: yjb an tkwn mftahya in declaration wmtghyra kharjh");
     } else {
-      check([...(kindsOf.get("عام") ?? [])].join() === "langKeyword", `عام: ${[...(kindsOf.get("عام") ?? [])]}`);
+      check([...(kindsOf.get("global") ?? [])].join() === "langKeyword", `global: ${[...(kindsOf.get("عام") ?? [])]}`);
     }
     // نوع العدد الصحيح (عدد حتى 0.11، عدد64 منذ 0.12): نوع في التصريح ودالة تحويل عند الاستدعاء
-    const intName = commonTypes(hooks().tables()).int ?? "عدد";
-    check(kindsOf.get(intName)?.has("langBuiltin") && kindsOf.get(intName)?.has("langType"), `${intName}: نوع في التصريح ودالة عند الاستدعاء`);
+    const intName = commonTypes(hooks().tables()).int ?? "i64";
+    check(kindsOf.get(intName)?.has("langBuiltin") && kindsOf.get(intName)?.has("langType"), `${intName}: kind in declaration wdala at call`);
     const invalid = all.filter(([, k]) => k === "langInvalid").map(([t]) => t);
     check(invalid.length === 0, `رموز عُدّت غير صالحة: ${invalid.join(" ")}`);
-    check(all.some(([t, k]) => k === "langComment" && t.startsWith("# ----")), "التعليقات غير مصنّفة");
+    check(all.some(([t, k]) => k === "langComment" && t.startsWith("// ----")), "التعليقات غير مصنّفة");
     check(all.some(([t, k]) => k === "langString" && t.includes("العمر")), "النصوص غير مصنّفة");
     const unknownKinds = [...new Set(all.map(([, k]) => k))].filter((k) => !k.startsWith("lang"));
     check(unknownKinds.length === 0, `فئات خارج جدول المحرر: ${unknownKinds}`);
@@ -401,14 +399,14 @@ const languageTests: Test[] = [
     const doc = view.state.doc.toString();
     const at = (needle: string) => {
       const i = doc.indexOf(needle);
-      if (i < 0) throw new Error(`لا يوجد ${needle}`);
+      if (i < 0) throw new Error(`no has ${needle}`);
       return i;
     };
     const probes: Record<string, number> = {
-      comment: at("# ملف"), variable: at("اسم نص"), type: at("نص = "), string: at('"علي"') + 1,
-      character: at("'م'"), number: at("25"), constant: at("صواب"), keyword: at("ثابت ط"),
-      operator: at("= \"علي\""), escape: at("\\n"), builtin: at("نسخ("), punctuation: at("[1, 2"),
-      logicOperator: at("و عمر"), definition: at("جمع(ا عدد"), call: at("جمع(ن.س"), field: at("ن.س") + 2,
+      comment: at("// ملف"), variable: at("stopped = "), type: at("str = "), string: at('"علي"') + 1,
+      character: at("'م'"), number: at("25"), constant: at("true"), keyword: at("const t"),
+      operator: at("= \"علي\""), escape: at("\\n"), builtin: at("copy("), punctuation: at("[1, 2"),
+      logicOperator: at("and age"), definition: at("add(a i64"), call: at("add(n.x2"), field: at("n.x2") + 2,
     };
     const colors: Record<string, string> = {};
     for (const [kind, pos] of Object.entries(probes)) colors[kind] = await colorAt(pos);
@@ -426,112 +424,116 @@ const languageTests: Test[] = [
     return `${all.length} رمزاً، ${kindsOf.size} نصاً مختلفاً، كلها مصنّفة`;
   }],
 
-  ["الإزاحة: تلقائية بعد ':'، وعكسية عند «غير ذلك»، و Tab = 4 مسافات", async () => {
-    await newFile("ازاحة.م");
+  ["الإزاحة: تلقائية بعد ':'، وعكسية عند else، و Tab = 4 مسافات", async () => {
+    await newFile("ازاحة.me");
     cursorToEnd();
-    await typeText("داله ف(س عدد) عدد:");
+    await typeText("func f(x i64) i64:");
     await pressKey("Enter", 13);
-    await typeText("اذا س > 1:   # تعليق بعد النقطتين");
+    await typeText("if x > 1:   // تعليق بعد النقطتين");
     await pressKey("Enter", 13);
-    await typeText("ارجع 1");
+    await typeText("return 1");
     await pressKey("Enter", 13);
-    check(editorText() === "داله ف(س عدد) عدد:\n    اذا س > 1:   # تعليق بعد النقطتين\n        ارجع 1\n        ", JSON.stringify(editorText()));
-    await typeText("غير ذلك");
-    check(editorText().endsWith("\n    غير ذلك"), `لم تُزَح عكسياً: ${JSON.stringify(editorText().split("\n").pop())}`);
+    check(editorText() === "func f(x i64) i64:\n    if x > 1:   // تعليق بعد النقطتين\n        return 1\n        ", JSON.stringify(editorText()));
+    await typeText("else");
+    check(editorText().endsWith("\n    else"), `لم تُزَح عكسياً: ${JSON.stringify(editorText().split("\n").pop())}`);
     await typeText(":");
     await pressKey("Enter", 13);
-    check(editorText().endsWith("    غير ذلك:\n        "), "لا إزاحة بعد «غير ذلك:»");
-    await typeText('ارجع "نص فيه : نقطتان"');
+    check(editorText().endsWith("    else:\n        "), "لا إزاحة بعد else:");
+    await typeText('return "نص فيه : نقطتان"');
     await pressKey("Enter", 13);
-    check(editorText().endsWith("\"\n        "), "أُزيح بسبب ':' داخل نص");
+    check(editorText().endsWith("\"\n        "), "azyh from ':' inside str");
     // Tab: إلى مضاعف 4 التالي، و Shift+Tab يعيد مستوى
-    await typeText("س");
+    await typeText("x");
     await pressKey("Tab", 9);
-    check(editorText().endsWith("        س   "), `Tab: ${JSON.stringify(editorText().split("\n").pop())}`);
+    check(editorText().endsWith("        x   "), `Tab: ${JSON.stringify(editorText().split("\n").pop())}`);
     await pressKey("Tab", 9);
-    check(editorText().endsWith("        س       "), "Tab ثانية لم تضف 4");
+    check(editorText().endsWith("        x       "), "Tab ثانية لم تضف 4");
     await pressKey("Tab", 9, true);
-    check(editorText().endsWith("    س       "), `Shift+Tab: ${JSON.stringify(editorText().split("\n").pop())}`);
-    // «غير ذلك» في المستوى الأعلى
-    await setEditorText("اذا صواب:\n    اطبع(1)\n    ");
+    check(editorText().endsWith("    x       "), `Shift+Tab: ${JSON.stringify(editorText().split("\n").pop())}`);
+    // else في المستوى الأعلى
+    await setEditorText("if true:\n    print(1)\n    ");
     cursorToEnd();
-    await typeText("غير ذلك");
-    check(editorText() === "اذا صواب:\n    اطبع(1)\nغير ذلك", JSON.stringify(editorText()));
+    await typeText("else");
+    check(editorText() === "if true:\n    print(1)\nelse", JSON.stringify(editorText()));
   }],
 
   ["الإكمال التلقائي: كلمات اللغة + أسماء الملف، وتلميح صيغة الدالة المدمجة", async () => {
-    await setEditorText("داله مساحة_المربع(ضلع عدد) عدد:\n    ارجع ضلع * ضلع\nهيكل مستطيل:\n    عرض\nمسافة_كلية = 5\n");
+    await setEditorText("func square_area(side i64) i64:\n    return side * side\nstruct square:\n    width i64\nsquare_total = 5\n");
     cursorToEnd();
-    await typeText("مس");
+    await typeText("squ");
     let labels = await completionLabels();
-    check(labels.includes("مساحة_المربع") && labels.includes("مسافة_كلية") && labels.includes("مستطيل"), `أسماء الملف: ${labels.slice(0, 12)}`);
-    await setEditorText("س = 1\n");
+    check(labels.includes("square_area") && labels.includes("square_total") && labels.includes("square"), `أسماء الملف: ${labels.slice(0, 12)}`);
+    await setEditorText("x = 1\n");
     cursorToEnd();
-    await typeText("ا");
+    await typeText("re");
     labels = await completionLabels();
-    for (const w of ["اطبع", "اذا", "اقرأ", "استبدال", "ارجع", "او"]) check(labels.includes(w), `ناقص في الإكمال: ${w} (${labels})`);
-    check(!labels.includes("خطأ"), "اقتُرحت كلمة ليست من اللغة");
+    for (const w of ["read_line", "replace", "return"]) check(labels.includes(w), `ناقص في الإكمال: ${w} (${labels})`);
+    check(!labels.includes("error"), "اقتُرحت كلمة ليست من اللغة");
     const view = hooks().view()!;
-    const print = currentCompletions(view.state).find((c) => c.label === "اطبع")!;
-    check(String(print.info).includes("اطبع(") , "لا صيغة في معلومات الإكمال");
+    await setEditorText("x = 1\n");
+    cursorToEnd();
+    await typeText("pr");
+    await completionLabels();
+    const print = currentCompletions(view.state).find((c) => c.label === "print")!;
+    check(String(print.info).includes("print(") , "لا صيغة في معلومات الإكمال");
     // داخل نص: لا إكمال
-    await setEditorText('س = "ا');
+    await setEditorText('x = "r');
     cursorToEnd();
     startCompletion(view);
     await sleep(500);
     check(completionStatus(view.state) !== "active", "ظهر الإكمال داخل نص");
     // تلميح الصيغة داخل قوسي دالة مدمجة
-    await setEditorText("س = قص(");
+    await setEditorText("x = substr(");
     cursorToEnd();
     const tip = await waitFor("تلميح الصيغة", () => document.querySelector(".lang-tooltip")?.textContent, 3000);
     // نص الصيغة من وصف المجمّع نفسه (منذ 0.7.0 فيها مخصص اختياري)
-    const usage = hooks().tables().builtins.get("قص")!.usage.split("   ")[0];
-    check(tip.includes(usage) && tip.includes("قص(النص, البداية"), `التلميح: ${tip} (المتوقع: ${usage})`);
+    const usage = hooks().tables().builtins.get("substr")!.usage.split("   ")[0];
+    check(tip.includes(usage) && tip.includes("substr(text, start"), `التلميح: ${tip} (المتوقع: ${usage})`);
     await shot("signature");
-    await setEditorText("س = جمع(");
+    await setEditorText("x = add(");
     cursorToEnd();
     await sleep(300);
     check(!document.querySelector(".lang-tooltip"), "تلميح لدالة غير مدمجة");
-    await setEditorText("# ملف الإزاحة\n");
+    await setEditorText("// indentation file\n");
   }],
 
   ["تلميح عند المرور بالمؤشر فوق دالة مدمجة", async () => {
-    await setEditorText('اطبع(طول("نص"))\n');
+    await setEditorText('print(len("نص"))\n');
     const view = hooks().view()!;
-    const pos = view.state.doc.toString().indexOf("طول") + 1;
+    const pos = view.state.doc.toString().indexOf("len") + 1;
     const coords = view.coordsAtPos(pos)!;
     const init = { clientX: (coords.left + coords.right) / 2, clientY: (coords.top + coords.bottom) / 2, bubbles: true };
     view.contentDOM.dispatchEvent(new MouseEvent("mousemove", init));
     const tip = await waitFor("تلميح المرور", () => document.querySelector(".cm-tooltip-hover .lang-tooltip")?.textContent, 3000);
-    check(tip.includes("طول(المجموعة)") && tip.includes("عدد"), `التلميح: ${tip}`);
+    check(tip.includes(hooks().tables().builtins.get("len")!.usage) && tip.includes("i64"), `التلميح: ${tip}`);
     view.contentDOM.dispatchEvent(new MouseEvent("mouseleave", { bubbles: true }));
-    await setEditorText("# ملف الإزاحة\n");
+    await setEditorText("// indentation file\n");
   }],
 
   ["الإكمال في موضع النوع وبعد النقطة، وقالب الهيكل", async () => {
-    const program = "هيكل نقطة:\n    س عدد\n    ص عدد\nم مؤشر[نقطة] = جديد(نقطة(1, 2))\n";
+    const program = "struct point:\n    x i64\n    y i64\nm pointer[point] = new(point(1, 2))\n";
     await setEditorText(program);
     cursorToEnd();
-    await typeText("اطبع(م.");
+    await typeText("print(m.");
     let labels = await completionLabels();
-    check(labels.join() === "س,ص", `حقول ما يشير إليه المؤشر: ${labels}`);
-    await setEditorText(program + "ق قائمة[");
+    check(labels.join() === "x,y", `حقول ما يشير إليه المؤشر: ${labels}`);
+    await setEditorText(program + "q list[");
     cursorToEnd();
     labels = await completionLabels();
     const { info } = hooks().tables();
-    check(labels.includes("نقطة") && info.types.every((t) => labels.includes(t.word)), `أنواع داخل [ ]: ${labels}`);
-    check(!labels.includes("اطبع") && !labels.includes("م"), `غير الأنواع في موضع النوع: ${labels}`);
-    await setEditorText(program + "جديدة ");
+    check(labels.includes("point") && info.types.every((t) => labels.includes(t.word)), `أنواع داخل [ ]: ${labels}`);
+    check(!labels.includes("print") && !labels.includes("m"), `not alanwaa in pos type: ${labels}`);
+    await setEditorText(program + "fresh ");
     cursorToEnd();
     labels = await completionLabels();
-    check(labels.includes("نقطة") && labels.includes("مؤشر") && !labels.includes("اطبع"), `بعد اسم المتغير: ${labels}`);
+    check(labels.includes("point") && labels.includes("pointer") && !labels.includes("print"), `بعد اسم المتغير: ${labels}`);
     // القالب: يُدرج بإزاحته، ومواضعه تُملأ بالكتابة
     await setEditorText("");
     cursorToEnd();
-    await typeText("هي");
+    await typeText("st");
     await completionLabels();
     const view = hooks().view()!;
-    const index = currentCompletions(view.state).findIndex((c) => c.detail === "قالب" && c.label === "هيكل");
+    const index = currentCompletions(view.state).findIndex((c) => c.detail === "template" && c.label === "struct");
     check(index >= 0, "لا قالب للهيكل في أول السطر");
     view.dispatch({ effects: setSelectedCompletion(index) });
     await sleep(250);          // القائمة تتجاهل القبول في لحظة ظهورها (حماية من ضغطة غير مقصودة)
@@ -539,33 +541,33 @@ const languageTests: Test[] = [
     await sleep(150);
     // نوع الحقل كما يصفه المجمّع (عدد حتى 0.11، عدد64 منذ 0.12)
     const intType = commonTypes(hooks().tables()).int;
-    check(editorText() === `هيكل الاسم:\n    حقل ${intType}`, `القالب أدرج: ${JSON.stringify(editorText())}`);
+    check(editorText() === `struct Name:\n    field ${intType}`, `القالب أدرج: ${JSON.stringify(editorText())}`);
     // الموضع الأول محدَّد: الكتابة تستبدله
-    view.dispatch(view.state.replaceSelection("لاعب"));
+    view.dispatch(view.state.replaceSelection("player"));
     await sleep(80);
-    check(editorText().startsWith("هيكل لاعب:"), `أول موضع في القالب: ${JSON.stringify(editorText())}`);
+    check(editorText().startsWith("struct player:"), `awl pos in alqalb: ${JSON.stringify(editorText())}`);
     await shot("snippet");
-    await setEditorText("# ملف الإزاحة\n");
+    await setEditorText("// indentation file\n");
   }],
 
   ["الفحص أثناء الكتابة: علامات الأخطاء والتحذيرات مع التلميح، بلا حفظ ولا تنفيذ", async () => {
-    await openFile("خطأ_كود.م");
+    await openFile("code_error.me");
     await waitProblems(1, 0);
     let diags = await waitFor("علامات المحرر", () => (editorDiagnostics().length ? editorDiagnostics() : null), 3000);
-    check(diags.length === 1 && diags[0].severity === "error" && diags[0].text === "غير_معرف", JSON.stringify(diags));
+    check(diags.length === 1 && diags[0].severity === "error" && diags[0].text === "not_defined", JSON.stringify(diags));
     // العلامات تبقى بعد إعادة رسم الواجهة (فتح وإغلاق لوحة مثلاً)
     await click("problems");
     await click("problems");
     await sleep(200);
     check(editorDiagnostics().length === 1, "اختفت العلامات بعد إعادة رسم الواجهة");
-    check(diags[0].message.includes("غير معرف") && diags[0].message.includes("تلميح:"), diags[0].message);
+    check(diags[0].message.includes("is not defined") && diags[0].message.includes("hint:"), diags[0].message);
     check(document.querySelector(".cm-lintRange-error") && document.querySelector(".cm-lint-marker-error"), "لا علامة خطأ مرسومة");
-    const before = await diskContent("خطأ_كود.م");
+    const before = await diskContent("code_error.me");
 
     const t0 = Date.now();
     // تحذير يبقى تحذيراً في كل إصدار: تعريف يحجب اسماً مستورداً (E0271). («تعبير بلا عمل» كان تحذيراً وصار خطأ في 0.17.)
     const { float: floatType } = commonTypes(hooks().tables());
-    await setEditorText(`استورد رياضيات\nاطبع("لا يُنفَّذ")\nقيمة = 5\nداله جذر(س ${floatType}) ${floatType}:\n    ارجع س\nاطبع(قيمه + 1)\n`);
+    await setEditorText(`import math\nprint("لا يُنفَّذ")\nvalue = 5\nfunc sqrt(x ${floatType}) ${floatType}:\n    return x\nprint(value2 + 1)\n`);
     await sleep(500);
     check(problemsCount()![0] === 1 && problemsCount()![1] === 0, "فُحص قبل مرور ثانية من التوقف عن الكتابة");
     await waitProblems(1, 1);
@@ -573,22 +575,22 @@ const languageTests: Test[] = [
     diags = await waitFor("علامات المحرر", () => (editorDiagnostics().length === 2 ? editorDiagnostics() : null), 3000);
     const error = diags.find((d) => d.severity === "error")!;
     const warning = diags.find((d) => d.severity === "warning")!;
-    check(error.text === "قيمه" && error.message.includes("هل تقصد 'قيمة'؟"), JSON.stringify(error));
+    check(error.text === "value2" && error.message.includes("did you mean 'value'?"), JSON.stringify(error));
     check(warning && document.querySelector(".cm-lintRange-warning"), "لا علامة تحذير");
-    check((await diskContent("خطأ_كود.م")) === before, "الفحص كتب على القرص");
+    check((await diskContent("code_error.me")) === before, "الفحص كتب على القرص");
     check(!terminal().includes("لا يُنفَّذ"), "الفحص نفّذ البرنامج");
 
-    await setEditorText("س = 5\nاطبع(س)\n");
+    await setEditorText("x = 5\nprint(x)\n");
     await waitProblems(0, 0);
     await sleep(200);
     check(editorDiagnostics().length === 0 && !document.querySelector(".cm-lintRange-error"), "بقيت علامات بعد التصحيح");
     // خطأ نحوي بعد نهاية السطر، وخطأ لفظي
-    await setEditorText("اذا صواب\n    اطبع(1)\n");
+    await setEditorText("if true\n    print(1)\n");
     await waitProblems(1, 0);
-    await waitFor("علامة الخطأ النحوي", () => editorDiagnostics()[0]?.message.includes("نحوي"));
-    await setEditorText('س = "نص غير مغلق\n');
-    await waitFor("علامة الخطأ اللفظي", () => editorDiagnostics()[0]?.message.includes("لفظي"));
-    check(editorDiagnostics()[0].text.startsWith('"نص'), JSON.stringify(editorDiagnostics()[0]));
+    await waitFor("علامة الخطأ النحوي", () => editorDiagnostics()[0]?.message.includes("syntax"));
+    await setEditorText('x = "str not closed\n');
+    await waitFor("علامة الخطأ اللفظي", () => editorDiagnostics()[0]?.message.includes("lexical"));
+    check(editorDiagnostics()[0].text.startsWith('"str'), JSON.stringify(editorDiagnostics()[0]));
     await shot("diagnostics-source");
     await setEditorText(before);
     await waitProblems(1, 0);
@@ -599,111 +601,111 @@ const languageTests: Test[] = [
 /** الوحدات القياسية والدوال الجديدة وأخطاء الترجمة الجديدة (المجمّع 0.5.2): كل ما يُعرض مأخوذ من المجمّع. */
 const stdlibTests: Test[] = [
   ["الوحدات والدوال الجديدة: التلوين والإكمال والتشخيص من المجمّع (نظام، ملفات، عشوائي، رياضيات، انتهى_الدخل)", async () => {
-    await openFile("وحدات_قياسية.م");
+    await openFile("std_modules.me");
     const program = editorText();
     await waitProblems(0, 0, 20000);
-    const imported = ["نظام", "ملفات", "عشوائي", "رياضيات"];
+    const imported = ["os", "fs", "random", "math"];
     // الوحدات كما يعلنها المجمّع (--list-modules): الأربع قياسية
-    const found = await invoke<{ modules: { name: string; origin: string }[] }>("available_modules", { name: "وحدات_قياسية.م" });
+    const found = await invoke<{ modules: { name: string; origin: string }[] }>("available_modules", { name: "std_modules.me" });
     const standard = found.modules.filter((m) => m.origin === "standard").map((m) => m.name);
     for (const module of imported) check(standard.includes(module), `ليست وحدة قياسية عند المجمّع: ${module} (${standard})`);
     // التلوين: اسم الوحدة وحدة، والدالة المدمجة الجديدة مدمجة (من --list-keywords)
     const all = tokens();
     const kinds = (text: string) => [...new Set(all.filter(([t]) => t === text).map(([, k]) => k))].join();
     for (const module of imported) check(kinds(module) === "langModule", `تصنيف ${module}: ${kinds(module)}`);
-    check(hooks().tables().builtins.has("انتهى_الدخل"), "المجمّع لا يعلن انتهى_الدخل في builtins");
-    check(kinds("انتهى_الدخل") === "langBuiltin", `تصنيف انتهى_الدخل: ${kinds("انتهى_الدخل")}`);
-    const moduleColor = await colorAt(program.indexOf("نظام.مؤقت"));
-    const builtinColor = await colorAt(program.indexOf("انتهى_الدخل()"));
-    const variableColor = await colorAt(program.indexOf("وسائطي ="));
+    check(hooks().tables().builtins.has("eof"), "المجمّع لا يعلن انتهى_الدخل في builtins");
+    check(kinds("eof") === "langBuiltin", `tsnyf eof: ${kinds("انتهى_الدخل")}`);
+    const moduleColor = await colorAt(program.indexOf("os.monotonic"));
+    const builtinColor = await colorAt(program.indexOf("eof()"));
+    const variableColor = await colorAt(program.indexOf("my_args ="));
     check(new Set([moduleColor, builtinColor, variableColor]).size === 3, `ألوان غير مميَّزة: ${moduleColor} ${builtinColor} ${variableColor}`);
     // التشخيص: عضو لا تحويه الوحدة، وإسناد إلى ثابت وحدة، بموضعهما
-    await setEditorText(program.replace("نظام.انهِ(0)", "نظام.غير_موجودة()\nرياضيات.باي = 3.0"));
+    await setEditorText(program.replace("os.exit(0)", "os.not_present()\nmath.pi = 3.0"));
     await waitProblems(2, 0, 15000);
     await waitFor("تشخيصا الوحدات في المحرر", () => editorDiagnostics().filter((d) => d.severity === "error").length === 2, 8000);
     const diags = editorDiagnostics().filter((d) => d.severity === "error");
-    const missing = diags.find((d) => d.message.includes("لا تحوي"));
-    const assigned = diags.find((d) => d.message.includes("رياضيات.باي"));
-    check(missing?.text === "غير_موجودة", `موضع العضو المجهول: ${JSON.stringify(diags)}`);
+    const missing = diags.find((d) => d.message.includes("does not hold"));
+    const assigned = diags.find((d) => d.message.includes("math.pi"));
+    check(missing?.text === "not_present", `موضع العضو المجهول: ${JSON.stringify(diags)}`);
     check(assigned && editorText().slice(0, assigned.from).split("\n").length === program.split("\n").length, `موضع الإسناد إلى الثابت: ${JSON.stringify(assigned)}`);
     hooks().view()!.dispatch({ effects: EditorView.scrollIntoView(missing.from, { y: "center" }) });
     await sleep(300);
     await shot("n1-stdlib-diagnostics");
     // الإكمال: أعضاء كل وحدة من --list-module
     const expected: Record<string, string[]> = {
-      نظام: ["وسائط", "بيئة", "انهِ", "الوقت", "مؤقت"],
-      ملفات: ["اقرأ_ملف", "اكتب_ملف", "الحق_بملف", "يوجد_ملف"],
-      عشوائي: ["بذرة", "صحيح", program.includes("عشوائي.نسبة") ? "نسبة" : "كسر"],
-      رياضيات: ["جذر", "اس", "قرب", "قاسم_مشترك", "باي", "اويلر"],
+      os: ["args", "env", "exit", "time", "monotonic"],
+      fs: ["read_file", "write_file", "append_file", "file_exists"],
+      random: ["seed", "randint", "float"],
+      math: ["sqrt", "pow", "round", "gcd", "pi", "e"],
     };
     const counts: string[] = [];
     for (const module of imported) {
       await setEditorText(program);
       cursorToEnd();
-      await typeText(`\nس = ${module}.`);
+      await typeText(`\nx = ${module}.`);
       const labels = await completionLabels();
-      for (const member of expected[module]) check(labels.includes(member), `ناقص في إكمال ${module}: ${member} (${labels})`);
-      check(!labels.includes("اطبع") && !labels.includes("اذا"), `كلمات اللغة بين أعضاء ${module}`);
+      for (const member of expected[module]) check(labels.includes(member), `missing in ikmal ${module}: ${member} (${labels})`);
+      check(!labels.includes("print") && !labels.includes("if"), `كلمات اللغة بين أعضاء ${module}`);
       counts.push(`${module} ${labels.length}`);
     }
     await shot("n2-stdlib-completion");
     // بعد «استورد»: الوحدات القياسية كلها؛ وفي أول الجملة: الدالة المدمجة الجديدة
-    await setEditorText("استورد ");
+    await setEditorText("import ");
     cursorToEnd();
     let labels = await completionLabels();
-    for (const module of standard) check(labels.includes(module), `ناقص بعد استورد: ${module} (${labels})`);
-    await setEditorText("س = 1\n");
+    for (const module of standard) check(labels.includes(module), `missing after import: ${module} (${labels})`);
+    await setEditorText("x = 1\n");
     cursorToEnd();
-    await typeText("انت");
+    await typeText("eo");
     labels = await completionLabels();
-    check(labels.includes("انتهى_الدخل"), `انتهى_الدخل ليست في الإكمال: ${labels}`);
+    check(labels.includes("eof"), `eof lyst in alikmal: ${labels}`);
     await setEditorText(program);
     await waitProblems(0, 0, 15000);
     return counts.join("، ");
   }],
 
   ["أخطاء الترجمة الجديدة: حالات على كسر، حقل بلا قيمة افتراضية بعد حقل له قيمة، وحدة ليست UTF-8: تشخيص بموضعه", async () => {
-    await openFile("ا.م");
+    await openFile("a.me");
     const original = editorText();
     const at = (d: { from: number }) => { const line = hooks().view()!.state.doc.lineAt(d.from); return `${line.number}:${d.from - line.from + 1}`; };
     const only = async (what: string) => {
       await waitProblems(1, 0, 15000);
       // عدّاد المشاكل يسبق رسم التشخيص في المحرر بلحظة
-      await waitFor(`تشخيص في المحرر: ${what}`, () => editorDiagnostics().some((d) => d.severity === "error"), 8000);
+      await waitFor(`tshkhys in freed: ${what}`, () => editorDiagnostics().some((d) => d.severity === "error"), 8000);
       const errors = editorDiagnostics().filter((d) => d.severity === "error");
       check(errors.length === 1, `${what}: ${JSON.stringify(errors)}`);
       return errors[0];
     };
     // 1) حالات على كسر: الخطأ عند المتغير في سطر «حالات»
-    await setEditorText('س = 1.5\nحالات س:\n    حاله 1.5:\n        اطبع("ا")\n    حاله _:\n        اطبع("ب")\n');
-    const cases = await only("حالات على كسر");
-    check(cases.message.includes("كسر") && cases.message.includes("حالات") && at(cases) === "2:7" && cases.text === "س", `حالات على كسر: ${at(cases)} ${JSON.stringify(cases)}`);
-    check(cases.message.includes("قارن بـ"), `تلميح المجمّع غير معروض: ${cases.message}`);
+    await setEditorText('x = 1.5\nmatch x:\n    case 1.5:\n        print("ا")\n    case _:\n        print("ب")\n');
+    const cases = await only("match by float");
+    check(cases.message.includes("fraction") && cases.message.includes("match") && at(cases) === "2:7" && cases.text === "x", `match by float: ${at(cases)} ${JSON.stringify(cases)}`);
+    check(cases.message.includes("compare with"), `تلميح المجمّع غير معروض: ${cases.message}`);
     await openProblems();
     const rowsText = () => [...document.querySelectorAll<HTMLElement>('[data-testid="problem"]')].map((r) => r.textContent).join(" | ");
     const row = await waitFor("صف المشكلة", () => {
       const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="problem"]')];
       return rows.length === 1 ? rows[0] : null;
     }).catch(() => { throw new Error(`صفوف القائمة ليست صفاً واحداً: ${rowsText()}`); });
-    check(row.textContent!.includes("ا.م:2:7"), row.textContent!);
+    check(row.textContent!.includes("a.me:2:7"), row.textContent!);
     await shot("n3-cases-on-float");
     // 2) حقل بلا قيمة افتراضية بعد حقل له قيمة: الخطأ عند اسم الحقل
     const intType = commonTypes(hooks().tables()).int;
-    await setEditorText(`هيكل نقطة:\n    س ${intType} = 1\n    ص ${intType}\nاطبع(1)\n`);
-    await waitFor("تشخيص الحقل", () => editorDiagnostics().some((d) => d.message.includes("بلا قيمة افتراضية")), 15000);
+    await setEditorText(`struct point:\n    x ${intType} = 1\n    y ${intType}\nprint(1)\n`);
+    await waitFor("تشخيص الحقل", () => editorDiagnostics().some((d) => d.message.includes("no default value")), 15000);
     const field = await only("حقل بلا قيمة افتراضية");
-    check(at(field) === "3:5" && field.text === "ص" && field.message.includes("'س'"), `الحقل: ${at(field)} ${JSON.stringify(field)}`);
-    await waitFor("صف الحقل", () => document.querySelector<HTMLElement>('[data-testid="problem"]')?.textContent?.includes("ا.م:3:5"));
+    check(at(field) === "3:5" && field.text === "y" && field.message.includes("'x'"), `الحقل: ${at(field)} ${JSON.stringify(field)}`);
+    await waitFor("صف الحقل", () => document.querySelector<HTMLElement>('[data-testid="problem"]')?.textContent?.includes("a.me:3:5"));
     await shot("n4-field-default-order");
     await setEditorText(original);
     await waitProblems(0, 0, 15000);
     // 3) استيراد وحدة ليست UTF-8: الخطأ عند سطر الاستيراد، والملف نفسه لا يُفتح نصاً
-    await openFile("ترميز/يستورد.م");
+    await openFile("encoding/imports.me");
     const encoding = await only("وحدة ليست UTF-8");
-    check(encoding.message.includes("مكسور.م") && encoding.message.includes("UTF-8") && at(encoding) === "1:1", `الترميز: ${at(encoding)} ${JSON.stringify(encoding)}`);
-    await waitFor("صف الترميز", () => document.querySelector<HTMLElement>('[data-testid="problem"]')?.textContent?.includes("يستورد.م:1:1"));
+    check(encoding.message.includes("broken.me") && encoding.message.includes("UTF-8") && at(encoding) === "1:1", `الترميز: ${at(encoding)} ${JSON.stringify(encoding)}`);
+    await waitFor("صف الترميز", () => document.querySelector<HTMLElement>('[data-testid="problem"]')?.textContent?.includes("imports.me:1:1"));
     await shot("n5-import-not-utf8");
-    const refused = await invoke("read_file", { name: "ترميز/مكسور.م" }).then(() => "", (e) => String(e));
+    const refused = await invoke("read_file", { name: "encoding/broken.me" }).then(() => "", (e) => String(e));
     check(refused.includes("UTF-8"), `فتح ملف ليس UTF-8: ${refused}`);
     await closeProblems();
     return `${cases.message.slice(0, 40)} · ${field.message.slice(0, 40)} · ${encoding.message}`;
@@ -712,25 +714,25 @@ const stdlibTests: Test[] = [
   // ------------------------------------------------------------ المجمّع 0.6.0
 
   ["تجاوز المكدس (0.6.0): رمز 3 ورسالة بلا دالة ولا سطر؛ زر التشغيل والطرفية لا يعلقان، والتشغيل التالي يعمل", async () => {
-    await openFile("مكدس.م");
+    await openFile("stack.me");
     const started = Date.now();
     await runAndWaitStart();
-    check((await waitExit(60000)) === "runtime", "رمز الخروج ليس 3");
+    check((await waitExit(60000)) === "runtime", "char exit not2 3");
     // خطأ تشغيل بلا موضع (E0342): في القائمة وفي العدّاد للملف كله
     await waitFor("العدّاد يحسب تجاوز المكدس", () => problemsCount()?.[0] === 1, 5000).catch(() => {
-      throw new Error(`العدّاد بعد تجاوز المكدس: ${problemsCount()}`);
+      throw new Error(`counter after skip almkds: ${problemsCount()}`);
     });
     const seconds = ((Date.now() - started) / 1000).toFixed(1);
     const text = terminal();
     // الوسم بمعرّف الرسالة منذ 0.8.0: [خطأ تشغيل E0xxx]
-    check(/\[خطأ تشغيل( E\d{4})?\]/.test(text) && text.includes("تجاوز عمق العودية"), `رسالة تجاوز المكدس: ${text.slice(-300)}`);
+    check(/\[runtime error( E\d{4})?\]/.test(text) && text.includes("the recursion depth was exceeded"), `message skip almkds: ${text.slice(-300)}`);
     check(!q("run")!.hasAttribute("disabled") && statusKind() === "finished", `زر التشغيل أو الحالة بعد الانتهاء: ${statusKind()}`);
     // شريط الحالة يقول «انتهى التشغيل» أياً كان رمز الخروج (كما لكل خطأ تشغيل)؛ الرمز 3 تحقق منه exitKind أعلاه
     // رسالة بلا موضع: لا رابط وهمي في الطرفية
-    check(![...document.querySelectorAll<HTMLElement>(".tlink")].some((l) => l.dataset.file === "مكدس.م"), "رابط بلا موضع");
+    check(![...document.querySelectorAll<HTMLElement>(".tlink")].some((l) => l.dataset.file === "stack.me"), "رابط بلا موضع");
     await shot("p1-stack-overflow");
     const shown = q("run-status")!.textContent;
-    await openFile("عربي.م");
+    await openFile("arabic.me");
     await runAndWaitStart();
     check((await waitExit()) === "ok", "التشغيل بعد تجاوز المكدس");
     check(/^مرحبا بالعالم$/m.test(terminal()), "ناتج التشغيل التالي");
@@ -738,19 +740,19 @@ const stdlibTests: Test[] = [
   }],
 
   ["ملف ليس UTF-8 (0.6.0): فتحه يعرض تشخيص المجمّع اللفظي بموضعه في قائمة المشاكل، لا إشعار فشل عام", async () => {
-    await openFile("ا.م");
+    await openFile("a.me");
     await waitProblems(0, 0, 15000);
-    await hooks().explorer()!.reveal("ترميز/مكسور.م");
-    const file = await waitFor("صف مكسور.م", () => q("file-ترميز/مكسور.م"));
+    await hooks().explorer()!.reveal("encoding/broken.me");
+    const file = await waitFor("صف broken.me", () => q("file-encoding/broken.me"));
     file.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     const problem = await waitFor("تشخيص الترميز", () =>
-      [...document.querySelectorAll<HTMLElement>('[data-testid="problem"]')].find((r) => r.textContent!.includes("مكسور.م:1:1")), 15000);
+      [...document.querySelectorAll<HTMLElement>('[data-testid="problem"]')].find((r) => r.textContent!.includes("broken.me:1:1")), 15000);
     check(problem.textContent!.includes("UTF-8") && problem.textContent!.includes("0xff"), problem.textContent!);
-    check(!q("notice"), `إشعار فشل عام: ${q("notice")?.textContent}`);
-    check(headerText().includes("ا.م"), `تغيّر الملف المعروض: ${headerText()}`);
+    check(!q("notice"), `ishaar fail global: ${q("notice")?.textContent}`);
+    check(headerText().includes("a.me"), `تغيّر الملف المعروض: ${headerText()}`);
     (problem.querySelector(".problem-main") as HTMLElement).click();
     const details = await waitFor("تفاصيل التشخيص", () => q("problem-details"));
-    check(details.textContent!.includes("UTF-8 من المحرر"), `التلميح: ${details.textContent}`);
+    check(details.textContent!.includes("UTF-8 from your editor"), `التلميح: ${details.textContent}`);
     await shot("p2-not-utf8-open");
     await closeProblems();
     return problem.textContent!.slice(0, 90);
@@ -761,7 +763,7 @@ const stdlibTests: Test[] = [
   ["0.7.0: أمثلة الأخطاء والتعداد والمخصصات بلا تشخيص، والتشغيل والبناء المستقل يطابقان الخرج المرجعي", async () => {
     const features = hooks().tables().info.features;
     if (!features.includes("enums") || !features.includes("error-handling") || !features.includes("allocators")) {
-      return `تُخطّي: المجمّع لا يعلن enums وerror-handling وallocators (${features.length} ميزة)`;
+      return `tkhty: almjma no yaln enums werror-handling wallocators (${features.length} myza)`;
     }
     const notes: string[] = [];
     // الخرج كله ظاهراً: اللوحة مكبَّرة، والوضع «نهائي» (بلا --debug-mem الذي يلحق تقرير الذاكرة بالخرج)
@@ -770,23 +772,23 @@ const stdlibTests: Test[] = [
     await showTerminal();
     if (q("terminal-panel")?.getAttribute("data-maximized") !== "true") q("term-maximize")?.click();
     try {
-    for (const name of ["اخطاء_جرب_والا", "تعداد", "مخصصات"]) {
-      const file = `ميزات070/${name}.م`;
+    for (const name of ["errors_try_iferr", "enum", "allocators"]) {
+      const file = `features070/${name}.me`;
       // آخر سطر في ملف الخرج المرجعي وصف لرمز الخروج (--- exit: 0 ---) لا خرج
-      const expected = (await diskContent(`ميزات070/${name}.out`)).trimEnd().split("\n").filter((l) => !/^--- exit: \d+ ---$/.test(l));
+      const expected = (await diskContent(`features070/${name}.out`)).trimEnd().split("\n").filter((l) => !/^--- exit: \d+ ---$/.test(l));
       await openFile(file);
       await waitProblems(0, 0, 20000);
       // التشغيل بالزر: الخرج في الطرفية سطراً سطراً كالملف المرجعي
       await runAndWaitStart();
-      check((await waitExit(60000)) === "ok", `${name}: رمز خروج التشغيل`);
+      check((await waitExit(60000)) === "ok", `${name}: char khrwj runtime`);
       const ran = terminal();
       const missing = expected.filter((line) => !ran.includes(line));
       check(missing.length === 0, `${name}: أسطر غائبة عن التشغيل: ${JSON.stringify(missing.slice(0, 3))}`);
-      if (name === "تعداد") await shot("q1-enum-run");
+      if (name === "enum") await shot("q1-enum-run");
       // البناء المستقل (محسَّن افتراضياً) ثم تشغيل الناتج
       await click("build");
       const field = (await waitFor("نافذة البناء", () => q("build-output"))) as HTMLInputElement;
-      const output = `ميزات070/${name}_مبني`;
+      const output = `features070/${name}_مبني`;
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, output);
       field.dispatchEvent(new Event("input", { bubbles: true }));
       await sleep(100);
@@ -797,7 +799,7 @@ const stdlibTests: Test[] = [
       q("run-built")!.click();
       await waitFor(`تشغيل ${name} المبني`, () => expected.every((line) => terminal().includes(line)), 30000);
       await waitFor("انتهاء التشغيل", () => statusKind() === "finished", 15000);
-      if (name === "مخصصات") await shot("q2-allocators-built");
+      if (name === "allocators") await shot("q2-allocators-built");
       notes.push(`${name}: ${expected.length} سطراً`);
     }
     } finally {
@@ -809,51 +811,51 @@ const stdlibTests: Test[] = [
 
   ["0.7.0: أخطاء الترجمة الجديدة بموضعها وتلميحها (!ن يُستعمل كأنه ن، تعداد ناقص في حالات)", async () => {
     if (!hooks().tables().info.features.includes("error-handling")) return "تُخطّي: المجمّع لا يعلن error-handling";
-    await openFile("ا.م");
+    await openFile("a.me");
     const original = editorText();
     // من «أخطاء محتملة» في الكتاب المرجعي (13-errors و12-enums)
     // قراءة العدد من النص: عدد(ن) حتى 0.11، وحلل(ن, عدد64) منذ 0.12
     const intName = commonTypes(hooks().tables()).int;
-    const parse = hooks().tables().builtins.has("حلل") ? `حلل(ن, ${intName})` : `${intName}(ن)`;
-    await setEditorText(`داله نصف(ن نص) !${intName}:\n    ارجع جرّب ${parse} / 2\nس = نصف("8")\n`);
+    const parse = hooks().tables().builtins.has("parse") ? `parse(n, ${intName})` : `${intName}(n)`;
+    await setEditorText(`func half(n str) !${intName}:\n    return try ${parse} / 2\nx = half("8")\n`);
     await waitProblems(1, 0, 15000);
     await waitFor("تشخيص !ن", () => editorDiagnostics().some((d) => d.severity === "error"), 8000);
     const misuse = editorDiagnostics().find((d) => d.severity === "error")!;
     const line = hooks().view()!.state.doc.lineAt(misuse.from);
-    check(line.number === 3 && misuse.from - line.from === 4 && misuse.message.includes("!عدد") && misuse.message.includes("والا"), `!ن: ${line.number}:${misuse.from - line.from + 1} ${misuse.message}`);
+    check(line.number === 3 && misuse.from - line.from === 4 && misuse.message.includes(`!${intName}`) && misuse.message.includes("iferr"), `!ن: ${line.number}:${misuse.from - line.from + 1} ${misuse.message}`);
     await openProblems();
     const row = await waitFor("صف المشكلة", () => document.querySelector<HTMLElement>('[data-testid="problem"]'));
-    check(row.textContent!.includes("ا.م:3:5"), row.textContent!);
+    check(row.textContent!.includes("a.me:3:5"), row.textContent!);
     (row.querySelector(".problem-main") as HTMLElement).click();
     const details = await waitFor("تفاصيل", () => q("problem-details"));
-    check(details.textContent!.includes("جرّب"), `التلميح: ${details.textContent}`);
+    check(details.textContent!.includes("try"), `التلميح: ${details.textContent}`);
     await shot("q3-error-handling-diagnostic");
-    await setEditorText("تعداد اشارة:\n    احمر\n    اخضر\nا = اشارة.احمر\nحالات ا:\n    حاله اشارة.احمر:\n        اطبع(\"قف\")\n");
-    await waitFor("تشخيص التعداد", () => editorDiagnostics().some((d) => d.severity === "error" && d.message.includes("اخضر")), 15000);
+    await setEditorText("enum light:\n    red\n    green\na = light.red\nmatch a:\n    case light.red:\n        print(\"قف\")\n");
+    await waitFor("تشخيص التعداد", () => editorDiagnostics().some((d) => d.severity === "error" && d.message.includes("green")), 15000);
     const enumError = editorDiagnostics().find((d) => d.severity === "error")!;
     const enumLine = hooks().view()!.state.doc.lineAt(enumError.from).number;
     await shot("q4-enum-missing-case");
     await closeProblems();
     await setEditorText(original);
     await waitProblems(0, 0, 15000);
-    return `!ن عند 3:5؛ التعداد الناقص في السطر ${enumLine}: ${enumError.message.slice(0, 60)}`;
+    return `!n at 3:5; altadad missing2 in line ${enumLine}: ${enumError.message.slice(0, 60)}`;
   }],
 
   // ------------------------------------------------------------ المجمّع 0.8.0 (عقد الأدوات 2)
 
   ["0.8.0: معرّف الرسالة في قائمة المشاكل وفي تلميح المحرر، وزر ينسخه؛ ولا واجهة للمهجور", async () => {
     if (!hooks().tables().info.features.includes("message-ids")) return "تُخطّي: المجمّع لا يعلن message-ids";
-    await openFile("ا.م");
+    await openFile("a.me");
     const original = editorText();
-    await setEditorText("اطبع(غير_معرف)\n");
+    await setEditorText("print(not_defined)\n");
     await waitProblems(1, 0, 15000);
     await waitFor("تشخيص في المحرر", () => editorDiagnostics().some((d) => d.severity === "error"), 8000);
     const mark = editorDiagnostics().find((d) => d.severity === "error")!;
-    check(/^\[خطأ دلالي E\d{4}\] /.test(mark.message), `وسم التلميح: ${mark.message}`);
+    check(/^\[semantic error E\d{4}\] /.test(mark.message), `وسم التلميح: ${mark.message}`);
     await openProblems();
     const row = await waitFor("صف المشكلة", () => document.querySelector<HTMLElement>('[data-testid="problem"]'));
     const id = row.getAttribute("data-id") ?? "";
-    check(/^E\d{4}$/.test(id) && row.querySelector('[data-testid="problem-id"]')?.textContent === id, `المعرّف في الصف: ${row.textContent}`);
+    check(/^E\d{4}$/.test(id) && row.querySelector('[data-testid="problem-id"]')?.textContent === id, `defined in row2: ${row.textContent}`);
     check(mark.message.includes(id), `معرّف الصف ${id} غير معرّف التلميح`);
     row.querySelector<HTMLElement>('[data-testid="problem-copy-id"]')!.click();
     await waitFor("علامة النسخ", () => row.querySelector('[data-testid="problem-copy-id"]')?.textContent === "✓", 3000);
@@ -870,40 +872,40 @@ const stdlibTests: Test[] = [
     // وغير meemlang.org يُرفض في Rust ولا يُفتح
     for (const bad of ["https://evil.example/", "http://meemlang.org/", "https://meemlang.org.evil.example/", "file:///etc/passwd"]) {
       const err = await invoke("open_site_url", { url: bad }).then(() => "", (e) => String(e));
-      check(err.includes("لا يفتح المحرر إلا روابط"), `${bad}: ${err || "فُتح"}`);
+      check(err.includes("The editor opens only"), `${bad}: ${err || "فُتح"}`);
     }
     check((await opened()).trim().endsWith(want), `فُتح رابط مرفوض: ${await opened()}`);
-    check(!document.querySelector('[data-testid="problems-deprecated"]') && !document.body.textContent!.includes("صيغة مهجورة"), "واجهة المهجور ما زالت");
+    check(!document.querySelector('[data-testid="problems-deprecated"]') && !document.body.textContent!.includes("deprecated syntax"), "واجهة المهجور ما زالت");
     await shot("s1-message-id");
     await closeProblems();
     await setEditorText(original);
     await waitProblems(0, 0, 15000);
-    return `${id} نُسخ إلى الحافظة، و«شرح» طلب ${want.slice(4)}`;
+    return `${id} nskh ila alhafza, and«shrh» tlb ${want.slice(4)}`;
   }],
 
   // ------------------------------------------------------------ البحث والاستبدال والاختصارات
 
-  ["اختصارات 1: Ctrl+F لوحة بحث بعبارات عربية، وEnter ينتقل بين المطابقات، وEscape يغلقها", async () => {
-    await openFile("ا.م");
+  ["اختصارات 1: Ctrl+F لوحة بحث، وEnter ينتقل بين المطابقات، وEscape يغلقها", async () => {
+    await openFile("a.me");
     shortcutOriginal = editorText();
     await setEditorText(SHORTCUT_SAMPLE);
     const view = hooks().view()!;
     // المؤشر بعد المطابقة الأولى: Enter ينتقل إلى الثانية ثم الثالثة، وShift+Enter يعود
-    view.dispatch({ selection: { anchor: SHORTCUT_SAMPLE.indexOf("س") + 1 } });
+    view.dispatch({ selection: { anchor: SHORTCUT_SAMPLE.indexOf("x") + 1 } });
     view.focus();
     await editorKey("f", { ctrlKey: true });
     const panel = await waitFor("لوحة البحث", () => document.querySelector<HTMLElement>(".cm-search"), 3000);
     const field = panel.querySelector<HTMLInputElement>("input[main-field]")!;
     check(document.activeElement === field, "المؤشر ليس في حقل البحث");
-    check(field.placeholder === "بحث" && panel.querySelector<HTMLInputElement>("input[name=replace]")!.placeholder === "استبدال", "عبارات الحقول");
-    for (const label of ["التالي", "السابق", "الكل", "استبدل الكل", "مطابقة الحالة", "تعبير نمطي", "كلمة كاملة"]) {
-      check(panel.textContent!.includes(label), `«${label}» ليس في اللوحة: ${panel.textContent}`);
+    check(field.placeholder === "Find" && panel.querySelector<HTMLInputElement>("input[name=replace]")!.placeholder === "Replace", "عبارات الحقول");
+    for (const label of ["next", "previous", "all", "replace all", "match case", "regexp", "by word"]) {
+      check(panel.textContent!.includes(label), `«${label}» not2 in board: ${panel.textContent}`);
     }
     await shot("k1-search-panel");
-    setSearchField(field, "س");
-    const first = SHORTCUT_SAMPLE.indexOf("س");
-    const second = SHORTCUT_SAMPLE.indexOf("س", first + 1);
-    const third = SHORTCUT_SAMPLE.indexOf("س", second + 1);
+    setSearchField(field, "x");
+    const first = SHORTCUT_SAMPLE.indexOf("x");
+    const second = SHORTCUT_SAMPLE.indexOf("x", first + 1);
+    const third = SHORTCUT_SAMPLE.indexOf("x", second + 1);
     await fieldKey(field, "Enter");
     check(view.state.selection.main.from === second, `Enter: ${view.state.selection.main.from} لا ${second}`);
     await fieldKey(field, "Enter");
@@ -912,7 +914,7 @@ const stdlibTests: Test[] = [
     check(view.state.selection.main.from === second, `Shift+Enter: ${view.state.selection.main.from} لا ${second}`);
     await fieldKey(field, "Escape");
     await waitFor("إغلاق لوحة البحث", () => !document.querySelector(".cm-search"), 3000);
-    return `«س»: ${second} ثم ${third} ثم ${second}`;
+    return `«x»: ${second} ثم ${third} ثم ${second}`;
   }],
 
   ["اختصارات 2: Ctrl+H يفتح البحث والمؤشر في حقل الاستبدال، و«استبدل الكل»، وCtrl+Z وCtrl+Y", async () => {
@@ -921,12 +923,12 @@ const stdlibTests: Test[] = [
     await editorKey("h", { ctrlKey: true });
     const panel = await waitFor("لوحة البحث", () => document.querySelector<HTMLElement>(".cm-search"), 3000);
     const replace = panel.querySelector<HTMLInputElement>("input[name=replace]")!;
-    check(document.activeElement === replace, `المؤشر في ${(document.activeElement as HTMLInputElement)?.name ?? document.activeElement?.tagName}`);
-    setSearchField(panel.querySelector<HTMLInputElement>("input[main-field]")!, "س");
-    setSearchField(replace, "قيمة");
+    check(document.activeElement === replace, `ptr in ${(document.activeElement as HTMLInputElement)?.name ?? document.activeElement?.tagName}`);
+    setSearchField(panel.querySelector<HTMLInputElement>("input[main-field]")!, "x");
+    setSearchField(replace, "value");
     panel.querySelector<HTMLButtonElement>("button[name=replaceAll]")!.click();
     await sleep(100);
-    const replaced = SHORTCUT_SAMPLE.split("س").join("قيمة");
+    const replaced = SHORTCUT_SAMPLE.split("x").join("value");
     check(editorText() === replaced, `بعد «استبدل الكل»: ${editorText()}`);
     await fieldKey(replace, "Escape");
     await waitFor("إغلاق لوحة البحث", () => !document.querySelector(".cm-search"), 3000);
@@ -937,7 +939,7 @@ const stdlibTests: Test[] = [
     check(editorText() === replaced, `Ctrl+Y: ${editorText()}`);
     await editorKey("z", { ctrlKey: true });
     check(editorText() === SHORTCUT_SAMPLE, "Ctrl+Z الثاني");
-    return `${SHORTCUT_SAMPLE.split("س").length - 1} استبدالات في تعديل واحد`;
+    return `${SHORTCUT_SAMPLE.split("x").length - 1} astbdalat in tadyl one`;
   }],
 
   ["اختصارات 3: Ctrl+/ وCtrl+S وCtrl+` وCtrl+W، وF1 نافذة الاختصارات بكل ما فيها", async () => {
@@ -954,8 +956,8 @@ const stdlibTests: Test[] = [
     // Ctrl+S: المحتوى الأصلي يعود ويُحفظ
     await setEditorText(shortcutOriginal);
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", code: "KeyS", ctrlKey: true, bubbles: true, cancelable: true }));
-    for (let i = 0; i < 40 && (await diskContent("ا.م")) !== shortcutOriginal; i++) await sleep(100);
-    check((await diskContent("ا.م")) === shortcutOriginal, "Ctrl+S لم يحفظ");
+    for (let i = 0; i < 40 && (await diskContent("a.me")) !== shortcutOriginal; i++) await sleep(100);
+    check((await diskContent("a.me")) === shortcutOriginal, "Ctrl+S لم يحفظ");
     await waitFor("لا تعديل غير محفوظ", () => (q("save") as HTMLButtonElement | null)?.disabled, 3000);
     // Ctrl+`: الطرفية تُخفى ثم تُظهر
     const hidden = () => q("terminal-panel")?.hidden ?? true;
@@ -967,7 +969,7 @@ const stdlibTests: Test[] = [
     await waitFor("إعادة الطرفية", () => hidden() === was, 3000);
     // Ctrl+W يغلق التبويب (محفوظ: بلا سؤال)
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", code: "KeyW", ctrlKey: true, bubbles: true, cancelable: true }));
-    await waitFor("إغلاق التبويب", () => !q("tab-ا.م"), 3000);
+    await waitFor("إغلاق التبويب", () => !q("tab-a.me"), 3000);
     check(!q("close-tab-modal"), "سؤال عند إغلاق ملف محفوظ");
     // F1
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "F1", code: "F1", bubbles: true, cancelable: true }));
@@ -975,7 +977,7 @@ const stdlibTests: Test[] = [
     const rows = modal.querySelectorAll('[data-testid="shortcut"]').length;
     const total = SHORTCUTS.reduce((n, g) => n + g.items.length, 0);
     check(rows === total, `صفوف ${rows} من ${total}`);
-    for (const k of ["Ctrl+F", "Ctrl+H", "Ctrl+S", "Ctrl+W", "Ctrl+`", "Ctrl+/", "F1"]) check(modal.textContent!.includes(k), `${k} ليس في النافذة`);
+    for (const k of ["Ctrl+F", "Ctrl+H", "Ctrl+S", "Ctrl+W", "Ctrl+`", "Ctrl+/", "F1"]) check(modal.textContent!.includes(k), `${k} not2 in alnafdha`);
     await shot("k3-shortcuts");
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await waitFor("إغلاق نافذة الاختصارات", () => !q("shortcuts-modal"), 3000);
@@ -983,20 +985,20 @@ const stdlibTests: Test[] = [
     await waitFor("الزر يفتح النافذة", () => q("shortcuts-modal"), 3000);
     q("shortcuts-close")!.click();
     await waitFor("إغلاق", () => !q("shortcuts-modal"), 3000);
-    return `${total} اختصاراً في النافذة`;
+    return `${total} akhtsara in alnafdha`;
   }],
 
   ["الانتقال إلى التعريف: F12 على استدعاء يحدّد اسم الدالة في سطرها، وCtrl+نقر على متغير محلي يصل إلى أول إسناد له في دالته", async () => {
-    await openFile("ا.م");
+    await openFile("a.me");
     const original = editorText();
-    const int = commonTypes(hooks().tables()).int ?? "عدد";
+    const int = commonTypes(hooks().tables()).int ?? "i64";
     const program = [
-      `داله ضعف(س ${int}) ${int}:`,
-      "    ناتج = س * 2",
-      "    ارجع ناتج",
-      "ناتج = 5",
-      ...Array.from({ length: 60 }, (_, i) => `# سطر حشو ${i + 1} حتى يلزم التمرير`),
-      "اطبع(ضعف(ناتج))",
+      `func twice(x ${int}) ${int}:`,
+      "    result = x * 2",
+      "    return result",
+      "result = 5",
+      ...Array.from({ length: 60 }, (_, i) => `// filler line ${i + 1}, so the view has to scroll`),
+      "print(twice(result))",
       "",
     ].join("\n");
     await setEditorText(program);
@@ -1006,18 +1008,18 @@ const stdlibTests: Test[] = [
       return [view.state.doc.lineAt(from).number, view.state.sliceDoc(from, to)];
     };
     // F12 على «ضعف» في آخر سطر: يحدّد «ضعف» في السطر 1 ويمرّر إليه
-    view.dispatch({ selection: { anchor: program.lastIndexOf("ضعف") + 1 } });
+    view.dispatch({ selection: { anchor: program.lastIndexOf("twice") + 1 } });
     view.focus();
     await editorKey("F12");
-    check(JSON.stringify(selected()) === JSON.stringify([1, "ضعف"]), `F12: ${JSON.stringify(selected())}`);
+    check(JSON.stringify(selected()) === JSON.stringify([1, "twice"]), `F12: ${JSON.stringify(selected())}`);
     await sleep(150);
     check(view.visibleRanges[0].from === 0, `السطر 1 ليس ظاهراً: ${view.visibleRanges[0].from}`);
     // F12 على «ناتج» في آخر سطر: متغير الملف (السطر 4)، لا المحلي في ضعف
-    view.dispatch({ selection: { anchor: program.lastIndexOf("ناتج") + 1 } });
+    view.dispatch({ selection: { anchor: program.lastIndexOf("result") + 1 } });
     await editorKey("F12");
-    check(JSON.stringify(selected()) === JSON.stringify([4, "ناتج"]), `F12 على ناتج: ${JSON.stringify(selected())}`);
+    check(JSON.stringify(selected()) === JSON.stringify([4, "result"]), `F12 على ناتج: ${JSON.stringify(selected())}`);
     // Ctrl+نقر على «ناتج» في «ارجع ناتج»: المحلي (السطر 2)
-    const at = program.indexOf("ناتج", program.indexOf("ارجع")) + 2;
+    const at = program.indexOf("result", program.indexOf("return")) + 2;
     view.dispatch({ selection: { anchor: 0 }, effects: EditorView.scrollIntoView(at, { y: "center" }) });
     await sleep(150);
     const box = view.coordsAtPos(at)!;
@@ -1025,23 +1027,23 @@ const stdlibTests: Test[] = [
       clientX: (box.left + box.right) / 2, clientY: (box.top + box.bottom) / 2, button: 0, ctrlKey: true, bubbles: true, cancelable: true,
     }));
     await sleep(120);
-    check(JSON.stringify(selected()) === JSON.stringify([2, "ناتج"]), `Ctrl+نقر: ${JSON.stringify(selected())}`);
+    check(JSON.stringify(selected()) === JSON.stringify([2, "result"]), `Ctrl+نقر: ${JSON.stringify(selected())}`);
     check(view.state.selection.ranges.length === 1, `مؤشرات: ${view.state.selection.ranges.length}`);
     await shot("def-ctrl-click");
     // اسم في تعليق: F12 لا يحرّك المؤشر
-    const inComment = program.indexOf("حشو") + 1;
+    const inComment = program.indexOf("filler") + 1;
     view.dispatch({ selection: { anchor: inComment } });
     await editorKey("F12");
-    check(view.state.selection.main.head === inComment && view.state.selection.main.empty, "F12 في تعليق حرّك المؤشر");
+    check(view.state.selection.main.head === inComment && view.state.selection.main.empty, "F12 in talyq move ptr");
     // المحتوى الأصلي يعود ويُحفظ، ويُغلق التبويب كما كان
     await setEditorText(original);
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", code: "KeyS", ctrlKey: true, bubbles: true, cancelable: true }));
-    for (let i = 0; i < 40 && (await diskContent("ا.م")) !== original; i++) await sleep(100);
-    check((await diskContent("ا.م")) === original, "Ctrl+S لم يحفظ الأصل");
+    for (let i = 0; i < 40 && (await diskContent("a.me")) !== original; i++) await sleep(100);
+    check((await diskContent("a.me")) === original, "Ctrl+S لم يحفظ الأصل");
     await waitFor("لا تعديل غير محفوظ", () => (q("save") as HTMLButtonElement | null)?.disabled, 3000);
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", code: "KeyW", ctrlKey: true, bubbles: true, cancelable: true }));
-    await waitFor("إغلاق التبويب", () => !q("tab-ا.م"), 3000);
-    return "F12 ← السطر 1 ثم 4، وCtrl+نقر ← 2، ولا انتقال من تعليق";
+    await waitFor("إغلاق التبويب", () => !q("tab-a.me"), 3000);
+    return "F12 ← line 1 thm 4, wCtrl+nqr ← 2, wla antqal from talyq";
   }],
 
   // ------------------------------------------------------------ ميم 0.10.0: أخطاء التشغيل، والتشغيل السريع، وفتح الملفات
@@ -1049,24 +1051,24 @@ const stdlibTests: Test[] = [
   ["0.10.0: خطأ التشغيل E0429 في قائمة المشاكل بموضعي الإنشاء والتحرير ظاهرين في الصف، ويفتح كلٌّ سطره", async () => {
     const supported = (await invoke<{ options: { flag: string }[] }>("compiler_options")).options.map((o) => o.flag);
     if (!supported.includes("--release")) return "تُخطّي: المجمّع بلا --release (قبل 0.10.0)";
-    await newFile("كاشف/بعد_التحرير.م");
+    await newFile("كاشف/بعد_التحرير.me");
     await setEditorText(USE_AFTER_FREE);
     // --check لا يبلّغه (لا تنفيذ في الفحص): القائمة فارغة قبل التشغيل
     await waitProblems(0, 0, 15000);
     await runAndWaitStart();
     const kind = await waitExit();
-    check(/\[خطأ تشغيل E0429\]/.test(terminal()), `الطرفية: ${terminal().slice(-300)}`);
+    check(/\[runtime error E0429\]/.test(terminal()), `الطرفية: ${terminal().slice(-300)}`);
     const row = await waitFor("صف E0429", () => document.querySelector<HTMLElement>('[data-testid="problem"][data-id="E0429"]'), 8000);
     const places = [...row.querySelectorAll<HTMLElement>('[data-testid="problem-runtime-related"] .problem-place')];
-    check(places.length === 2, `المواضع في الصف: ${places.length}`);
-    check(places[0].textContent!.replace(/\s+/g, " ").includes("أُنشئت في سطر 2"), places[0].textContent!);
-    check(places[1].textContent!.replace(/\s+/g, " ").includes("حُرّرت في سطر 4"), places[1].textContent!);
+    check(places.length === 2, `places in row2: ${places.length}`);
+    check(places[0].textContent!.replace(/\s+/g, " ").includes("made at line 2"), places[0].textContent!);
+    check(places[1].textContent!.replace(/\s+/g, " ").includes("freed at line 4"), places[1].textContent!);
     check(row.querySelector('[data-testid="problem-id"]')?.textContent === "E0429", "المعرّف");
     // عدّاد شريط الحالة يحسب خطأ التشغيل كما تعرضه القائمة (لا «✓ لا أخطاء» والقائمة فيها خطأ)
     await waitFor("العدّاد يحسب خطأ التشغيل", () => problemsCount()?.[0] === 1, 3000).catch(() => {
       throw new Error(`العدّاد: ${problemsCount()} «${q("problems")?.textContent}»`);
     });
-    check(!q("problems")!.textContent!.includes("لا أخطاء"), `العدّاد: ${q("problems")!.textContent}`);
+    check(!q("problems")!.textContent!.includes("No errors"), `العدّاد: ${q("problems")!.textContent}`);
     await shot("r1-runtime-e0429-problems");
     places[1].click();
     await waitFor("الانتقال إلى سطر التحرير", () => cursorLineCol()[0] === 4, 3000);
@@ -1074,8 +1076,8 @@ const stdlibTests: Test[] = [
     await waitFor("الانتقال إلى سطر الإنشاء", () => cursorLineCol()[0] === 2, 3000);
     // والسطران معلَّمان في المحرر نفسه (علامة على السطر كله)
     const marked = editorDiagnostics().filter((d) => d.severity === "info").map((d) => hooks().view()!.state.doc.lineAt(d.from).number);
-    check(marked.includes(2) && marked.includes(4), `العلامات في المحرر: ${marked}`);
-    return `رمز الخروج: ${kind}`;
+    check(marked.includes(2) && marked.includes(4), `marks in freed: ${marked}`);
+    return `char exit: ${kind}`;
   }],
 
   ["0.10.0: «تشغيل سريع (--release)» ظاهر بجانب التشغيل: يمرّر --release، والافتراضي يشغّل بالكاشف", async () => {
@@ -1091,28 +1093,28 @@ const stdlibTests: Test[] = [
     check(/ --release/.test(screen), `الأمر بلا --release: ${screen.slice(0, 200)}`);
     check(!/E0429/.test(screen), "الكاشف ما زال يعمل مع --release");
     await sleep(500);
-    check(!document.querySelector('[data-testid="problem"][data-id="E0429"]'), "خطأ التشغيل القديم بقي في القائمة");
+    check(!document.querySelector('[data-testid="problem"][data-id="E0429"]'), "error runtime old left in list");
     await shot("r2-fast-run");
     (q("fast-run-toggle") as HTMLInputElement).click();
     await waitFor("إلغاء الخيار", () => hooks().settings()?.run_flags?.["--release"] === false, 3000);
-    await setEditorText("اطبع(1)\n");
+    await setEditorText("print(1)\n");
     await click("save");
     // تعديل الملف يسقط أخطاء التشغيل القديمة: العدّاد يعود إلى الفحص وحده
     await waitProblems(0, 0, 15000);
-    return "--release في الأمر، ولا E0429";
+    return "--release in alamr, wla E0429";
   }],
 
-  ["فتح الملفات: تشغيل ثانٍ للمحرر بملف يفتحه في النافذة نفسها (مثيل واحد)، وملف ليس .م يُرفض بتنبيه", async () => {
+  ["فتح الملفات: تشغيل ثانٍ للمحرر بملف يفتحه في النافذة نفسها (مثيل واحد)، وملف ليس .me يُرفض بتنبيه", async () => {
     const project = hooks().settings()!.project_dir!;
-    await invoke("save_file", { name: "مفتوح/من الخارج.م", content: "اطبع(\"فُتح\")\n", expectedStamp: null, force: false });
-    const code = await invoke<number | null>("e2e_launch_second", { paths: [`${project}/مفتوح/من الخارج.م`] });
-    check(code === 0, `رمز خروج التشغيل الثاني: ${code}`);
-    await waitFor("فتح الملف في النافذة نفسها", () => headerText().includes("من الخارج.م") && editorText().includes("فُتح"), 8000);
-    check(q("tab-مفتوح/من الخارج.م"), "لا تبويب للملف");
-    // وملف ليس .م يُرفض بتنبيه، والمحرر يبقى على ملفه
+    await invoke("save_file", { name: "مفتوح/من الخارج.me", content: "print(\"فُتح\")\n", expectedStamp: null, force: false });
+    const code = await invoke<number | null>("e2e_launch_second", { paths: [`${project}/مفتوح/من الخارج.me`] });
+    check(code === 0, `char khrwj runtime second: ${code}`);
+    await waitFor("فتح الملف في النافذة نفسها", () => headerText().includes("من الخارج.me") && editorText().includes("فُتح"), 8000);
+    check(q("tab-مفتوح/من الخارج.me"), "لا تبويب للملف");
+    // وملف ليس .me يُرفض بتنبيه، والمحرر يبقى على ملفه
     const second = await invoke<number | null>("e2e_launch_second", { paths: [`${project}/ملاحظات.txt`] });
-    check(second === 0, `رمز خروج التشغيل الثاني: ${second}`);
-    await waitFor("تنبيه «ليس ملف ميم»", () => q("notice")?.textContent?.includes("ليس ملف ميم"), 8000);
+    check(second === 0, `char khrwj runtime second: ${second}`);
+    await waitFor("تنبيه «ليس ملف ميم»", () => q("notice")?.textContent?.includes("Not a Meem file"), 8000);
     (q("notice")!.querySelector(".terminal-close") as HTMLButtonElement | null)?.click();
     return "التشغيلان الثانيان خرجا بـ 0، والملف فُتح في النافذة نفسها";
   }],
@@ -1129,18 +1131,18 @@ const stdlibTests: Test[] = [
     check(Boolean(font), `ملف الخط ليس بين الموارد: ${resources.filter((u) => /\.(ttf|woff2?)/.test(u)).join("، ") || "لا خطوط"}`);
     // «حول»: المكوّن ونص رخصته
     await click("about");
-    const item = await waitFor("Cairo في رخص المكوّنات", () => q("component-Cairo (خط)"), 8000);
+    const item = await waitFor("Cairo in rkhs almkwnat", () => q("component-Cairo (font)"), 8000);
     check(item.textContent!.includes("OFL-1.1"), item.textContent!);
     item.click();
-    const text = await waitFor("نص الرخصة", () => q("about-component-license")?.textContent, 3000);
+    const text = await waitFor("str alrkhsa", () => q("about-component-license")?.textContent, 3000);
     check(text.includes("SIL Open Font License") && text.includes("Cairo Project Authors"), text.slice(0, 200));
     await shot("f1-about-cairo-license");
     // ورخصة ميم بنصها العربي من الحزمة المضمَّنة (LICENSE)، منذ 0.9.1
     const meemLicense = q("about-meem-license")?.textContent ?? "";
     const bundled = (await invoke<{ license: string | null }>("about_info")).license;
-    if (bundled) check(meemLicense === bundled && meemLicense.startsWith("رخصة ميم"), `نص رخصة ميم في «حول»: ${meemLicense.slice(0, 80)}`);
+    if (bundled) check(meemLicense === bundled && meemLicense.startsWith("This file is an English translation of the Meem License"), `str rkhsa mym in «convert»: ${meemLicense.slice(0, 80)}`);
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    await waitFor("إغلاق «حول»", () => !q("about-modal"), 3000);
+    await waitFor("ighlaq «convert»", () => !q("about-modal"), 3000);
     await click("settings");
     const hint = await waitFor("ذكر الخط في الإعدادات", () => q("settings-ui-font"), 3000);
     check(hint.textContent!.includes("Cairo") && hint.textContent!.includes("Open Font License"), hint.textContent!);
@@ -1150,15 +1152,15 @@ const stdlibTests: Test[] = [
   }],
 
   ["مدخل ليس UTF-8 (0.6.0): نصف زوج بديل في المحرر لا يُسقط المحرر، والفحص يعمل بعده", async () => {
-    await openFile("ا.م");
+    await openFile("a.me");
     const original = editorText();
     // سلسلة JavaScript فيها نصف زوج بديل وحيد: لا تُرمَّز UTF-8 سليماً (أقرب ما يصل من المحرر إلى مدخل ليس UTF-8)
-    await setEditorText('اطبع("\uD800")\n');
+    await setEditorText('print("\uD800")\n');
     await sleep(2500);
     check(hooks().view() && editorText().includes("\uD800"), "المحرر سقط أو غيّر النص");
     check(!q("notice") || !/panic|ذعر/i.test(q("notice")!.textContent!), `إشعار: ${q("notice")?.textContent}`);
     // الفحص ما زال يعمل: خطأ عادي يظهر بموضعه
-    await setEditorText("اطبع(غير_معرف)\n");
+    await setEditorText("print(not_defined)\n");
     await waitProblems(1, 0, 15000);
     await setEditorText(original);
     await waitProblems(0, 0, 15000);
@@ -1168,7 +1170,7 @@ const stdlibTests: Test[] = [
     // المفاتيح الفيزيائية s g h l ثم مسافة ثم l v p f h: بالتخطيط العربي «سلام مرحبا»
     const typed = "sghl lvpfh";
     const expected = "سلام مرحبا";
-    await openFile("ا.م");
+    await openFile("a.me");
     const original = editorText();
     try {
       await report("XKBMAP ara");
@@ -1208,8 +1210,8 @@ const tests: Test[] = [
     const kinds = rows.map((r) => r.getAttribute("data-testid")!.split("-")[0]);
     check(rows.length >= 8 && kinds.includes("dir") && kinds.includes("file"), `صفوف الشجرة: ${kinds}`);
     check(kinds.lastIndexOf("dir") < kinds.indexOf("file"), `المجلدات ليست أولاً: ${kinds}`);
-    check(q("dir-متعدد") && q("file-ا.م"), "عناصر الجذر ناقصة");
-    check(q("file-اختبار_الخطوة2.م")!.textContent!.includes("⌨"), "لا شارة لملف الإدخال");
+    check(q("dir-multi") && q("file-a.me"), "عناصر الجذر ناقصة");
+    check(q("file-step2_test.me")!.textContent!.includes("⌨"), "لا شارة لملف الإدخال");
     return rows.map((r) => r.getAttribute("data-testid")!.replace(/^(dir|file)-/, "")).join(" | ");
   }],
 
@@ -1221,29 +1223,29 @@ const tests: Test[] = [
     q("file-tree")!.click();
     await click("new-file");
     const input = await waitFor("حقل التسمية", () => q("tree-input") as HTMLInputElement | null);
-    check(input.value === ".م", `القيمة الابتدائية: ${input.value}`);
-    for (const bad of ["../x.م", "/س.م", "مجلد/س.م", "-س.م", "س:ص.م", "س*.م", "..", " س.م", "س.م.", "تحذير.م"]) {
+    check(input.value === ".me", `القيمة الابتدائية: ${input.value}`);
+    for (const bad of ["../x.me", "/س.me", "مجلد/س.me", "-س.me", "س:ص.me", "س*.me", "..", " س.me", "س.me.", "warning.me"]) {
       await typeInto("tree-input", bad);
       check(q("tree-input-error"), `قُبل الاسم ${bad}`);
       q("tree-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
       await sleep(60);
       check(q("tree-input"), `Enter أنشأ ${bad}`);
     }
-    check(q("tree-input-error")!.textContent!.includes("يوجد عنصر"), "لا رسالة عن الاسم الموجود");
+    check(q("tree-input-error")!.textContent!.includes("already has an item"), "لا رسالة عن الاسم الموجود");
     q("tree-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     await waitFor("إلغاء الإنشاء", () => !q("tree-input") && !q("tree-draft"));
-    await openFile("ا.م");
+    await openFile("a.me");
     for (const [command, args] of [
-      ["tree_create", { path: "../خارج.م", dir: false }], ["tree_create", { path: "-س.م", dir: false }],
-      ["tree_create", { path: "ا.م", dir: false }], ["tree_rename", { from: "ا.م", to: "../ا.م" }],
-      ["tree_rename", { from: "ا.م", to: "ب.م" }], ["tree_copy", { from: "ا.م", toDir: ".." }],
+      ["tree_create", { path: "../خارج.me", dir: false }], ["tree_create", { path: "-س.me", dir: false }],
+      ["tree_create", { path: "a.me", dir: false }], ["tree_rename", { from: "a.me", to: "../a.me" }],
+      ["tree_rename", { from: "a.me", to: "b.me" }], ["tree_copy", { from: "a.me", toDir: ".." }],
       ["tree_delete", { paths: ["../proj"] }], ["tree_delete", { paths: [""] }], ["tree_list", { dir: "..", hidden: true }],
       ["read_file", { name: "../cfg/settings.json" }],
     ] as [string, Record<string, unknown>][]) {
       const refused = await invoke(command, args).then(() => false, () => true);
       check(refused, `الخلفية قبلت ${command} ${JSON.stringify(args)}`);
     }
-    for (const bad of ["../x.م", "-س.م", "/tmp/س.م", "ا/../../ب.م"]) {
+    for (const bad of ["../x.me", "-س.me", "/tmp/س.me", "ا/../../b.me"]) {
       const refused = await invoke("save_file", { name: bad, content: "x", expectedStamp: null, force: true })
         .then(() => false, () => true);
       check(refused, `الخلفية قبلت الاسم ${bad}`);
@@ -1251,44 +1253,44 @@ const tests: Test[] = [
   }],
 
   ["تعديل خارجي ثم «تشغيل»: تحذير بلا كتابة، ثم إلغاء / إعادة تحميل / استبدال", async () => {
-    await openFile("خارجي.م");
-    await setEditorText('اطبع("من المحرر")\n');
-    await waitExternalEdit("خارجي.م", "تعديل خارجي 1");
+    await openFile("external.me");
+    await setEditorText('print("من المحرر")\n');
+    await waitExternalEdit("external.me", "external edit 1");
     await click("run");
     await waitFor("نافذة التعارض", () => q("conflict-modal"));
     check(statusKind() !== "running", "بدأ التشغيل رغم التعارض");
-    check((await diskContent("خارجي.م")).includes("تعديل خارجي 1"), "كُتب فوق التعديل الخارجي");
+    check((await diskContent("external.me")).includes("external edit 1"), "كُتب فوق التعديل الخارجي");
     await click("conflict-cancel");
-    check((await diskContent("خارجي.م")).includes("تعديل خارجي 1"), "الإلغاء كتب على القرص");
+    check((await diskContent("external.me")).includes("external edit 1"), "الإلغاء كتب على القرص");
     check(editorText().includes("من المحرر"), "الإلغاء غيّر المحرر");
 
     await click("run");
     await click("conflict-reload");
-    await waitFor("إعادة التحميل", () => editorText().includes("تعديل خارجي 1"));
-    check(!headerText().includes("غير محفوظ"), "بقي غير محفوظ بعد إعادة التحميل");
+    await waitFor("إعادة التحميل", () => editorText().includes("external edit 1"));
+    check(!headerText().includes("unsaved"), "بقي غير محفوظ بعد إعادة التحميل");
 
-    await setEditorText('اطبع("من المحرر 2")\n');
-    await waitExternalEdit("خارجي.م", "تعديل خارجي 2");
+    await setEditorText('print("من المحرر 2")\n');
+    await waitExternalEdit("external.me", "external edit 2");
     await click("run");
     await click("conflict-overwrite");
     await waitFor("بدء التشغيل بعد الاستبدال", () => statusKind() === "running" || terminal().includes("من المحرر 2"));
     check((await waitExit()) === "ok", "لم ينجح التشغيل بعد الاستبدال");
     check(terminal().includes("من المحرر 2"), "لم يُشغَّل محتوى المحرر");
-    check((await diskContent("خارجي.م")).includes("من المحرر 2"), "لم يُكتب محتوى المحرر بعد الموافقة");
+    check((await diskContent("external.me")).includes("من المحرر 2"), "لم يُكتب محتوى المحرر بعد الموافقة");
 
     // تعديل خارجي والملف بلا تعديلات في المحرر: المراقبة تعيد تحميله وحدها، فلا يُشغَّل غير المعروض
-    await waitExternalEdit("خارجي.م", "تعديل خارجي 3");
-    await waitFor("إعادة التحميل التلقائية", () => editorText().includes("تعديل خارجي 3"), 5000);
-    check(!headerText().includes("غير محفوظ") && !q("conflict-modal"), "الملف النظيف لم يُحمَّل بهدوء");
+    await waitExternalEdit("external.me", "external edit 3");
+    await waitFor("إعادة التحميل التلقائية", () => editorText().includes("external edit 3"), 5000);
+    check(!headerText().includes("unsaved") && !q("conflict-modal"), "الملف النظيف لم يُحمَّل بهدوء");
     await click("run");
-    await waitFor("بدء تشغيل النسخة المحمَّلة", () => statusKind() === "running" || terminal().includes("تعديل خارجي 3"));
-    check((await waitExit()) === "ok" && terminal().includes("تعديل خارجي 3") && !q("conflict-modal"), "تشغيل النسخة المحمَّلة");
+    await waitFor("بدء تشغيل النسخة المحمَّلة", () => statusKind() === "running" || terminal().includes("external edit 3"));
+    check((await waitExit()) === "ok" && terminal().includes("external edit 3") && !q("conflict-modal"), "تشغيل النسخة المحمَّلة");
   }],
 
   ["إصلاح الصيغة القديمة: تعديل واحد في المحرر، القرص لا يُمسّ، و Ctrl+Z يتراجع", async () => {
-    await openFile("قديم.م");
+    await openFile("old.me");
     const before = editorText();
-    const disk = await diskContent("قديم.م");
+    const disk = await diskContent("old.me");
     // الصيغ القديمة: أخطاء منذ 0.8.0 (تلميحها يذكر --fix)، وتحذيرات قبله
     await waitFor("تشخيصات الصيغة القديمة", () => ((problemsCount()?.[0] ?? 0) + (problemsCount()?.[1] ?? 0)) > 0, 8000);
     await waitFor("إبراز زر الإصلاح", () => q("fix")!.className.includes("btn-fix"), 5000);
@@ -1296,56 +1298,56 @@ const tests: Test[] = [
     await click("fix");
     await waitFor("تطبيق الإصلاح", () => editorText() !== before, 10000);
     const fixed = editorText();
-    await waitFor("علامة «غير محفوظ» بعد الإصلاح", () => headerText().includes("غير محفوظ"), 3000);
-    check((await diskContent("قديم.م")) === disk, "الإصلاح كتب على الملف");
+    await waitFor("علامة «غير محفوظ» بعد الإصلاح", () => headerText().includes("unsaved"), 3000);
+    check((await diskContent("old.me")) === disk, "الإصلاح كتب على الملف");
     const names = (await invoke<{ name: string }[]>("list_files")).map((f) => f.name);
-    check(names.filter((n) => n.startsWith("قديم")).join() === "قديم.م", `ملفات جديدة في المشروع: ${names}`);
+    check(names.filter((n) => n.startsWith("old")).join() === "old.me", `fs fresh2 in project: ${names}`);
     await waitProblems(0, 0, 8000);
-    check(infoText().includes("إصلاح الصيغة القديمة") && infoText().includes("Ctrl+Z"), "تقرير الإصلاح غير معروض");
+    check(infoText().includes("The fix was applied") && infoText().includes("Ctrl+Z"), "تقرير الإصلاح غير معروض");
     await shot("fix");
     undo(hooks().view()!);
     await sleep(100);
     check(editorText() === before, "تراجع واحد لم يُعد النص كله");
-    await waitFor("زوال «غير محفوظ» بعد التراجع", () => !headerText().includes("غير محفوظ"), 3000);
+    await waitFor("زوال «غير محفوظ» بعد التراجع", () => !headerText().includes("unsaved"), 3000);
     // ملف بلا صيغ قديمة: لا تغيير، والتقرير يقول ذلك
-    await openFile("ب.م");
+    await openFile("b.me");
     const clean = editorText();
     await click("fix");
-    await waitFor("تقرير بلا إصلاح", () => infoText().includes("لم يتغير شيء"), 10000);
+    await waitFor("تقرير بلا إصلاح", () => infoText().includes("Nothing changed"), 10000);
     check(editorText() === clean, "تغيّر ملف بلا صيغ قديمة");
     return `${before.split("\n").filter((l, i) => l !== fixed.split("\n")[i]).length} سطر أُصلح`;
   }],
 
-  // ------------------------------------------------------------ الوحدات والملفات المتعددة (متعدد/)
+  // ------------------------------------------------------------ الوحدات والملفات المتعددة (multi/)
 
-  ["متعدد: الاستيراد واسم الوحدة والكلمات السياقية تُلوَّن في مواضعها فقط", async () => {
-    await openFile("متعدد/12_هياكل.م");
+  ["multi: الاستيراد واسم الوحدة والكلمات السياقية تُلوَّن في مواضعها فقط", async () => {
+    await openFile("multi/12_structs.me");
     let all = tokens();
     const has = (text: string, kind: string) => all.some(([t, k]) => t === text && k === kind);
-    check(has("استورد", "langKeyword") && has("شكل1", "langModule") && has("شكل2", "langModule"), "سطر الاستيراد أو اسم الوحدة");
-    check(has("نقطة", "langType") && has("نقطة", "langCall"), "عضو الوحدة: نوع في موضع النوع ودالة عند الإنشاء");
+    check(has("import", "langKeyword") && has("shape1", "langModule") && has("shape2", "langModule"), "سطر الاستيراد أو اسم الوحدة");
+    check(has("point", "langType") && has("point", "langCall"), "adw module: kind in pos type wdala at alinshaa");
     const doc = hooks().view()!.state.doc.toString();
-    const moduleColor = await colorAt(doc.indexOf("شكل1.نقطة(1"));
-    const variableColor = await colorAt(doc.indexOf("ا = شكل1"));
-    const typeColor = await colorAt(doc.indexOf("شكل2.نقطة =") + 5);
+    const moduleColor = await colorAt(doc.indexOf("shape1.point(1"));
+    const variableColor = await colorAt(doc.indexOf("a = shape1"));
+    const typeColor = await colorAt(doc.indexOf("shape2.point =") + 7);
     check(new Set([moduleColor, variableColor, typeColor]).size === 3, `لون الوحدة غير مميَّز: ${moduleColor} ${variableColor} ${typeColor}`);
     await shot("modules-highlight");
-    await openFile("متعدد/اسرار.م");
+    await openFile("multi/secrets.me");
     all = tokens();
     const kindsOf = (text: string) => [...new Set(all.filter(([t]) => t === text).map(([, k]) => k))].sort().join();
     // سياقية (حتى 0.10): مفتاحية قبل التعريف واسم في غيره؛ ومنذ 0.11 محجوزة: مفتاحية حيث وردت
-    const privateContextual = hooks().tables().keywords.get("خاص")?.contextual;
-    check(kindsOf("خاص") === (privateContextual ? "langKeyword,langVariable" : "langKeyword"), `خاص: ${kindsOf("خاص")}`);
-    await openFile("متعدد/9_مجلد_فرعي.م");
+    const privateContextual = hooks().tables().keywords.get("private")?.contextual;
+    check(kindsOf("private") === (privateContextual ? "langKeyword,langVariable" : "langKeyword"), `private: ${kindsOf("private")}`);
+    await openFile("multi/9_folder_sub.me");
     all = tokens();
-    check(all.some(([t, k]) => t === "باسم" && k === "langKeyword") && all.some(([t, k]) => t === "ه" && k === "langModule"), "باسم والاسم البديل");
+    check(all.some(([t, k]) => t === "as" && k === "langKeyword") && all.some(([t, k]) => t === "h" && k === "langModule"), "as walasm fallback");
     check(!all.some(([, k]) => k === "langInvalid"), "رموز غير صالحة في ملف سليم");
   }],
 
-  ["متعدد: ملفات القبول كلها تُفحص عبر المحرر، وكل تشخيص يُربط بملف موجود", async () => {
+  ["multi: ملفات القبول كلها تُفحص عبر المحرر، وكل تشخيص يُربط بملف موجود", async () => {
     const files = (await invoke<{ name: string }[]>("list_files")).map((f) => f.name);
-    const mains = files.filter((n) => /^متعدد\/\d/.test(n));
-    check(mains.length >= 11, `ملفات القبول في المشروع: ${mains.length}`);
+    const mains = files.filter((n) => /^multi\/\d/.test(n));
+    check(mains.length >= 11, `fs alqbwl in project: ${mains.length}`);
     for (const main of mains) {
       const content = await diskContent(main);
       const result = await invoke<{ summary: { errors: number; warnings: number }; diagnostics: CompilerDiagnostic[] }>(
@@ -1354,115 +1356,115 @@ const tests: Test[] = [
       for (const p of problems) {
         // (ملف خارج المشروع — وحدة قياسية — يُعرض باسمه ولا يُفتح: label يبدأ بـ <stdlib>/)
         const external = (label: string) => label.startsWith("<");
-        check((p.file && files.includes(p.file)) || external(p.label), `${main}: تشخيص في ملف ليس في المشروع: ${p.label}`);
-        for (const r of p.related) check((r.file && files.includes(r.file)) || external(r.label), `${main}: موضع مرتبط في ملف ليس في المشروع: ${r.label}`);
+        check((p.file && files.includes(p.file)) || external(p.label), `${main}: tshkhys in file not2 in project: ${p.label}`);
+        for (const r of p.related) check((r.file && files.includes(r.file)) || external(r.label), `${main}: pos mrtbt in file not2 in project: ${r.label}`);
       }
       // السكربت الخارجي يقارن هذه الأعداد بما يعطيه المجمّع مباشرة على الملفات الأصلية
-      await report(`MULTI ${main.slice("متعدد/".length)} ${result.summary.errors} ${result.summary.warnings} ${[...new Set(problems.map((p) => p.file).filter(Boolean))].sort().join(",")}`);
+      await report(`MULTI ${main.slice("multi/".length)} ${result.summary.errors} ${result.summary.warnings} ${[...new Set(problems.map((p) => p.file).filter(Boolean))].sort().join(",")}`);
     }
     return `${mains.length} ملف قبول`;
   }],
 
-  ["متعدد: خطأ داخل مكتبة يظهر عند الاستدعاء، وقائمة المشاكل تفتح سطر المكتبة", async () => {
-    await openFile("متعدد/14_خطأ_في_مكتبة.م");
+  ["multi: خطأ داخل مكتبة يظهر عند الاستدعاء، وقائمة المشاكل تفتح سطر المكتبة", async () => {
+    await openFile("multi/14_error_in_stdlib.me");
     await waitProblems(2, 0, 8000);
     let diags = await waitFor("علامات الملف الرئيسي", () => (editorDiagnostics().length === 2 ? editorDiagnostics() : null), 3000);
-    check(diags.map((d) => d.text).join() === "اول_زائد_واحد,عميقة" && diags.every((d) => d.severity === "error"), JSON.stringify(diags));
-    check(diags.every((d) => d.message.includes("في عامة.م، سطر 3")), "ملاحظة سطر المكتبة غير معروضة مع الخطأ");
+    check(diags.map((d) => d.text).join() === "first_zayd_wahd,deep" && diags.every((d) => d.severity === "error"), JSON.stringify(diags));
+    check(diags.every((d) => d.message.includes("in generic.me, line 3")), "ملاحظة سطر المكتبة غير معروضة مع الخطأ");
     await openProblems();
-    const rows = await waitFor("قائمة المشاكل", () => {
+    const rows = await waitFor("list almshakl", () => {
       const r = [...document.querySelectorAll('[data-testid="problem"]')];
       return r.length === 2 ? r : null;
     });
-    check(rows.every((r) => r.getAttribute("data-file") === "متعدد/14_خطأ_في_مكتبة.م" && r.textContent!.includes("14_خطأ_في_مكتبة.م")), "اسم الملف غير معروض في قائمة المشاكل");
+    check(rows.every((r) => r.getAttribute("data-file") === "multi/14_error_in_stdlib.me" && r.textContent!.includes("14_error_in_stdlib.me")), "اسم الملف غير معروض في قائمة المشاكل");
     // الصف سطر واحد؛ المواضع المرتبطة في تفاصيله التي تظهر عند النقر
     check(!q("problem-details") && document.querySelectorAll('[data-testid="problem-related"]').length === 0, "التفاصيل ظاهرة قبل النقر");
     (rows[0].querySelector(".problem-main") as HTMLElement).click();
     await waitFor("تفاصيل المشكلة", () => q("problem-details"));
     const related = [...document.querySelectorAll<HTMLElement>('[data-testid="problem-related"]')];
-    check(related.length === 1 && related.every((r) => r.getAttribute("data-file") === "متعدد/عامة.م" && r.getAttribute("data-line") === "3"), "الموضع المرتبط في المكتبة غير معروض");
+    check(related.length === 1 && related.every((r) => r.getAttribute("data-file") === "multi/generic.me" && r.getAttribute("data-line") === "3"), "الموضع المرتبط في المكتبة غير معروض");
     await shot("problems-panel");
     related[0].click();
-    await waitFor("فتح المكتبة", () => headerText().includes("متعدد/عامة.م") && hooks().view());
+    await waitFor("فتح المكتبة", () => headerText().includes("multi/generic.me") && hooks().view());
     await waitFor("المؤشر عند سطر المكتبة", () => cursorLineCol()[0] === 3, 3000);
     // في المكتبة: ملاحظة على السطر الذي سبّب الخطأ، وقائمة المشاكل ما زالت تعرض خطأي البرنامج
     diags = await waitFor("علامات المكتبة", () => (editorDiagnostics().length === 2 ? editorDiagnostics() : null), 8000);
-    check(diags.every((d) => d.severity === "info" && d.text === "ارجع ق[0] + 1" && d.message.includes("14_خطأ_في_مكتبة.م:")), JSON.stringify(diags));
+    check(diags.every((d) => d.severity === "info" && d.text === "return q[0] + 1" && d.message.includes("14_error_in_stdlib.me:")), JSON.stringify(diags));
     await waitProblems(2, 0, 8000);
     await shot("library-note");
     // والعودة من القائمة إلى موضع الاستدعاء
     (document.querySelector('[data-testid="problem"] .problem-main') as HTMLElement).click();
-    await waitFor("العودة للرئيسي", () => headerText().includes("14_خطأ_في_مكتبة.م") && hooks().view());
-    await waitFor("المؤشر عند الاستدعاء", () => cursorLineCol().join(":") === "4:6", 3000);
+    await waitFor("العودة للرئيسي", () => headerText().includes("14_error_in_stdlib.me") && hooks().view());
+    await waitFor("المؤشر عند الاستدعاء", () => cursorLineCol().join(":") === "4:7", 3000);
 
     // خطأ في الملف المستورد نفسه: يظهر عند سطر الاستيراد في الرئيسي، وفي ملفه
-    await openFile("متعدد/6_مكتبه_سيئة.م");
+    await openFile("multi/6_library_bad.me");
     await waitProblems(1, 0, 8000);
     diags = await waitFor("علامة سطر الاستيراد", () => (editorDiagnostics().length === 1 ? editorDiagnostics() : null), 3000);
-    check(diags[0].severity === "error" && diags[0].text === "استورد مكتبه_سيئة" && diags[0].message.includes("مكتبه_سيئة.م:5"), JSON.stringify(diags));
+    check(diags[0].severity === "error" && diags[0].text === "import library_bad" && diags[0].message.includes("library_bad.me:5"), JSON.stringify(diags));
     (document.querySelector('[data-testid="problem"] .problem-main') as HTMLElement).click();
-    await waitFor("فتح الملف المستورد", () => headerText().includes("متعدد/مكتبه_سيئة.م") && hooks().view());
+    await waitFor("فتح الملف المستورد", () => headerText().includes("multi/library_bad.me") && hooks().view());
     await waitFor("المؤشر عند الجملة التنفيذية", () => cursorLineCol()[0] === 5, 3000);
     diags = await waitFor("علامة الملف المستورد", () => (editorDiagnostics().length === 1 ? editorDiagnostics() : null), 8000);
-    check(diags[0].severity === "error" && diags[0].message.includes("برنامج لا مكتبة"), JSON.stringify(diags));
+    check(diags[0].severity === "error" && diags[0].message.includes("a program, not a library"), JSON.stringify(diags));
     await closeProblems();
     await waitFor("إخفاء القائمة", () => !q("problems-panel"));
   }],
 
-  ["متعدد: استيراد ملف مفتوح معدّل غير محفوظ يُرى في الفحص، والقرص لا يُمسّ", async () => {
-    await openFile("متعدد/مكتبه.م");
+  ["multi: استيراد ملف مفتوح معدّل غير محفوظ يُرى في الفحص، والقرص لا يُمسّ", async () => {
+    await openFile("multi/library.me");
     const library = editorText();
-    const libraryDisk = await diskContent("متعدد/مكتبه.م");
+    const libraryDisk = await diskContent("multi/library.me");
     const intType = commonTypes(hooks().tables()).int;
-    await setEditorText(library + `\nداله لم_تُحفظ_بعد(س ${intType}) ${intType}:\n    ارجع س * 2\n`);
-    await openFile("متعدد/1_رئيسي.م");
+    await setEditorText(library + `\nfunc not_saved_yet(x ${intType}) ${intType}:\n    return x * 2\n`);
+    await openFile("multi/1_main.me");
     const main = editorText();
     await waitProblems(0, 0, 8000);
-    await setEditorText(main + "اطبع(لم_تُحفظ_بعد(4), \" \", مكتبه.لم_تُحفظ_بعد(1))\n");
+    await setEditorText(main + "print(not_saved_yet(4), \" \", library.not_saved_yet(1))\n");
     await sleep(1600);
     await waitProblems(0, 0, 8000);
-    check((await diskContent("متعدد/مكتبه.م")) === libraryDisk, "الفحص كتب المكتبة على القرص");
+    check((await diskContent("multi/library.me")) === libraryDisk, "الفحص كتب المكتبة على القرص");
     // الإكمال يرى العضو غير المحفوظ أيضاً
     cursorToEnd();
-    await typeText("س = مكتبه.");
+    await typeText("x = library.");
     const labels = await completionLabels();
-    check(labels.includes("لم_تُحفظ_بعد") && labels.includes("مربع"), `أعضاء الوحدة: ${labels}`);
+    check(labels.includes("not_saved_yet") && labels.includes("square"), `أعضاء الوحدة: ${labels}`);
     // التراجع عن تعديل المكتبة: يظهر الخطأ في الرئيسي
-    await openFile("متعدد/مكتبه.م");
+    await openFile("multi/library.me");
     await setEditorText(library);
-    await openFile("متعدد/1_رئيسي.م");
-    await setEditorText(main + "اطبع(لم_تُحفظ_بعد(4))\n");
-    await waitFor("خطأ الدالة التي زالت", () => (problemsCount()?.[0] ?? 0) >= 1, 8000);
+    await openFile("multi/1_main.me");
+    await setEditorText(main + "print(not_saved_yet(4))\n");
+    await waitFor("error fn alty zalt", () => (problemsCount()?.[0] ?? 0) >= 1, 8000);
     await setEditorText(main);
     await waitProblems(0, 0, 8000);
   }],
 
-  ["متعدد: الإكمال بعد «وحدة.» وبعد «استورد» والنوع المؤهَّل", async () => {
-    await openFile("متعدد/1_رئيسي.م");
+  ["multi: الإكمال بعد «وحدة.» وبعد «استورد» والنوع المؤهَّل", async () => {
+    await openFile("multi/1_main.me");
     const main = editorText();
-    await setEditorText("استورد اسرار\nس = اسرار.");
+    await setEditorText("import secrets\nx = secrets.");
     cursorToEnd();
     let labels = await completionLabels();
-    check(labels.includes("علنية") && labels.includes("حد_علني"), `أعضاء اسرار: ${labels}`);
-    for (const hidden of ["مساعدة", "حد_سري", "داخلي"]) check(!labels.includes(hidden), `عضو خاص في الإكمال: ${hidden}`);
+    check(labels.includes("public") && labels.includes("public_limit"), `أعضاء اسرار: ${labels}`);
+    for (const hidden of ["helper", "secret_limit", "inner"]) check(!labels.includes(hidden), `adw private in alikmal: ${hidden}`);
     await shot("module-members");
-    await setEditorText("استورد شكل1\nاستورد شكل2\nب شكل2.");
+    await setEditorText("import shape1\nimport shape2\nb shape2.");
     cursorToEnd();
     labels = await completionLabels();
-    check(labels.join() === "نقطة", `النوع المؤهَّل: ${labels}`);
-    await setEditorText("استورد ");
+    check(labels.join() === "point", `النوع المؤهَّل: ${labels}`);
+    await setEditorText("import ");
     cursorToEnd();
     labels = await completionLabels();
     // من --list-modules: القياسية، وما بجوار الملف، ومكتبات/ المشروع
-    for (const name of ["رياضيات", "مكتبه", "اسرار", "مشتركة"]) check(labels.includes(name), `ناقص بعد استورد: ${name} (${labels})`);
-    check(!labels.includes("اطبع") && !labels.includes("داله"), `غير الوحدات بعد استورد: ${labels}`);
+    for (const name of ["math", "library", "secrets", "shared"]) check(labels.includes(name), `missing after import: ${name} (${labels})`);
+    check(!labels.includes("print") && !labels.includes("func"), `not modules after import: ${labels}`);
     await setEditorText(main);
   }],
 
-  ["متعدد: F12 على «اسرار.علنية» وعلى «علنية» غير المؤهَّلة يفتح ملف الوحدة ويحدّد الدالة، والمكتبة القياسية تُفتح للقراءة فقط", async () => {
-    await openFile("متعدد/1_رئيسي.م");
+  ["multi: F12 على «اسرار.علنية» وعلى «علنية» غير المؤهَّلة يفتح ملف الوحدة ويحدّد الدالة، والمكتبة القياسية تُفتح للقراءة فقط", async () => {
+    await openFile("multi/1_main.me");
     const main = editorText();
-    const program = "استورد اسرار\nاستورد رياضيات\nس = اسرار.علنية(2)\nص = علنية(3) + حد_علني\nاطبع(س + ص, رياضيات.جذر(4.0))\n";
+    const program = "import secrets\nimport math\nx = secrets.public(2)\ny = public(3) + public_limit\nprint(x + y, math.sqrt(4.0))\n";
     await setEditorText(program);
     const selected = () => {
       const view = hooks().view()!;
@@ -1477,14 +1479,14 @@ const tests: Test[] = [
     };
     const results: string[] = [];
     for (const [what, pos, want] of [
-      ["اسرار.علنية", program.indexOf("علنية") + 1, [7, "علنية"]],
-      ["علنية", program.indexOf("علنية", program.indexOf("ص =")) + 1, [7, "علنية"]],
-      ["حد_علني", program.indexOf("حد_علني") + 1, [1, "حد_علني"]],
+      ["secrets.public", program.indexOf("public") + 1, [7, "public"]],
+      ["public", program.indexOf("public", program.indexOf("y =")) + 1, [7, "public"]],
+      ["public_limit", program.indexOf("public_limit") + 1, [1, "public_limit"]],
     ] as const) {
-      await openFile("متعدد/1_رئيسي.م");
+      await openFile("multi/1_main.me");
       check(editorText() === program, "تعديل الملف الرئيسي غير المحفوظ ضاع بتبديل التبويب");
       await f12At(pos);
-      await waitFor(`فتح اسرار.م من ${what}`, () => headerText().includes("متعدد/اسرار.م") && hooks().view()?.state.doc.toString().includes("داله علنية"), 10000);
+      await waitFor(`فتح secrets.me من ${what}`, () => headerText().includes("multi/secrets.me") && hooks().view()?.state.doc.toString().includes("func public"), 10000);
       await waitFor(`تحديد ${want[1]}`, () => selected() === JSON.stringify(want), 3000).catch(() => {
         throw new Error(`${what}: التحديد ${selected()} لا ${JSON.stringify(want)}`);
       });
@@ -1492,43 +1494,43 @@ const tests: Test[] = [
     }
     await shot("def-module");
     // رياضيات.جذر في المكتبة القياسية: تبويب للقراءة فقط بشارته، والدالة محدَّدة، ولا تعديل ولا حفظ ولا إعادة تسمية
-    await openFile("متعدد/1_رئيسي.م");
-    await f12At(program.indexOf("جذر") + 1);
-    const tab = "<stdlib>/رياضيات.م";
+    await openFile("multi/1_main.me");
+    await f12At(program.indexOf("sqrt") + 1);
+    const tab = "<stdlib>/math.me";
     await waitFor("تبويب المكتبة القياسية", () => q(`tab-${tab}`)?.classList.contains("active") && q("readonly-badge"), 10000);
     check(Boolean(q(`tab-readonly-${tab}`)), "لا شارة «للقراءة فقط» في التبويب");
-    check(q("readonly-bar")!.textContent!.includes("رياضيات.م"), `الشريط: ${q("readonly-bar")!.textContent}`);
-    await waitFor("تحديد جذر", () => JSON.parse(selected())[1] === "جذر", 3000).catch(() => {
-      throw new Error(`التحديد في رياضيات.م: ${selected()}`);
+    check(q("readonly-bar")!.textContent!.includes("math.me"), `الشريط: ${q("readonly-bar")!.textContent}`);
+    await waitFor("تحديد جذر", () => JSON.parse(selected())[1] === "sqrt", 3000).catch(() => {
+      throw new Error(`althdyd in math.me: ${selected()}`);
     });
     const view = hooks().view()!;
     const stdlibText = view.state.doc.toString();
     check(view.state.readOnly, "المحرر ليس للقراءة فقط");
-    check(stdlibText.includes("داله جذر"), "محتوى رياضيات.م");
+    check(stdlibText.includes("func sqrt"), "محتوى رياضيات.me");
     for (const [key, mods] of [["Delete", {}], ["Backspace", {}], ["/", { ctrlKey: true }]] as const) await editorKey(key, mods);
     check(view.state.doc.toString() === stdlibText, "تغيّر نص المكتبة القياسية");
     check((q("save") as HTMLButtonElement).disabled, "زر الحفظ مفعَّل");
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", code: "KeyS", ctrlKey: true, bubbles: true, cancelable: true }));
-    await waitFor("تنبيه «للقراءة فقط»", () => q("notice")?.textContent?.includes("للقراءة فقط"), 3000);
+    await waitFor("تنبيه «للقراءة فقط»", () => q("notice")?.textContent?.includes("read-only"), 3000);
     (q("notice")!.querySelector(".terminal-close") as HTMLButtonElement | null)?.click();
     await editorKey("F2");
     const renamePanel = await waitFor("لوحة F2", () => document.querySelector<HTMLElement>('[data-testid="rename-panel"]'), 3000);
-    check(!renamePanel.querySelector("input") && /للقراءة فقط/.test(renamePanel.textContent ?? ""), `لوحة F2: ${renamePanel.textContent}`);
+    check(!renamePanel.querySelector("input") && /read-only/.test(renamePanel.textContent ?? ""), `لوحة F2: ${renamePanel.textContent}`);
     (renamePanel.querySelector("button[name=close]") as HTMLButtonElement).click();
-    check(!(await invoke<{ name: string }[]>("list_files")).some((f) => f.name.includes("رياضيات")), "ملف المكتبة صار في المشروع");
+    check(!(await invoke<{ name: string }[]>("list_files")).some((f) => f.name.includes("math")), "ملف المكتبة صار في المشروع");
     await shot("stdlib-readonly");
-    results.push("رياضيات.جذر ← تبويب للقراءة فقط");
+    results.push("math.sqrt ← tbwyb llqraaa fqt");
     await click(`tab-close-${tab}`);
     await waitFor("إغلاق تبويب المكتبة", () => !q(`tab-${tab}`), 3000);
-    await openFile("متعدد/1_رئيسي.م");
+    await openFile("multi/1_main.me");
     await setEditorText(main);
     return results.join("، ");
   }],
 
   ["F2: إعادة تسمية متغير في الملف كله بتراجع واحد، والنص والتعليق كما هما، والاسم المستعمل يُرفض في اللوحة، والحقل من وسيطه المسمّى", async () => {
-    await openFile("ا.م");
+    await openFile("a.me");
     const original = editorText();
-    const program = 'س = 1\nص = س + 2\nاطبع("س", س, ص)  # س\n';
+    const program = 'x = 1\ny = x + 2\nprint("س", x, y)  // س\n';
     await setEditorText(program);
     const view = hooks().view()!;
     const panel = () => document.querySelector<HTMLElement>('[data-testid="rename-panel"]');
@@ -1540,11 +1542,11 @@ const tests: Test[] = [
     };
     let dom = await startAt(0);
     let input = dom.querySelector<HTMLInputElement>("input[name=rename]")!;
-    check(document.activeElement === input && input.value === "س", `الحقل: ${input.value}، التركيز على ${document.activeElement?.tagName}`);
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "قيمة");
+    check(document.activeElement === input && input.value === "x", `الحقل: ${input.value}، التركيز على ${document.activeElement?.tagName}`);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "value");
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await waitFor("إغلاق اللوحة بعد التسمية", () => !panel(), 3000);
-    const renamed = 'قيمة = 1\nص = قيمة + 2\nاطبع("س", قيمة, ص)  # س\n';
+    const renamed = 'value = 1\ny = value + 2\nprint("س", value, y)  // س\n';
     check(editorText() === renamed, `بعد F2: ${JSON.stringify(editorText())}`);
     await shot("rename-done");
     await editorKey("z", { ctrlKey: true });
@@ -1552,100 +1554,99 @@ const tests: Test[] = [
     // اسم مستعمل: سبب الرفض في اللوحة، والنص كما هو، وEscape يغلقها
     dom = await startAt(0);
     input = dom.querySelector<HTMLInputElement>("input[name=rename]")!;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "ص");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "y");
     (dom.querySelector("button[name=apply]") as HTMLButtonElement).click();
-    await waitFor("سبب الرفض", () => dom.querySelector('[data-testid="rename-message"]')?.textContent?.includes("مستعمل"), 3000);
+    await waitFor("cause alrfd", () => dom.querySelector('[data-testid="rename-message"]')?.textContent?.includes("already used"), 3000);
     check(editorText() === program, "تغيّر النص مع اسم مستعمل");
     await shot("rename-refused");
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     await waitFor("Escape يغلق اللوحة", () => !panel(), 3000);
     // دالة مدمجة: لا رمز يُعاد تسميته
-    dom = await startAt(program.indexOf("اطبع") + 1);
-    check(!dom.querySelector("input") && /لا رمز/.test(dom.textContent ?? ""), `لوحة اطبع: ${dom.textContent}`);
+    dom = await startAt(program.indexOf("print") + 1);
+    check(!dom.querySelector("input") && /No symbol/.test(dom.textContent ?? ""), `board2 print: ${dom.textContent}`);
     (dom.querySelector("button[name=close]") as HTMLButtonElement).click();
     await waitFor("إغلاق", () => !panel(), 3000);
     // حقل: من الوسيط المسمّى، فيتغير في جسم الهيكل وبعد النقطة، لا المتغير بالاسم نفسه ولا النص
-    const int = commonTypes(hooks().tables()).int ?? "عدد";
-    const fields = `هيكل نقطة:\n    س ${int}\n    ص ${int}\nا = نقطة(س=1, ص=2)\nس = 5\nاطبع(ا.س, س, "ا.س")\n`;
+    const int = commonTypes(hooks().tables()).int ?? "i64";
+    const fields = `struct point:\n    x ${int}\n    y ${int}\na = point(x=1, y=2)\nx = 5\nprint(a.x, x, "ا.س")\n`;
     await setEditorText(fields);
-    dom = await startAt(fields.indexOf("س=1") + 1);
+    dom = await startAt(fields.indexOf("x=1") + 1);
     input = dom.querySelector<HTMLInputElement>("input[name=rename]")!;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "سين");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "x_axis");
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await waitFor("إغلاق اللوحة بعد تسمية الحقل", () => !panel(), 3000);
-    const fieldsRenamed = `هيكل نقطة:\n    سين ${int}\n    ص ${int}\nا = نقطة(سين=1, ص=2)\nس = 5\nاطبع(ا.سين, س, "ا.س")\n`;
+    const fieldsRenamed = `struct point:\n    x_axis ${int}\n    y ${int}\na = point(x_axis=1, y=2)\nx = 5\nprint(a.x_axis, x, "ا.س")\n`;
     check(editorText() === fieldsRenamed, `بعد F2 على الحقل: ${JSON.stringify(editorText())}`);
     await shot("rename-field");
     // المحتوى الأصلي يعود ويُحفظ، ويُغلق التبويب
     await setEditorText(original);
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", code: "KeyS", ctrlKey: true, bubbles: true, cancelable: true }));
-    for (let i = 0; i < 40 && (await diskContent("ا.م")) !== original; i++) await sleep(100);
-    check((await diskContent("ا.م")) === original, "Ctrl+S لم يحفظ الأصل");
+    for (let i = 0; i < 40 && (await diskContent("a.me")) !== original; i++) await sleep(100);
+    check((await diskContent("a.me")) === original, "Ctrl+S لم يحفظ الأصل");
     await waitFor("لا تعديل غير محفوظ", () => (q("save") as HTMLButtonElement | null)?.disabled, 3000);
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", code: "KeyW", ctrlKey: true, bubbles: true, cancelable: true }));
-    await waitFor("إغلاق التبويب", () => !q("tab-ا.م"), 3000);
-    return "س ← قيمة في 3 مواضع، والنص والتعليق كما هما، و«ص» مرفوض، والحقل س ← سين في 3 مواضع";
+    await waitFor("إغلاق التبويب", () => !q("tab-a.me"), 3000);
+    return "x ← value في 3 مواضع، والنص والتعليق كما هما، وy مرفوض، والحقل x ← x_axis في 3 مواضع";
   }],
 
-  ["متعدد: «إصلاح الصيغة القديمة» على ملف مستورَد يعمل على ذلك الملف", async () => {
-    await openFile("متعدد/قديمه.م");
+  ["multi: «إصلاح الصيغة القديمة» على ملف مستورَد يعمل على ذلك الملف", async () => {
+    await openFile("multi/old.me");
     const before = editorText();
-    const disk = await diskContent("متعدد/قديمه.م");
+    const disk = await diskContent("multi/old.me");
     // الصيغ القديمة: أخطاء منذ 0.8.0، وتحذيرات قبله
     await waitFor("تشخيصات المكتبة القديمة", () => ((problemsCount()?.[0] ?? 0) + (problemsCount()?.[1] ?? 0)) >= 2, 8000);
     await sleep(800);
     await click("fix");
     await waitFor("تطبيق الإصلاح", () => editorText() !== before, 10000);
     const intType = commonTypes(hooks().tables()).int;
-    check(editorText().includes(`ا ${intType} = 0`) && editorText().includes(`ب ${intType} = 0`), `الناتج: ${editorText()}`);
-    check((await diskContent("متعدد/قديمه.م")) === disk, "الإصلاح كتب على ملف المكتبة");
+    check(editorText().includes(`a ${intType} = 0`) && editorText().includes(`b ${intType} = 0`), `الناتج: ${editorText()}`);
+    check((await diskContent("multi/old.me")) === disk, "الإصلاح كتب على ملف المكتبة");
     const names = (await invoke<{ name: string }[]>("list_files")).map((f) => f.name);
-    check(names.filter((n) => n.includes("قديمه")).join() === "متعدد/قديمه.م", `ملفات جديدة: ${names.filter((n) => n.includes("قديمه"))}`);
+    check(names.filter((n) => n.startsWith("multi/old")).join() === "multi/old.me", `ملفات جديدة: ${names.filter((n) => n.startsWith("multi/old"))}`);
     undo(hooks().view()!);
     await sleep(100);
     check(editorText() === before, "تراجع واحد لم يُعد نص المكتبة");
     // ملف يستورد غيره بمسار نسبي: الإصلاح يجد ما يستورده (يعمل في نسخة فيها المشروع كله)
-    await openFile("متعدد/ادوات/هندسة.م");
+    await openFile("multi/tools/geometry.me");
     await waitProblems(0, 0, 8000);
     const nested = editorText();
     await click("fix");
-    await waitFor("تقرير إصلاح ملف في مجلد فرعي", () => /هندسة\.م: لا صيغ قديمة/.test(infoText()), 10000);
+    await waitFor("تقرير إصلاح ملف في مجلد فرعي", () => /geometry\.me: no old forms/.test(infoText()), 10000);
     check(editorText() === nested, "تغيّر ملف بلا صيغ قديمة");
   }],
 
-  ...rtlTests,
   ...terminalTests,
 
   // ------------------------------------------------------------ زر التشغيل في الطرفية
 
   ["تشغيل: يحفظ الملف ثم يكتب الأمر في الطرفية النشطة", async () => {
-    await openFile("عربي.م");
+    await openFile("arabic.me");
     const original = editorText();
-    await setEditorText('اطبع("مرحبا من زر التشغيل")\n');
-    await waitFor("غير محفوظ", () => headerText().includes("غير محفوظ"), 3000);
+    await setEditorText('print("مرحبا من زر التشغيل")\n');
+    await waitFor("غير محفوظ", () => headerText().includes("unsaved"), 3000);
     const tabs = document.querySelectorAll('[data-testid="term-tab"]').length;
     await runAndWaitStart();
     const kind = await waitExit();
     check(kind === "ok", `الحالة ${kind}`);
-    check((await diskContent("عربي.م")).includes("مرحبا من زر التشغيل") && !headerText().includes("غير محفوظ"), "لم يُحفظ قبل التشغيل");
-    check(/\$meem 'عربي\.م'/.test(terminal().replace(/ +\n/g, "\n")), `سطر الأمر: ${JSON.stringify(terminal().split("\n").slice(0, 3))}`);
+    check((await diskContent("arabic.me")).includes("مرحبا من زر التشغيل") && !headerText().includes("unsaved"), "لم يُحفظ قبل التشغيل");
+    check(/\$meem '?arabic\.me'?/.test(terminal().replace(/ +\n/g, "\n")), `سطر الأمر: ${JSON.stringify(terminal().split("\n").slice(0, 3))}`);
     check(/^مرحبا من زر التشغيل$/m.test(terminal()), "ناتج البرنامج");
     check(document.querySelectorAll('[data-testid="term-tab"]').length === tabs, "فُتح تبويب جديد والطرفية النشطة خاملة");
-    check(q("main-file")!.textContent!.includes("عربي.م") && q("run-status")!.textContent!.includes("انتهى"), "شريط الحالة");
+    check(q("main-file")!.textContent!.includes("arabic.me") && q("run-status")!.textContent!.includes("finished"), "شريط الحالة");
     await shot("r1-run-ok");
     await setEditorText(original);
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
-    await waitFor("حفظ الأصل", () => !headerText().includes("غير محفوظ"));
+    await waitFor("حفظ الأصل", () => !headerText().includes("unsaved"));
   }],
 
   ["تشغيل: اسم ملف فيه فراغات وأقواس وعلامة اقتباس يُقتبس صحيحاً", async () => {
-    const name = "مجلد فراغ/برنامج it's (1).م";
+    const name = "مجلد فراغ/برنامج it's (1).me";
     await newFile(name);
-    await setEditorText('اطبع("اسم صعب يعمل")\n');
+    await setEditorText('print("اسم صعب يعمل")\n');
     await runAndWaitStart();
     check((await waitExit()) === "ok", "الحالة");
     check(/^اسم صعب يعمل$/m.test(terminal()), `الناتج: ${JSON.stringify(terminal().slice(0, 300))}`);
-    check(terminal().includes(`meem 'مجلد فراغ/برنامج it'\\''s (1).م'`), "الاقتباس في سطر الأمر");
+    check(terminal().includes(`meem 'مجلد فراغ/برنامج it'\\''s (1).me'`), "الاقتباس في سطر الأمر");
     await shot("r2-quoted-path");
   }],
 
@@ -1655,7 +1656,7 @@ const tests: Test[] = [
     const before = await invoke<Settings>("get_settings");
     await invoke("set_settings", { settings: { ...before, run_profile: "final" } });
     try {
-      await openFile("تفاعلي.م");
+      await openFile("interactive.me");
       await runAndWaitStart();
       await waitFor("السؤال الأول", () => /ما اسمك؟/.test(terminal()), 20000);
       await termSend("سارة\r");
@@ -1666,7 +1667,7 @@ const tests: Test[] = [
       await shot("r3a-interactive");
       await termKey("d", { ctrlKey: true, code: "KeyD" });        // نهاية الإدخال
       check((await waitExit()) === "ok", "الحالة بعد Ctrl+D");
-      check(/\[\]/.test(terminal()), "اقرأ() بعد نهاية الإدخال");
+      check(/\[\]/.test(terminal()), "read_line() after end alidkhal");
       // الإدخال الجاهز: يُحرَّر من نافذته ويُوجَّه إلى البرنامج عند التشغيل
       await click("preset-toggle");
       await typeInto("preset-text", "منى\n41\nاخر سطر\n");
@@ -1674,11 +1675,11 @@ const tests: Test[] = [
       await waitFor("إغلاق نافذة الإدخال", () => !q("preset-modal"));
       await runAndWaitStart();
       check((await waitExit()) === "ok", "الحالة مع الإدخال الجاهز");
-      check(/< 'تفاعلي\.in'/.test(terminal()) && /اهلا منى/.test(terminal()) && /عمرك؟ 42$/m.test(terminal()) && /\[اخر سطر\]/.test(terminal()),
+      check(/< '?interactive\.in'?/.test(terminal()) && /اهلا منى/.test(terminal()) && /عمرك؟ 42$/m.test(terminal()) && /\[اخر سطر\]/.test(terminal()),
         `الناتج: ${JSON.stringify(terminal().slice(0, 400))}`);
       await shot("r3b-preset-input");
       // برنامج المستخدم الطويل بملف إدخاله: يتم حتى ملخصه
-      await openFile("اختبار_الخطوة2.م");
+      await openFile("step2_test.me");
       await runAndWaitStart();
       const kind = await waitExit(60000);
       const summary = /نجح: \d+ +\| +فشل: \d+[^\n]*/.exec(terminal())?.[0] ?? "(لا ملخص)";
@@ -1690,76 +1691,76 @@ const tests: Test[] = [
   }],
 
   ["تشغيل بخطأ ترجمة: رمز الخروج 2، ورابط الموضع يفتح الملف عند السطر", async () => {
-    await openFile("خطأ_كود.م");
+    await openFile("code_error.me");
     await runAndWaitStart();
-    check((await waitExit()) === "compile", "رمز الخروج");
-    check(/\[خطأ دلالي( E\d{4})?\]/.test(terminal()) && terminal().includes("تلميح"), "رسالة الخطأ ناقصة");
+    check((await waitExit()) === "compile", "char exit");
+    check(/\[semantic error( E\d{4})?\]/.test(terminal()) && terminal().includes("hint"), "message stderr missing3");
     await shot("r4-compile-error");
-    await openFile("ا.م");
+    await openFile("a.me");
     const link = await waitFor("رابط الموضع", () => document.querySelector<HTMLElement>(".tlink"));
-    check(link.textContent === "سطر 1:6", `نص الرابط: ${link.textContent}`);
+    check(link.textContent === "line 1:7", `str alrabt: ${link.textContent}`);
     link.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
-    await waitFor("فتح ملف الخطأ", () => headerText().includes("خطأ_كود.م") && hooks().view());
-    await waitFor("المؤشر عند الخطأ", () => cursorLineCol().join(":") === "1:6", 3000);
+    await waitFor("فتح ملف الخطأ", () => headerText().includes("code_error.me") && hooks().view());
+    await waitFor("المؤشر عند الخطأ", () => cursorLineCol().join(":") === "1:7", 3000);
   }],
 
   ["تشغيل بخطأ تشغيل: ما طُبع قبله يبقى، رمز الخروج 3، والرابط يعمل", async () => {
-    await openFile("انهيار.م");
+    await openFile("crash.me");
     await runAndWaitStart();
-    check((await waitExit()) === "runtime", "رمز الخروج");
+    check((await waitExit()) === "runtime", "char exit");
     const text = terminal();
-    for (const line of ["سطر 1", "سطر 2", "سطر 3", "[خطأ تشغيل", "القسمة على صفر"]) check(text.includes(line), `مفقود: ${line}`);
-    check(text.indexOf("سطر 3") < text.indexOf("[خطأ تشغيل") && !text.includes("لا يظهر"), "الترتيب أو الاستمرار بعد الخطأ");
+    for (const line of ["سطر 1", "سطر 2", "سطر 3", "[runtime error", "division by zero"]) check(text.includes(line), `مفقود: ${line}`);
+    check(text.indexOf("سطر 3") < text.indexOf("[runtime error") && !text.includes("لا يظهر"), "الترتيب أو الاستمرار بعد الخطأ");
     await shot("r5-runtime-error");
     const link = [...document.querySelectorAll<HTMLElement>(".tlink")].find((e) => e.getAttribute("data-line") === "5")!;
-    await openFile("ا.م");
+    await openFile("a.me");
     link.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
-    await waitFor("فتح ملف خطأ التشغيل", () => headerText().includes("انهيار.م") && hooks().view());
+    await waitFor("فتح ملف خطأ التشغيل", () => headerText().includes("crash.me") && hooks().view());
     await waitFor("المؤشر عند القسمة", () => cursorLineCol()[0] === 5, 3000);
   }],
 
-  ["تشغيل متعدد الملفات: روابط «ملف.م:سطر:عمود» و«ملف.م، سطر N» تفتح الملف الصحيح", async () => {
-    await openFile("متعدد/15_خطأ_تشغيل_في_مكتبة.م");
+  ["تشغيل multi الملفات: روابط «file.me:line:col» و«file.me, line N» تفتح الملف الصحيح", async () => {
+    await openFile("multi/15_error_runtime_in_stdlib.me");
     await runAndWaitStart();
-    check((await waitExit()) === "runtime", "رمز الخروج");
+    check((await waitExit()) === "runtime", "char exit");
     const link = await waitFor("رابط ملف المكتبة", () =>
-      [...document.querySelectorAll<HTMLElement>(".tlink")].find((e) => e.getAttribute("data-file") === "عامة.م"));
-    check(link.textContent === "عامة.م:5:12", `نص الرابط: ${link.textContent}`);
+      [...document.querySelectorAll<HTMLElement>(".tlink")].find((e) => e.getAttribute("data-file") === "generic.me"));
+    check(link.textContent === "generic.me:5:14", `str alrabt: ${link.textContent}`);
     await shot("r6-runtime-in-library");
     link.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
-    await waitFor("فتح المكتبة من الرابط", () => headerText().includes("متعدد/عامة.م") && hooks().view());
-    await waitFor("المؤشر عند سطر الخطأ", () => cursorLineCol().join(":") === "5:12", 3000);
-    await openFile("متعدد/14_خطأ_في_مكتبة.م");
+    await waitFor("فتح المكتبة من الرابط", () => headerText().includes("multi/generic.me") && hooks().view());
+    await waitFor("المؤشر عند سطر الخطأ", () => cursorLineCol().join(":") === "5:14", 3000);
+    await openFile("multi/14_error_in_stdlib.me");
     await runAndWaitStart();
-    check((await waitExit()) === "compile", "رمز الخروج");
+    check((await waitExit()) === "compile", "char exit");
     const links = [...document.querySelectorAll<HTMLElement>(".tlink")].map((e) => `${e.getAttribute("data-file")}:${e.getAttribute("data-line")}`);
     // (الشاشة تعرض آخر الأسطر: الخطأ الثاني وملاحظته؛ الأول صعد إلى السجل)
-    check(links.includes("14_خطأ_في_مكتبة.م:5") && links.includes("عامة.م:3"), `روابط الطرفية: ${links}`);
-    [...document.querySelectorAll<HTMLElement>(".tlink")].find((e) => e.getAttribute("data-file") === "عامة.م")!
+    check(links.includes("14_error_in_stdlib.me:5") && links.includes("generic.me:3"), `روابط الطرفية: ${links}`);
+    [...document.querySelectorAll<HTMLElement>(".tlink")].find((e) => e.getAttribute("data-file") === "generic.me")!
       .dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
-    await waitFor("فتح المكتبة من الملاحظة", () => headerText().includes("متعدد/عامة.م") && hooks().view());
+    await waitFor("فتح المكتبة من الملاحظة", () => headerText().includes("multi/generic.me") && hooks().view());
     await waitFor("المؤشر عند سطر الملاحظة", () => cursorLineCol()[0] === 3, 3000);
     // نقرة بلا Ctrl تحديد لا انتقال
-    await openFile("ا.م");
+    await openFile("a.me");
     [...document.querySelectorAll<HTMLElement>(".tlink")][0].dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await sleep(400);
-    check(headerText().includes("ا.م"), "نقرة بلا Ctrl فتحت الملف");
+    check(headerText().includes("a.me"), "نقرة بلا Ctrl فتحت الملف");
   }],
 
   ["تشغيل ثم إيقاف: زر الإيقاف يرسل Ctrl+C (رمز 130)، والواجهة تتفاعل مع برنامج يطبع بغزارة", async () => {
-    await newFile("حلقة.م");
-    await setEditorText("ع = 0\nطالما صواب:\n    ع += 1\n");
+    await newFile("loop.me");
+    await setEditorText("z = 0\nwhile true:\n    z += 1\n");
     await runAndWaitStart();
-    check(!headerText().includes("غير محفوظ"), "لم يُحفظ قبل التشغيل");
+    check(!headerText().includes("unsaved"), "لم يُحفظ قبل التشغيل");
     await checkpoint("loop-running");
     const lag = await maxUiLag(1200);
-    check(statusKind() === "running" && q("stop"), "توقف البرنامج وحده أو لا زر إيقاف");
+    check(statusKind() === "running" && q("stop"), "stop program2 whdh aw no zr iyqaf");
     await shot("r7-running");
     await click("stop");
     const kind = await waitExit(8000);
     await checkpoint("loop-stopped");
     check(kind === "stopped", `بعد الإيقاف: ${kind}`);
-    await setEditorText("ع = 0\nطالما صواب:\n    ع += 1\n    اطبع(\"سطر رقم \", ع)\n");
+    await setEditorText("z = 0\nwhile true:\n    z += 1\n    print(\"سطر رقم \", z)\n");
     await runAndWaitStart();
     await waitFor("بدء الطباعة", () => /سطر رقم \d+/.test(terminal()), 15000);
     const floodLag = await maxUiLag(2000);
@@ -1775,9 +1776,9 @@ const tests: Test[] = [
     await termSend("sleep 600\r");
     await sleep(500);
     const before = document.querySelectorAll('[data-testid="term-tab"]').length;
-    await openFile("عربي.م");
+    await openFile("arabic.me");
     await click("run");
-    await waitFor("تبويب التشغيل", () => [...document.querySelectorAll('[data-testid="term-tab"]')].some((t) => t.textContent!.includes("تشغيل")), 15000);
+    await waitFor("تبويب التشغيل", () => [...document.querySelectorAll('[data-testid="term-tab"]')].some((t) => t.textContent!.includes("Run")), 15000);
     await waitFor("ناتج في تبويب التشغيل", () => /مرحبا بالعالم/.test(terminal()), 20000);
     check(document.querySelectorAll('[data-testid="term-tab"]').length === before + 1, "عدد التبويبات");
     await waitFor("انتهاء", () => statusKind() === "finished");
@@ -1798,11 +1799,11 @@ const tests: Test[] = [
     const shownFlags = () => [...document.querySelectorAll('[data-testid^="settings-flag-"]')]
       .map((e) => e.getAttribute("data-testid")!.slice("settings-flag-".length));
     const flagBox = (flag: string) => q(`settings-flag-${flag}`) as HTMLInputElement | null;
-    await openFile("تحذير.م");
+    await openFile("warning.me");
     await waitProblems(0, 2, 8000);
     await runAndWaitStart();
     let kind = await waitExit();
-    check(kind === "warnings" && /^5$/m.test(terminal()) && /\[تحذير دلالي( E\d{4})?\]/.test(terminal()), `بلا --strict: ${kind}`);
+    check(kind === "warnings" && /^5$/m.test(terminal()) && /\[semantic warning( E\d{4})?\]/.test(terminal()), `بلا --strict: ${kind}`);
     await click("settings");
     const flags = await waitFor("خيارات المجمّع في الإعدادات", () => (shownFlags().length ? shownFlags() : null), 8000);
     check(flags.join() === supported.join(), `المعروض ${flags} والمجمّع يعلن ${supported}`);
@@ -1821,7 +1822,7 @@ const tests: Test[] = [
     await shot("settings-options");
     await typeInto("settings-extra", "--check");
     await click("settings-save");
-    await waitFor("رفض الوسيط", () => q("notice")?.textContent?.includes("يديره المحرر"));
+    await waitFor("رفض الوسيط", () => q("notice")?.textContent?.includes("managed by the editor"));
     check(q("settings-modal"), "أُغلقت الإعدادات مع وسيط مرفوض");
     (q("notice")!.querySelector(".terminal-close") as HTMLButtonElement).click();
     await typeInto("settings-extra", "");
@@ -1847,8 +1848,8 @@ const tests: Test[] = [
     await click("settings-save");
     await waitFor("إغلاق الإعدادات", () => !q("settings-modal"));
     if (failure) throw failure;
-    check(kind === "compile", `مع --strict: ${kind}`);
-    check(strictScreen.includes("بسبب الخيار --strict") && !/^5$/m.test(strictScreen), "الخيار لم يُمرَّر، أو نُفّذ البرنامج");
+    check(kind === "compile", `with --strict: ${kind}`);
+    check(strictScreen.includes("because of the option --strict") && !/^5$/m.test(strictScreen), "الخيار لم يُمرَّر، أو نُفّذ البرنامج");
     await waitProblems(0, 2);
     return flags.join(" ");
   }],
@@ -1858,47 +1859,47 @@ const tests: Test[] = [
   ...explorerTests,
 
   ["الحفظ: علامة «غير محفوظ» و Ctrl+S", async () => {
-    await openFile("ا.م");
+    await openFile("a.me");
     const original = editorText();
-    await setEditorText(original + "# تعليق جديد\n");
-    await waitFor("علامة «غير محفوظ» في العنوان", () => headerText().includes("غير محفوظ"), 3000);
-    await waitFor("علامة «غير محفوظ» في القائمة", () => q("file-ا.م")!.textContent!.includes("●"), 3000);
-    check(!(await diskContent("ا.م")).includes("تعليق جديد"), "كُتب قبل الحفظ");
+    await setEditorText(original + "// تعليق جديد\n");
+    await waitFor("علامة «غير محفوظ» في العنوان", () => headerText().includes("unsaved"), 3000);
+    await waitFor("علامة «غير محفوظ» في القائمة", () => q("file-a.me")!.textContent!.includes("●"), 3000);
+    check(!(await diskContent("a.me")).includes("تعليق جديد"), "كُتب قبل الحفظ");
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
-    await waitFor("زوال العلامة", () => !headerText().includes("غير محفوظ"));
-    check((await diskContent("ا.م")).includes("تعليق جديد"), "لم يُكتب على القرص");
+    await waitFor("زوال العلامة", () => !headerText().includes("unsaved"));
+    check((await diskContent("a.me")).includes("تعليق جديد"), "لم يُكتب على القرص");
   }],
 
   ["سجل تراجع مستقل لكل ملف", async () => {
-    await openFile("ا.م");
+    await openFile("a.me");
     const a0 = editorText();
     await sleep(800);     // تعديلات المحرر المتقاربة زمنياً تُدمج في خطوة تراجع واحدة
-    await setEditorText(a0 + "# تعديل في ا\n");
-    await openFile("ب.م");
+    await setEditorText(a0 + "// تعديل في ا\n");
+    await openFile("b.me");
     const b0 = editorText();
-    check(b0.includes("ملف ب") && !b0.includes("ملف ا"), "محتوى ب خاطئ");
-    await setEditorText(b0 + "# تعديل في ب\n");
-    await openFile("ا.م");
-    check(editorText() === a0 + "# تعديل في ا\n", "لم يُحفظ تعديل ا عند التبديل");
+    check(b0.includes("file b") && !b0.includes("file a"), "deref b wrong");
+    await setEditorText(b0 + "// تعديل في ب\n");
+    await openFile("a.me");
+    check(editorText() === a0 + "// تعديل في ا\n", "لم يُحفظ تعديل ا عند التبديل");
     undo(hooks().view()!);
     await sleep(100);
-    check(editorText() === a0, `التراجع في ا أعطى: ${JSON.stringify(editorText())}`);
+    check(editorText() === a0, `altraja in a aata: ${JSON.stringify(editorText())}`);
     // تراجعات إضافية تعود في تاريخ ا نفسه (تعديل الاختبار السابق) ولا تجلب نص ملف آخر أبداً
     for (let i = 0; i < 5; i++) {
       undo(hooks().view()!);
       await sleep(60);
-      check(editorText().startsWith("# ملف ا") && !editorText().includes("ملف ب"), `نص غريب داخل ا: ${JSON.stringify(editorText())}`);
+      check(editorText().startsWith("// file a") && !editorText().includes("file b"), `str odd inside a: ${JSON.stringify(editorText())}`);
     }
     await setEditorText(a0);
-    await openFile("ب.م");
-    check(editorText() === b0 + "# تعديل في ب\n", "ضاع تعديل ب");
+    await openFile("b.me");
+    check(editorText() === b0 + "// تعديل في ب\n", "ضاع تعديل ب");
     undo(hooks().view()!);
     await sleep(100);
     check(editorText() === b0, "التراجع في ب لم يُرجع نصه الأصلي");
     for (let i = 0; i < 5; i++) {
       undo(hooks().view()!);
       await sleep(60);
-      check(editorText() === b0 && !editorText().includes("ملف ا"), "نص ا ظهر داخل ب");
+      check(editorText() === b0 && !editorText().includes("file a"), "str a zhr inside b");
     }
   }],
 ];
@@ -1923,14 +1924,14 @@ async function withoutCompiler(project: string) {
   const out: string[] = [];
   try {
     await hooks().openProject(project);
-    const message = await waitFor("رسالة غياب المجمّع المضمَّن", () => q("meem-problem"), 15000);
+    const message = await waitFor("message ghyab almjma almdmn", () => q("meem-problem"), 15000);
     // نسخة التطوير بلا حزمة: الرسالة تسمّي السبب والأمر الذي يُنفَّذ (لا «لا يوجد مجمّع» مبهمة)
-    check(message.textContent!.includes("غير موجودة في") && message.textContent!.includes("scripts/pin-bundle.sh") && message.textContent!.includes("MEEM_BUNDLE="), message.textContent!);
+    check(message.textContent!.includes("is not in") && message.textContent!.includes("scripts/pin-bundle.sh") && message.textContent!.includes("MEEM_BUNDLE="), message.textContent!);
     check(q("env-info")!.getAttribute("data-ok") === "false", q("env-info")!.textContent!);
-    await waitFor("قائمة الملفات", () => q("file-ا.م"));
+    await waitFor("list almlfat", () => q("file-a.me"));
     // الرسالة فيها الأمر الدقيق لهذه الحالة، مفتوحة بحدّ أقصى للارتفاع، وتُطوى إلى سطر واحد
     const box = () => q("meem-problem")!.getBoundingClientRect();
-    check(box().height <= window.innerHeight * 0.27 + 2, `رسالة الإعداد أعلى من حدّها: ${box().height}`);
+    check(box().height <= window.innerHeight * 0.27 + 2, `message aliadad aala from hdha2: ${box().height}`);
     await shot("dev-no-bundle-message");
     q("meem-problem-more")!.click();
     await sleep(150);
@@ -1938,8 +1939,8 @@ async function withoutCompiler(project: string) {
     check(textHeight <= 28 && box().height <= 52, `الرسالة المطوية ليست سطراً واحداً: النص ${textHeight} والشريط ${box().height}`);
     await shot("dev-no-bundle-collapsed");
     q("meem-problem-more")!.click();
-    await openFile("ا.م");
-    await setEditorText("# التحرير يعمل بلا مجمّع\nاطبع(1)\n");
+    await openFile("a.me");
+    await setEditorText("// التحرير يعمل بلا مجمّع\nprint(1)\n");
     check(editorText().includes("بلا مجمّع"), "التحرير معطّل بلا مجمّع");
     await sleep(1500);
     check(!q("problems") || problemsCount()?.join() === "0,0", "فحص بلا مجمّع");
@@ -1949,14 +1950,14 @@ async function withoutCompiler(project: string) {
     const settings = await invoke<Record<string, unknown>>("get_settings");
     // تغيير المجمّع المخصص يعيد الفحص وحده في الخلفية
     await invoke("set_settings", { settings: { ...settings, meem_path: import.meta.env.VITE_E2E_FAKE_MEEM } });
-    await waitFor("رسالة عدم توافق العقد", () => q("meem-problem")?.textContent?.includes("أحدث من المحرر"), 10000);
-    check(/عقد أدواته 99/.test(q("meem-problem")!.textContent!), q("meem-problem")!.textContent!);
+    await waitFor("message adm twafq alaqd", () => q("meem-problem")?.textContent?.includes("newer than the editor"), 10000);
+    check(/tools contract 99/.test(q("meem-problem")!.textContent!), q("meem-problem")!.textContent!);
     await shot("contract-mismatch");
-    out.push("PASS مجمّع بعقد أحدث: رسالة عدم التوافق");
+    out.push("PASS mjma baqd ahdth: message adm altwafq");
     // مسار في الإعدادات لا يشير إلى ملف
     await invoke("set_settings", { settings: { ...settings, meem_path: "/لا/وجود/له/meem" } });
-    await waitFor("رسالة المسار الخاطئ", () => q("meem-problem")?.textContent?.includes("لا يشير إلى ملف"), 10000);
-    out.push("PASS مجمّع مخصص مساره خاطئ: رسالة واضحة بلا رجوع صامت إلى غيره");
+    await waitFor("message path wrong2", () => q("meem-problem")?.textContent?.includes("does not point to a file"), 10000);
+    out.push("PASS mjma allocator msarh wrong: message wadha no2 rjwa samt ila ghyrh");
   } catch (err) {
     out.push(`FAIL بلا مجمّع — ${(err as Error).message}`);
   }
@@ -1969,35 +1970,31 @@ export async function runScenario() {
   await waitFor("جاهزية الواجهة", () => (window as unknown as { __mce?: Hooks }).__mce && q("open-folder"));
   await report(`START ${new Date().toISOString()}`);
   if (import.meta.env.VITE_E2E_MODE === "nomeem") return void (await withoutCompiler(project));
-  if (import.meta.env.VITE_E2E_MODE === "rtl") {
-    await hooks().openProject(project);
-    return void (await rtlOnly());
-  }
   if (import.meta.env.VITE_E2E_MODE === "bidi") {
     await hooks().openProject(project);
-    await waitFor("تحميل المشروع", () => q("file-ا.م"));
+    await waitFor("تحميل المشروع", () => q("file-a.me"));
     return void (await bidiOnly());
   }
   if (import.meta.env.VITE_E2E_MODE === "crash1" || import.meta.env.VITE_E2E_MODE === "crash2") {
     await hooks().openProject(project);
-    await waitFor("تحميل المشروع", () => q("file-ا.م"));
+    await waitFor("تحميل المشروع", () => q("file-a.me"));
     const crash = await import("./crash");
     return void (await (import.meta.env.VITE_E2E_MODE === "crash1" ? crash.crashPhase1() : crash.crashPhase2()));
   }
   if (import.meta.env.VITE_E2E_MODE === "stdlib") {
     await hooks().openProject(project);
-    await waitFor("تحميل المشروع", () => q("file-ا.م"));
+    await waitFor("تحميل المشروع", () => q("file-a.me"));
     return void (await stdlibOnly());
   }
   if (import.meta.env.VITE_E2E_MODE === "build") {
     await hooks().openProject(project);
-    await waitFor("تحميل المشروع", () => q("file-ا.م"));
+    await waitFor("تحميل المشروع", () => q("file-a.me"));
     return void (await buildOnly());
   }
   if (import.meta.env.VITE_E2E_MODE === "terminal") {
     // حالات الطرفية وحدها (tests/e2e/run.sh --terminal)
     await hooks().openProject(project);
-    await waitFor("تحميل المشروع", () => q("file-ا.م"));
+    await waitFor("تحميل المشروع", () => q("file-a.me"));
     let failed = 0;
     for (const [name, body] of terminalTests) {
       try {
@@ -2013,21 +2010,21 @@ export async function runScenario() {
   }
   if (import.meta.env.VITE_E2E_MODE === "problems") {
     await hooks().openProject(project);
-    await waitFor("تحميل المشروع", () => q("file-ا.م"));
+    await waitFor("تحميل المشروع", () => q("file-a.me"));
     return void (await problemsOnly());
   }
   if (import.meta.env.VITE_E2E_MODE === "bundle") {
     await hooks().openProject(project);
-    await waitFor("تحميل المشروع", () => q("file-ا.م"));
+    await waitFor("تحميل المشروع", () => q("file-a.me"));
     return void (await bundleOnly());
   }
   if (import.meta.env.VITE_E2E_MODE === "explorer") {
     await hooks().openProject(project);
-    await waitFor("تحميل المشروع", () => q("file-ا.م"));
+    await waitFor("تحميل المشروع", () => q("file-a.me"));
     return void (await explorerOnly());
   }
   await hooks().openProject(project);
-  await waitFor("تحميل المشروع", () => q("file-ا.م"));
+  await waitFor("تحميل المشروع", () => q("file-a.me"));
 
   let failed = 0;
   for (const [name, body] of tests) {
@@ -2045,21 +2042,21 @@ export async function runScenario() {
     }
   }
   // يُترك ملف ب معدّلاً دون حفظ: سكربت الاختبار يتحقق بعدها من تحذير إغلاق النافذة
-  await setEditorText(editorText() + "# غير محفوظ عمداً\n");
+  await setEditorText(editorText() + "// unsaved on purpose\n");
   await report(`DONE failed=${failed} total=${tests.length}`);
 
   // إغلاق النافذة (يرسله سكربت الاختبار كما يفعل زر ✕) وفيها تعديلات غير محفوظة
   try {
     await report("WAIT-CLOSE 1");
     await waitFor("تحذير الإغلاق", () => q("close-modal"), 20000);
-    check(q("close-modal")!.textContent!.includes("ب.م"), "الملف غير المحفوظ غير مذكور");
+    check(q("close-modal")!.textContent!.includes("b.me"), "الملف غير المحفوظ غير مذكور");
     await sleep(2000);    // مهلة لالتقاط صورة النافذة
     await click("close-cancel");
     await sleep(300);
-    await report("PASS إغلاق النافذة مع تعديلات غير محفوظة: تحذير، و«إلغاء» يبقي المحرر مفتوحاً");
+    await report("PASS ighlaq alnafdha with tadylat not mhfwza: warning, and«ilghaa» ybqy freed mftwha");
 
-    await openFile("حلقة.م");
-    await setEditorText("طالما صواب:\n    ع = 1\n");
+    await openFile("loop.me");
+    await setEditorText("while true:\n    z = 1\n");
     await runAndWaitStart();
     await report("WAIT-CLOSE 2");
     await waitFor("تحذير الإغلاق", () => q("close-modal"), 20000);

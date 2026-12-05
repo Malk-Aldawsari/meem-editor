@@ -12,31 +12,31 @@ const rows = () => [...document.querySelectorAll<HTMLElement>('[data-testid="pro
 
 export const problemTests: Test[] = [
   ["عشرون خطأً: سطر واحد لكل مشكلة، قائمة صغيرة تُسحب وتُطوى، والمحرر لا يُضغط", async () => {
-    await hooks().openFile("عشرون.م");
+    await hooks().openFile("twenty.me");
     await waitFor("فحص الملف", () => q("problems")?.getAttribute("data-errors") === "20", 30000);
     const before = height(".editor-area");
     // داخل المحرر: خط تحت النص ومؤشر في الهامش، ولا نص للرسالة في الصفحة
     await waitFor("علامات المحرر", () => document.querySelectorAll(".cm-lintRange-error").length >= 3 && document.querySelectorAll(".cm-lint-marker-error").length >= 3, 5000);
-    check(!document.querySelector(".cm-tooltip-lint") && !document.querySelector(".cm-content")!.textContent!.includes("غير معرف في هذا النطاق"), "رسالة ظاهرة في المحرر بلا مرور");
+    check(!document.querySelector(".cm-tooltip-lint") && !document.querySelector(".cm-content")!.textContent!.includes("is not defined in this scope"), "message zahra in freed no2 pass");
     await shot("p1-editor-marks");
     q("problems")!.click();
-    const panel = await waitFor("قائمة المشاكل", () => q("problems-panel"));
+    const panel = await waitFor("list almshakl", () => q("problems-panel"));
     await sleep(300);
     const rowHeights = rows().map((r) => Math.round(r.getBoundingClientRect().height));
-    const summary = `المحرر ${before}px ← ${height(".editor-area")}px مع القائمة (${height('[data-testid="problems-panel"]')}px)، ` +
+    const summary = `freed ${before}px ← ${height(".editor-area")}px with list (${height('[data-testid="problems-panel"]')}px), ` +
       `صفوف ${rows().length}، ارتفاع الصف ${Math.min(...rowHeights)}–${Math.max(...rowHeights)}px`;
     check(rows().length === 20 && Math.max(...rowHeights) <= 24, `الصف ليس سطراً واحداً: ${summary}`);
     check(height('[data-testid="problems-panel"]') <= 110 && height(".editor-area") >= 140, `المساحة: ${summary}`);
     // النص مقتطع بـ «…» لا ملتف، والكامل في التلميح
     const text = rows()[0].querySelector<HTMLElement>(".problem-text")!;
     check(text.scrollWidth > text.clientWidth && getComputedStyle(text).textOverflow === "ellipsis", "النص الطويل لم يُقتطع");
-    check(rows()[0].querySelector<HTMLElement>(".problem-main")!.title.includes("غير معرف في هذا النطاق") && rows()[0].textContent!.includes("عشرون.م:3:10"), "التلميح أو الموضع");
+    check(rows()[0].querySelector<HTMLElement>(".problem-main")!.title.includes("is not defined in this scope") && rows()[0].textContent!.includes("twenty.me:3:10"), "التلميح أو الموضع");
     check(panel.scrollWidth <= panel.clientWidth + 1, "القائمة تتمرر أفقياً");
     await shot("p2-problems-panel");
     // التفاصيل عند النقر: النص كاملاً، السطر المصدري وموضع الخطأ، والتلميح. والنقر ينقل المؤشر
     rows()[4].querySelector<HTMLElement>(".problem-main")!.click();
     const details = await waitFor("التفاصيل", () => q("problem-details"));
-    check(details.textContent!.includes("تلميح:") && details.querySelector("mark")!.textContent!.startsWith("متغير_غير_معرف_رقم_5_"), details.textContent!);
+    check(details.textContent!.includes("hint:") && details.querySelector("mark")!.textContent!.startsWith("undefined_variable_5_"), details.textContent!);
     check(view().state.doc.lineAt(view().state.selection.main.head).number === 7, "النقر لم ينقل المؤشر إلى السطر");
     await shot("p3-details-on-click");
     // السحب يكبّرها، والمحرر يحتفظ بحدّه الأدنى؛ والطي يبقي شريطها فقط
@@ -57,20 +57,20 @@ export const problemTests: Test[] = [
 
   ["مشاكل كثيرة ومتكررة: المتكرر صف واحد بعدّاد، والمعروض محدود مع «عرض الكل»", async () => {
     original = view().state.doc.toString();
-    const lines = ["س = 1"];
-    for (let i = 1; i <= 60; i++) lines.push(`اطبع(س + مجهول_${i})`);
-    for (let i = 0; i < 5; i++) lines.push("اطبع(س + مكرر)");
+    const lines = ["x = 1"];
+    for (let i = 1; i <= 60; i++) lines.push(`print(x + unknown_${i})`);
+    for (let i = 0; i < 5; i++) lines.push("print(x + repeated)");
     view().dispatch({ changes: { from: 0, to: view().state.doc.length, insert: `${lines.join("\n")}\n` } });
     await waitFor("فحص 65 خطأً", () => q("problems")?.getAttribute("data-errors") === "65", 30000);
     await waitFor("الصفوف المحدودة", () => rows().length === 50 && q("problems-show-all"), 5000);
-    check(q("problems-title")!.textContent!.includes("65") && q("problems-title")!.textContent!.includes("61 صفاً"), q("problems-title")!.textContent!);
+    check(q("problems-title")!.textContent!.includes("65") && q("problems-title")!.textContent!.includes("61 rows"), q("problems-title")!.textContent!);
     check(q("problems-show-all")!.textContent!.includes("61"), q("problems-show-all")!.textContent!);
     q("problems-list")!.scrollTop = 99999;
     await shot("p5-limited-show-all");
     q("problems-show-all")!.click();
     await waitFor("كل الصفوف", () => rows().length === 61 && !q("problems-show-all"));
     const repeated = rows().find((r) => r.getAttribute("data-count") === "5")!;
-    check(repeated && repeated.textContent!.includes("×5") && repeated.textContent!.includes("'مكرر'"), "المتكرر لم يُجمع");
+    check(repeated && repeated.textContent!.includes("×5") && repeated.textContent!.includes("'repeated'"), "المتكرر لم يُجمع");
     repeated.querySelector<HTMLElement>(".problem-main")!.click();
     await waitFor("مواضع المتكرر", () => document.querySelectorAll('[data-testid="problem-position"]').length === 5);
     q("problems-list")!.scrollTop = 99999;
@@ -87,12 +87,12 @@ export const problemTests: Test[] = [
     q("problems-collapse")!.click();
     await sleep(400);
     check(!document.querySelector(".cm-tooltip-lint"), "تلميح الخطأ ظاهر بلا مرور");
-    const pos = view().state.doc.toString().indexOf("متغير_غير_معرف_رقم_1_") + 3;
+    const pos = view().state.doc.toString().indexOf("undefined_variable_1_") + 3;
     const coords = view().coordsAtPos(pos)!;
     view().contentDOM.dispatchEvent(new MouseEvent("mousemove", { clientX: (coords.left + coords.right) / 2, clientY: (coords.top + coords.bottom) / 2, bubbles: true }));
     const tip = await waitFor("تلميح الخطأ عند المرور", () => document.querySelector<HTMLElement>(".cm-tooltip-lint"), 5000);
     const box = tip.getBoundingClientRect();
-    check(tip.textContent!.includes("غير معرف في هذا النطاق") && tip.textContent!.includes("تلميح:"), tip.textContent!);
+    check(tip.textContent!.includes("is not defined in this scope") && tip.textContent!.includes("hint:"), tip.textContent!);
     check(box.width <= 462 && box.height <= window.innerHeight * 0.4, `حجم التلميح ${box.width}×${box.height}`);
     await shot("p7-hover-in-editor");
     return `التلميح ${Math.round(box.width)}×${Math.round(box.height)}px`;
@@ -100,7 +100,7 @@ export const problemTests: Test[] = [
 
   ["الصيغة القديمة منذ 0.8.0: خطأ عادي بمعرّفه، بلا وسم «مهجورة» ولا علامة مميّزة، ولا --deny-deprecated في الخيارات", async () => {
     // «..» لوصل النصوص كانت مهجورة قبل 0.8.0، والحقل بلا نوع والقائمة الفارغة بلا نوع صارت أخطاء ترجمة بمعرّفاتها
-    view().dispatch({ changes: { from: 0, to: view().state.doc.length, insert: 'ق = []\nاطبع(ق)\n' }, selection: { anchor: 0 } });
+    view().dispatch({ changes: { from: 0, to: view().state.doc.length, insert: 'q = []\nprint(q)\n' }, selection: { anchor: 0 } });
     await waitFor("فحص الملف", () => q("problems")?.getAttribute("data-errors") === "1", 30000);
     if (!q("problems-list")) q("problems-collapse")!.click();
     const row = await waitFor("صف الصيغة القديمة", () => rows()[0], 5000);

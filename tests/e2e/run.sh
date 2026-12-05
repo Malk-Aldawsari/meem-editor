@@ -23,7 +23,7 @@ unset XAUTHORITY WAYLAND_DISPLAY
 export GDK_BACKEND=x11
 # الخادم الافتراضي بلا تسريع رسوميات: تصيير برمجي، وإلا بقيت نافذة WebKit فارغة
 export LIBGL_ALWAYS_SOFTWARE=1
-MODE=full; if [ "$1" = "--no-meem" ]; then MODE=nomeem; shift; elif [ "$1" = "--rtl" ]; then MODE=rtl; shift; elif [ "$1" = "--explorer" ]; then MODE=explorer; shift; elif [ "$1" = "--bundle" ]; then MODE=bundle; shift; elif [ "$1" = "--problems" ]; then MODE=problems; shift; elif [ "$1" = "--terminal" ]; then MODE=terminal; shift; elif [ "$1" = "--build" ]; then MODE=build; shift; elif [ "$1" = "--bidi" ]; then MODE=bidi; shift; elif [ "$1" = "--stdlib" ]; then MODE=stdlib; shift; elif [ "$1" = "--crash" ]; then MODE=crash; shift; fi
+MODE=full; if [ "$1" = "--no-meem" ]; then MODE=nomeem; shift; elif [ "$1" = "--explorer" ]; then MODE=explorer; shift; elif [ "$1" = "--bundle" ]; then MODE=bundle; shift; elif [ "$1" = "--problems" ]; then MODE=problems; shift; elif [ "$1" = "--terminal" ]; then MODE=terminal; shift; elif [ "$1" = "--build" ]; then MODE=build; shift; elif [ "$1" = "--bidi" ]; then MODE=bidi; shift; elif [ "$1" = "--stdlib" ]; then MODE=stdlib; shift; elif [ "$1" = "--crash" ]; then MODE=crash; shift; fi
 W="${1:-$(mktemp -d)}"
 # مجلد العمل يُفرَّغ قبل كل تشغيل: لا نقبل إلا مجلداً أنشأه هذا السكربت (فيه العلامة) أو مجلداً بلا proj
 if [ -e "$W/proj" ] && [ ! -e "$W/.mce-e2e" ]; then
@@ -37,31 +37,31 @@ PROGRAMS="${MIM_PROGRAMS:-$BUNDLE/../programs}"
 if [ ! -d "$PROGRAMS" ]; then PROGRAMS="$(env -u MEEM_BUNDLE "$EDITOR_ROOT/scripts/bundle-path.sh")/../programs"; fi
 cd "$W/proj" || exit 1
 find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-cp "$HERE"/fixtures/* . && cp "$PROGRAMS/كل_اللغة.م" "$PROGRAMS/كل_اللغة.in" .
-# اسم نوع العدد الصحيح من وصف المجمّع (عدد، أو عدد64 منذ 0.12)
+cp "$HERE"/fixtures/* . && cp "$PROGRAMS/all_language.me" "$PROGRAMS/all_language.in" .
+# اسم نوع العدد الصحيح من وصف المجمّع (i64 منذ 0.18: «the type of an integer literal»)
 LANG_INFO="$("$BUNDLE/meem" --list-keywords --json)"
 # (كما يفعل commonTypes في src/language/info.ts)
 INT="$(printf '%s' "$LANG_INFO" | /usr/bin/python3 -c 'import json,sys
 types = [(t["word"], t.get("description", "")) for t in json.load(sys.stdin)["types"]]
 names = [w for w, _ in types]
-print("عدد" if "عدد" in names else next((w for w, desc in types if "العدد الصحيح الحرفي" in desc), "عدد"))')"
+print(next((w for w, desc in types if "integer literal" in desc), "i64"))')"
 # ملفات القبول للوحدات، في مجلد فرعي من المشروع (نسخة؛ الأصل في المجمّع لا يُمسّ)
-rm -rf متعدد && cp -r "$PROGRAMS/متعدد" متعدد && rm -f متعدد/*.out متعدد/*.args
-printf 'اطبع("مرحبا بالعالم")\n' > عربي.م
-printf 'اطبع("العدد 42 من items يساوي 3.14 تقريبا")\nاطبع("ملف main.م سطر 12: خطأ في الدالة print")\n' > مختلط.م
-printf 'اسم = اقرأ("ما اسمك؟ ")\nاطبع("اهلا يا ", اسم, " — تم")\n' > قراءة.م
-printf 'اطبع(غير_معرف)\n' > خطأ_كود.م
-printf '# ملف ا\nاطبع("ا")\n' > ا.م
-printf '# ملف ب\nاطبع("ب")\n' > ب.م
-printf 'اطبع("نسخة 1")\n' > خارجي.م
+rm -rf multi && cp -r "$PROGRAMS/multi" multi && rm -f multi/*.out multi/*.args
+printf 'print("مرحبا بالعالم")\n' > arabic.me
+printf 'print("العدد 42 من items يساوي 3.14 تقريبا")\nprint("file main.me line 12: an error in the function print")\n' > mixed.me
+printf 'name = read_line("ما اسمك؟ ") iferr ""\nprint("اهلا يا ", name, " — تم")\n' > reading.me
+printf 'print(not_defined)\n' > code_error.me
+printf '// file a\nprint("ا")\n' > a.me
+printf '// file b\nprint("ب")\n' > b.me
+printf 'print("نسخة 1")\n' > external.me
 # وحدة ليست بترميز UTF-8 وملف يستوردها (المجمّع يبلّغ عند سطر الاستيراد)
-# أمثلة 0.7.0 المرجعية (أخطاء جرّب/والا، تعداد، مخصصات) وخرجها المتوقع، إن وُجدت في لقطة البرامج
-if [ -f "$PROGRAMS/ميزات/تعداد.م" ]; then
-  mkdir -p ميزات070 && for f in اخطاء_جرب_والا تعداد مخصصات; do cp "$PROGRAMS/ميزات/$f.م" "$PROGRAMS/ميزات/$f.out" ميزات070/; done
+# أمثلة 0.7.0 المرجعية (أخطاء جرّب/والا، تعداد، allocators) وخرجها المتوقع، إن وُجدت في لقطة البرامج
+if [ -f "$PROGRAMS/features/enum.me" ]; then
+  mkdir -p features070 && for f in errors_try_iferr enum allocators; do cp "$PROGRAMS/features/$f.me" "$PROGRAMS/features/$f.out" features070/; done
 fi
 # عودية بلا حالة توقف: تجاوز المكدس (رمز 3، رسالة بلا موضع منذ 0.6.0)
-printf 'داله ع(ن %s) %s:\n    ارجع ع(ن + 1)\nاطبع(ع(1))\n' "$INT" "$INT" > مكدس.م
-mkdir -p ترميز && printf '\377\376 ليس نصا' > ترميز/مكسور.م && printf 'استورد مكسور\nاطبع(1)\n' > ترميز/يستورد.م
+printf 'func f(n %s) %s:\n    return f(n + 1)\nprint(f(1))\n' "$INT" "$INT" > stack.me
+mkdir -p encoding && printf '\377\376 ليس نصا' > encoding/broken.me && printf 'import broken\nprint(1)\n' > encoding/imports.me
 rm -rf "$W"/cfg/* "$W"/shots/*.png "$W/e2e.log"
 printf '{}' > "$W/cfg/settings.json"
 
@@ -78,7 +78,7 @@ if [ "$MODE" = bundle ]; then export MEEM_DEBUG_INPUT="$W/proj/.input-debug.log"
 # مجمّعات مخصصة للاختبار: غلاف حول المضمَّن فحصه الذاتي بطيء، وآخر فحصه الذاتي يفشل
 mkdir -p "$W/slow" "$W/broken"
 printf '#!/bin/sh\n[ "$1" = --self-test ] && sleep 4\nexec "%s/meem" "$@"\n' "$BUNDLE" > "$W/slow/meem"
-printf '#!/bin/sh\ncase "$1" in --version) exec "%s/meem" "$@";; --self-test) echo "meem: الفحص الذاتي فشل: تعذّر تحميل LLVM" >&2; exit 1;; esac\nexit 1\n' "$BUNDLE" > "$W/broken/meem"
+printf '#!/bin/sh\ncase "$1" in --version) exec "%s/meem" "$@";; --self-test) echo "meem: the self-check failed: could not load LLVM" >&2; exit 1;; esac\nexit 1\n' "$BUNDLE" > "$W/broken/meem"
 # مجمّع مخصص يعلن دعم البناء (features) فوق الحزمة نفسها: لاختبار أمر «بناء» قبل أن يعلنه المجمّع
 mkdir -p "$W/withbuild"
 printf '#!/bin/sh\ncase " $* " in *" --list-keywords "*) "%s/meem" "$@" | sed \047s/"features": \\[/"features": ["build", /\047 ;; *) exec "%s/meem" "$@" ;; esac\n' "$BUNDLE" "$BUNDLE" > "$W/withbuild/meem"
@@ -86,7 +86,7 @@ printf '#!/bin/sh\ncase " $* " in *" --list-keywords "*) "%s/meem" "$@" | sed \0
 # وآخر كمجمّع أقدم: لا يعلن build-opt ولا build-o0 ولا cpu-native ولا list-options ويرفض --list-options (فيُستعمل محلل نص --help)
 mkdir -p "$W/logged" "$W/old"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/proj/.meem-calls.log"\nexec "%s/meem" "$@"\n' "$W" "$BUNDLE" > "$W/logged/meem"
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/proj/.meem-calls.log"\ncase " $* " in\n  *" --list-options "*) echo "خطأ: خيار غير معروف: --list-options" >&2; exit 1 ;;\n  *" --list-keywords "*) "%s/meem" "$@" | sed -e \047s/"build-opt"/"x-build-opt"/\047 -e \047s/"list-options"/"x-list-options"/\047 -e \047s/"build-o0"/"x-build-o0"/\047 -e \047s/"cpu-native"/"x-cpu-native"/\047 ;;\n  *) exec "%s/meem" "$@" ;;\nesac\n' "$W" "$BUNDLE" "$BUNDLE" > "$W/old/meem"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/proj/.meem-calls.log"\ncase " $* " in\n  *" --list-options "*) echo "error: an unknown option: --list-options" >&2; exit 1 ;;\n  *" --list-keywords "*) "%s/meem" "$@" | sed -e \047s/"build-opt"/"x-build-opt"/\047 -e \047s/"list-options"/"x-list-options"/\047 -e \047s/"build-o0"/"x-build-o0"/\047 -e \047s/"cpu-native"/"x-cpu-native"/\047 ;;\n  *) exec "%s/meem" "$@" ;;\nesac\n' "$W" "$BUNDLE" "$BUNDLE" > "$W/old/meem"
 chmod +x "$W/slow/meem" "$W/broken/meem" "$W/withbuild/meem" "$W/logged/meem" "$W/old/meem"
 # مجمّع زائف بعقد أحدث مما يدعمه المحرر (لحالة عدم التوافق)
 mkdir -p "$W/fake" && printf '#!/bin/sh\necho \047{"name": "meem", "version": "9.9.9", "contract": 99, "language_info": 9, "check_json": 9, "python": "3", "llvmlite": "1"}\047\n' > "$W/fake/meem" && chmod +x "$W/fake/meem"
@@ -112,16 +112,16 @@ launch() {   # launch وضع مهلة
 if [ "$MODE" = crash ]; then
   # المرحلة 1: عمل غير محفوظ ثم عطل مقصود ينهي العملية؛ المرحلة 2: البدء التالي يكتشفه (الإعدادات والبيانات نفسها)
   # ملفات الاستعادة (src/e2e/crash.ts): مسار عربي متداخل، وملف كبير (نحو 5 م.ب)، وملف يُحذف بين المرحلتين
-  mkdir -p "$W/proj/مجلد عربي/فرعي" && printf 'اطبع("قبل")\n' > "$W/proj/مجلد عربي/فرعي/ملف تجربة.م"
-  yes 'س = 1 # سطر من ملف كبير لاختبار الاستعادة' | head -n 70000 > "$W/proj/كبير.م"
-  printf 'اطبع("سيُحذف")\n' > "$W/proj/سيُحذف.م"
+  mkdir -p "$W/proj/مجلد عربي/فرعي" && printf 'print("قبل")\n' > "$W/proj/مجلد عربي/فرعي/ملف تجربة.me"
+  yes 'x = 1 // سطر من ملف كبير لاختبار الاستعادة' | head -n 70000 > "$W/proj/كبير.me"
+  printf 'print("سيُحذف")\n' > "$W/proj/سيُحذف.me"
   export MEEM_ALLOW_TEST_CRASH=1
   launch crash1 400
-  rm -f "$W/proj/سيُحذف.م"
+  rm -f "$W/proj/سيُحذف.me"
   launch crash2 400
   unset MEEM_ALLOW_TEST_CRASH
   # الإغلاق السليم في آخر المرحلة 2 يفرّغ مجلد الاستعادة (وفيه نسخة تركها الاختبار عمداً)
-  if [ -d "$W/data/recovery" ] && [ -z "$(ls -A "$W/data/recovery")" ] && grep -q "إغلاق سليم" "$W/data/logs/meem-editor.log"; then
+  if [ -d "$W/data/recovery" ] && [ -z "$(ls -A "$W/data/recovery")" ] && grep -q "clean close" "$W/data/logs/meem-editor.log"; then
     echo "PASS استعادة 6: الإغلاق السليم فرّغ مجلد الاستعادة" >> "$W/e2e.log"
   else
     echo "FAIL استعادة 6: مجلد الاستعادة بعد الإغلاق السليم: $(ls -A "$W/data/recovery" 2>&1 | tr '\n' ' ')" >> "$W/e2e.log"
@@ -139,7 +139,7 @@ grep -a "^FAIL\|^DONE" "$W/e2e.log" | cut -c1-700
 grep -a "عمليات\|المحرر\|FINISHED\|TIMEOUT\|CLIPBOARD\|PROCS\|NOFOCUS\|NOWINDOW" "$W/outside.log"
 grep -a "^NOTE" "$W/e2e.log" | cut -c1-300
 # ملفات القبول: ما رآه المحرر (أسطر MULTI في السجل) يُقارن بما يعطيه المجمّع مباشرة على الملفات الأصلية
-[ "$MODE" = full ] && PYTHONUTF8=1 /usr/bin/python3 - "$W/e2e.log" "$PROGRAMS/متعدد" "$BUNDLE/meem" <<'PYEOF'
+[ "$MODE" = full ] && PYTHONUTF8=1 /usr/bin/python3 - "$W/e2e.log" "$PROGRAMS/multi" "$BUNDLE/meem" <<'PYEOF'
 import json, subprocess, sys
 log, folder, meem = sys.argv[1], sys.argv[2], sys.argv[3]
 seen = [line.split(" ", 4) for line in open(log, encoding="utf-8", errors="replace") if line.startswith("MULTI ")]
@@ -147,7 +147,7 @@ bad = 0
 for _, name, errors, warnings, *files in seen:
     out = subprocess.run([meem, "--check", "--json", name], cwd=folder, capture_output=True, text=True).stdout
     truth = json.loads(out)
-    want_files = ",".join(sorted({"متعدد/" + (d.get("file") or name) for d in truth["diagnostics"] if not (d.get("file") or "").startswith("<")}))
+    want_files = ",".join(sorted({"multi/" + (d.get("file") or name) for d in truth["diagnostics"] if not (d.get("file") or "").startswith("<")}))
     got = (int(errors), int(warnings), (files[0].strip() if files else ""))
     want = (truth["summary"]["errors"], truth["summary"]["warnings"], want_files)
     if got != want:

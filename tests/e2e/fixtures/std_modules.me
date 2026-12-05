@@ -1,4 +1,4 @@
-// برنامج يستعمل كل وحدة قياسية والدالتين المدمجتين انتهى_الدخل ورتب_ب (بصيغة ميم 0.17) (لاختبارات الوحدة tests/stdlib.test.ts ولاختبار الواجهة run.sh --stdlib)
+// A program that uses every standard module and the built-ins eof and sort_by (Meem 0.18) (for tests/stdlib.test.ts and run.sh --stdlib)
 import os
 import fs
 import random
@@ -8,17 +8,17 @@ import collections
 
 // نظام: وسائط سطر الأوامر، متغيرات البيئة، الوقت والمؤقت والتاريخ
 start = os.monotonic()
-wsayty = os.args()
-print("عدد الوسائط: ", len(wsayty))
+my_args = os.args()
+print("عدد الوسائط: ", len(my_args))
 house = os.env("HOME")
 if house == nil:
     print("لا متغير HOME")
 else:
     print("HOME معرَّف")
 print("الوقت بعد 2023: ", os.time() > 1700000000.0)
-alywm os.DateTime = os.now()
-print("السنة بعد 2025: ", alywm.year > 2025)
-print("التاريخ نصاً: ", len(os.format_date(alywm)) > 0)
+today os.DateTime = os.now()
+print("السنة بعد 2025: ", today.year > 2025)
+print("التاريخ نصاً: ", len(os.format_date(today)) > 0)
 os.sleep(1)
 
 // ملفات: كتابة وإلحاق وقراءة ووجود، والسطور والمجلدات. منذ 0.7.0 تفشل بخطأ (!ن): جرّب أو والا
@@ -35,9 +35,9 @@ try fs.remove_file(path)
 
 // عشوائي: بذرة ثابتة فالنتائج تتكرر
 random.seed(42)
-nrd = random.randint(1, 6)
-hz = random.float()
-print("النرد بين 1 و6: ", nrd >= 1 and nrd <= 6, " والكسر دون 1: ", hz < 1.0)
+die = random.randint(1, 6)
+fraction = random.float()
+print("النرد بين 1 و6: ", die >= 1 and die <= 6, " والكسر دون 1: ", fraction < 1.0)
 
 // رياضيات: دوال وثوابت
 print(math.sqrt(16.0), " ", math.pow(2, 10), " ", math.abs_int(-7))

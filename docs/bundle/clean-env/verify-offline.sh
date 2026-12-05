@@ -15,7 +15,7 @@ X11="$("$E2E/xserver.sh" socket-dir)"
 [ -S "$X11/X99" ] || { echo "مقبس الخادم غير موجود في $X11 (أعد تشغيل xserver.sh)"; exit 1; }
 PROGRAMS="${PROGRAMS:-$("$HERE/../../../scripts/bundle-path.sh")/../programs}"
 rm -rf "$W"; mkdir -p "$W/home" "$W/proj" "$W/shots"
-cp "$PROGRAMS/ميزات/تعداد.م" "$W/proj/"
+cp "$PROGRAMS/features/enum.me" "$W/proj/"
 mkdir -p "$W/home/.config/meem-editor" && printf '{\n  "project_dir": "/proj"\n}\n' > "$W/home/.config/meem-editor/settings.json"
 OUT="$W/result.txt"; : > "$OUT"
 say() { echo "$*" | tee -a "$OUT"; }
@@ -43,17 +43,17 @@ say "window-offline: $(echo "$(date +%s.%N) - $t0" | bc | xargs printf '%.2f') s
 sleep 3; xw resize 1340 730 >/dev/null; sleep 2; xw resize 1340 730 >/dev/null; sleep 5
 shot o1-start-offline
 say "container-network: $(podman inspect -f '{{.HostConfig.NetworkMode}}' mce-offline-run)"
-# تشغيل تعداد.م بزر التشغيل (أول ملف في الشجرة)، ثم مقارنة ما في الطرفية بالمرجع بمجمّع الحزمة نفسه
+# تشغيل enum.me بزر التشغيل (أول ملف في الشجرة)، ثم مقارنة ما في الطرفية بالمرجع بمجمّع الحزمة نفسه
 xi click 1240 93; sleep 2; xi click 802 22; sleep 9; shot o2-run-offline
-podman exec -w /proj mce-offline-run sh -c 'for m in /usr/lib/meem-editor/meem/meem /tmp/.mount_*/usr/lib/meem-editor/meem/meem; do [ -x "$m" ] && exec "$m" تعداد.م; done' > "$W/run.out" 2>&1
-say "run-offline: $(diff -q "$W/run.out" <(grep -v '^--- exit' "$PROGRAMS/ميزات/تعداد.out") >/dev/null && echo 'يطابق تعداد.out' || echo 'يختلف')"
-# بناء مستقل بزر «بناء» ثم Enter (الاسم الافتراضي: تعداد)، وتشغيل الناتج في الحاوية نفسها
+podman exec -w /proj mce-offline-run sh -c 'for m in /usr/lib/meem-editor/meem/meem /tmp/.mount_*/usr/lib/meem-editor/meem/meem; do [ -x "$m" ] && exec "$m" enum.me; done' > "$W/run.out" 2>&1
+say "run-offline: $(diff -q "$W/run.out" <(grep -v '^--- exit' "$PROGRAMS/features/enum.out") >/dev/null && echo 'يطابق enum.out' || echo 'يختلف')"
+# بناء مستقل بزر «بناء» ثم Enter (الاسم الافتراضي: enum)، وتشغيل الناتج في الحاوية نفسها
 xi click 578 22; sleep 2; xi key Return
-for _ in $(seq 1 120); do [ -x "$W/proj/تعداد" ] && break; sleep 1; done
+for _ in $(seq 1 120); do [ -x "$W/proj/enum" ] && break; sleep 1; done
 sleep 2; shot o3-built-offline
-if [ -x "$W/proj/تعداد" ]; then
-  podman exec -w /proj mce-offline-run ./تعداد > "$W/built.out" 2>&1
-  say "built-offline: rc=$? $(diff -q "$W/built.out" <(grep -v '^--- exit' "$PROGRAMS/ميزات/تعداد.out") >/dev/null && echo 'يطابق تعداد.out' || echo 'يختلف')"
+if [ -x "$W/proj/enum" ]; then
+  podman exec -w /proj mce-offline-run ./enum > "$W/built.out" 2>&1
+  say "built-offline: rc=$? $(diff -q "$W/built.out" <(grep -v '^--- exit' "$PROGRAMS/features/enum.out") >/dev/null && echo 'يطابق enum.out' || echo 'يختلف')"
 else
   say "built-offline: لم يُبنَ الملف"
 fi

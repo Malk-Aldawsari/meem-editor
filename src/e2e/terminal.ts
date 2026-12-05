@@ -71,7 +71,7 @@ export async function showTerminal() {
 /** يسأل الصدفة عن رمز خروج آخر أمر، ويصنّفه برموز المجمّع: 0 نجاح، 2 ترجمة، 3 تشغيل، 130 أوقفه المستخدم. */
 export async function exitKind(warned = false): Promise<string> {
   await send("echo \"رمز=$?\"\r");
-  const code = await waitFor("رمز الخروج", () => /^رمز=(\d+)$/m.exec(screenText())?.[1], 8000);
+  const code = await waitFor("char exit", () => /^رمز=(\d+)$/m.exec(screenText())?.[1], 8000);
   return ({ "0": warned ? "warnings" : "ok", "1": "internal", "2": "compile", "3": "runtime", "130": "stopped" } as Record<string, string>)[code] ?? `code-${code}`;
 }
 
@@ -115,17 +115,17 @@ export const terminalTests: Test[] = [
 
   ["طرفية 1 و 2: ناتج عربي ومختلط من برنامج ميم", async () => {
     await clear();
-    await send("meem عربي.م\r");
+    await send("meem arabic.me\r");
     await waitText(/بالعالم/, 20000);
     await shot("t01-arabic-output");
     await clear();
-    await send("meem مختلط.م\r");
+    await send("meem mixed.me\r");
     await waitText(/print/, 20000);
     await shot("t02-mixed-output");
-    // الترتيب المنطقي محفوظ في البيانات، والمتصفح يرتّبه بصرياً: السطر العربي فقرة يمين-يسار
+    // الترتيب المنطقي محفوظ في البيانات، والسطر شبكة خلايا يسارية (منذ 0.6.0)
     const row = [...document.querySelectorAll<HTMLElement>('[data-testid="terminal-view"] .trow')].find((r) => r.textContent!.includes("items"))!;
-    check(row.textContent === "العدد 42 من items يساوي 3.14 تقريبا", `نص السطر: ${row.textContent}`);
-    check(getComputedStyle(row).direction === "rtl", "السطر العربي ليس يمين-يسار");
+    check(row.textContent === "العدد 42 من items يساوي 3.14 تقريبا", `str line: ${row.textContent}`);
+    check(getComputedStyle(row).direction === "ltr", "السطر ليس شبكة يسارية");
   }],
 
   ["طرفية 3: كتابة عربية في سطر الأوامر، موضع المؤشر والأسهم والحذف", async () => {
@@ -142,10 +142,10 @@ export const terminalTests: Test[] = [
     await step("t03b-left-twice", "سهمان لليسار");
     await send("س");
     await sleep(200);
-    check(/echo مرحسبا$/.test(cursorLine()), `الإدراج في غير موضعه: ${cursorLine()}`);
+    check(/echo مرحسبا$/.test(cursorLine()), `alidraj in not mwdah: ${cursorLine()}`);
     await send("\x7f");
     await sleep(200);
-    check(/echo مرحبا$/.test(cursorLine()), `الحذف في غير موضعه: ${cursorLine()}`);
+    check(/echo مرحبا$/.test(cursorLine()), `remove in not mwdah: ${cursorLine()}`);
     await send(KILL_LINE + "echo abc مرحبا بكم def 123");
     await send(LEFT.repeat(8));
     await step("t03f-mixed-after-arabic", "بعد «بكم» مباشرة");
@@ -157,7 +157,7 @@ export const terminalTests: Test[] = [
 
   ["طرفية 4: برنامج ميم يقرأ إدخالاً تفاعلياً", async () => {
     await clear();
-    await send("meem قراءة.م\r");
+    await send("meem reading.me\r");
     await waitText(/اسمك/, 20000);
     await shot("t04a-read-prompt");
     await send("أحمد");
@@ -169,7 +169,7 @@ export const terminalTests: Test[] = [
 
   ["طرفية 5: تحديد بالفأرة ونسخ ولصق عبر حافظة النظام (أحداث حقيقية)", async () => {
     await clear();
-    await send("meem مختلط.م\r");
+    await send("meem mixed.me\r");
     await waitText(/print/, 20000);
     const expected = "العدد 42 من items يساوي 3.14 تقريبا";
     const row = await waitFor("رسم السطر", () =>
@@ -204,15 +204,15 @@ export const terminalTests: Test[] = [
 
   ["طرفية 7: vim (مع termbidi) و nano و htop و tmux", async () => {
     await clear();
-    await send("vim -u NONE -c 'set termbidi' عربي.م\r");
+    await send("vim -n -u NONE -c 'set termbidi' arabic.me\r");
     await waitFor("شاشة vim البديلة", () => term().screen()?.alternate, 8000);
     await send("oسطر جديد hello 123\x1b");
     await sleep(500);
-    check(/سطر جديد hello 123/.test(screenText()), "نص vim");
+    check(/سطر جديد hello 123/.test(screenText()), "str vim");
     await shot("t07a-vim-termbidi");
     await send(":q!\r");
     await waitFor("الخروج من vim", () => !term().screen()?.alternate, 8000);
-    await send("nano عربي.م\r");
+    await send("nano arabic.me\r");
     await sleep(1200);
     await shot("t07b-nano");
     await send("\x18");
@@ -256,7 +256,7 @@ export const terminalTests: Test[] = [
     await sleep(900);
     const after = term().screen()!;
     // الحالة التي فشلت في التجربة: النص القديم يُعاد لفّه على العرض الجديد ولا يضيع منه شيء
-    check(count() >= 15 && words() >= 8, `بعد التصغير ضاع نص: ${count()} من 15، ${words()} من 8 | ${JSON.stringify(screenText())}`);
+    check(count() >= 15 && words() >= 8, `after altsghyr daa str: ${count()} from 15, ${words()} from 8 | ${JSON.stringify(screenText())}`);
     await shot("t08b-resized-reflowed");
     await send("htop\r");
     await sleep(1800);
@@ -308,7 +308,7 @@ export const terminalTests: Test[] = [
     input.dispatchEvent(new Event("input", { bubbles: true }));
     await sleep(150);
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    await waitFor("نتيجة البحث", () => q("term-search-count")?.textContent === "1 من 1", 5000);
+    await waitFor("نتيجة البحث", () => q("term-search-count")?.textContent === "1 of 1", 5000);
     await waitFor("تمييز النتيجة", () => document.querySelector(".tfound")?.textContent === "95123", 3000);
     check(term().screen()!.scrollback > 1000 && q("term-to-bottom"), "العرض لم يصعد في السجل");
     await shot("t09b-search");
@@ -414,7 +414,7 @@ export const terminalTests: Test[] = [
     // إعادة الحجم الأصلي
     drag(panel.getBoundingClientRect().bottom - before.height);
     await waitFor("عودة الحجم", () => term().screen()!.rows === before.rows, 5000);
-    check(getComputedStyle(q("terminal-panel")!.querySelector(".term-tabs")!).direction === "rtl", "واجهة اللوحة ليست من اليمين");
+    check(getComputedStyle(q("terminal-panel")!.querySelector(".term-tabs")!).direction === "ltr", "واجهة اللوحة ليست من اليسار");
     return `${before.rows} سطراً ← ${grown} بعد السحب`;
   }],
 
@@ -444,7 +444,7 @@ export const terminalTests: Test[] = [
     // الصدفة تنتهي بنفسها: رسالة واضحة برمز الخروج، و Enter يعيد تشغيلها
     q("terminal-input")!.focus();
     await send(KILL_LINE + "exit 3\r");
-    await waitFor("رسالة انتهاء الصدفة", () => q("term-exited")?.textContent?.includes("برمز الخروج 3"), 8000);
+    await waitFor("message anthaa alsdfa", () => q("term-exited")?.textContent?.includes("with exit code 3"), 8000);
     await shot("t10-shell-exited");
     await key("Enter");
     await waitFor("صدفة جديدة في التبويب نفسه", () => !q("term-exited") && term().id() !== first && term().id() !== null && screenText().trim().length > 0, 15000);
@@ -454,6 +454,6 @@ export const terminalTests: Test[] = [
     // كل ما كتبه الاختبار ذهب مباشرة إلى الـ PTY أو بأحداث XTEST للاختصارات؛ حقل الإدخال يجب ألا يكون استقبل نصاً
     const typed = term().inputLog();
     await report(`NOTE إدخال وصل حقل الطرفية: ${typed.length ? JSON.stringify(typed) : "لا شيء"}`);
-    check(typed.length === 0, `نص وصل حقل الإدخال دون أن يرسله الاختبار: ${JSON.stringify(typed)}`);
+    check(typed.length === 0, `str wsl field alidkhal dwn an yrslh alakhtbar: ${JSON.stringify(typed)}`);
   }],
 ];
