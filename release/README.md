@@ -1,52 +1,54 @@
-# محرر ميم 0.5.0 للينكس
+# Meem Editor 0.6.0 for Linux
 
-«محرر ميم» (الاسم التقني `meem-editor`، والمعرّف `org.meemlang.editor`)، وفيه مجمّع لغة ميم
-**0.17.3+434e13f** مضمَّناً: لا يحتاج الجهاز بايثون ولا مجمّع C ولا رابطاً لتشغيل البرامج أو بنائها ملفاتٍ مستقلة. ما
-فيه في [../CHANGELOG.md](../CHANGELOG.md).
+Meem Editor (technical name `meem-editor`, ID `org.meemlang.editor`) with the Meem compiler **0.18.1+fdbbcf3**
+bundled: running programs and building standalone executables needs no Python, C compiler or linker on the machine.
+What changed is in [../CHANGELOG.md](../CHANGELOG.md) and [../docs/release-0.6.0/notes.md](../docs/release-0.6.0/notes.md).
 
-## الملفات
+## Files
 
-| الملف | الحجم بالبايت | SHA-256 |
+| File | Size in bytes | SHA-256 |
 |---|---|---|
-| `meem-editor_0.5.0_amd64.deb` | 78198588 (74.58 MiB) | `b7e34b8b1db86732483f45a6954847d52e3fc755718d99c0f02c2556d2365b47` |
-| `meem-editor_0.5.0_amd64.AppImage` | 146549240 (139.76 MiB) | `5edae1fdb6abcc14c95dd3c3fdee4fcc1774b9b37f2f0455f2dab5f1b8a3d7b9` |
+| `meem-editor_0.6.0_amd64.deb` | 78193584 (74.57 MiB) | `e5941192f2ae473520595d5949407898b701db30fbea4407abc98eb08c275282` |
+| `meem-editor_0.6.0_amd64.AppImage` | 146582008 (139.79 MiB) | `37aaa3312a65a8c7a61b3696005c905e346d53f52d8b5a945d4d597e7637e16b` |
 
-التحقق: `sha256sum -c SHA256SUMS` في هذا المجلد.
+Check them with `sha256sum -c SHA256SUMS` in this folder.
 
 | | |
 |---|---|
-| إصدار المحرر | 0.5.0 |
-| ميم المضمَّن | `meem 0.17.3+434e13f` (عقد الأدوات 2)، من الأرشيف `meem-0.17.3-linux-x86_64.tar.xz` (SHA-256 `3434f648…1bce4`، الشجرة `8ac7abb5…3be4`) |
-| المعمارية | لينكس x86_64 (amd64) فقط |
-| glibc | **2.35 أو أحدث** (المحرر يطلب حتى 2.34، والمجمّع المضمَّن 2.35): Ubuntu 22.04، Debian 12، وما بعدهما |
-| الرخص المضمَّنة | 14 ملفاً لمكوّنات المجمّع، ورخص مكوّنات المحرر، كلها في نافذة «حول» |
+| Editor version | 0.6.0 |
+| Bundled Meem | `meem 0.18.1+fdbbcf3` (tools contract 2), from `meem-0.18.1-linux-x86_64.tar.xz` (SHA-256 `a9ed5d97…7ce13`) |
+| Architecture | Linux x86_64 (amd64) only |
+| glibc | **2.35 or newer** (the editor needs up to 2.34, the bundled compiler 2.35): Ubuntu 22.04, Debian 12 and later |
+| Bundled licenses | 14 files for the compiler's components, and the licenses of the editor's components, all in the About window |
 
-## المتطلبات والتثبيت
+## Requirements and installation
 
-- **deb** (Ubuntu، Debian): `sudo apt install ./meem-editor_0.5.0_amd64.deb`. يعتمد على `libwebkit2gtk-4.1-0` و
-  `libgtk-3-0` من مستودعات التوزيعة. المساحة بعد التثبيت 209 ميغابايت. يُثبَّت المنفِّذ `/usr/bin/meem-editor`، ومدخل قائمة
-  التطبيقات «محرر ميم» (`meem-editor.desktop`) وأيقونته (شعار ميم)، ونوع الملفات `text/x-meem` لملفات `.م` بأيقونة
-  شعار اللغة في كل مقاسات hicolor (تُحدَّث قاعدة MIME عند التثبيت والإزالة)، ويُربط بالمحرر (`MimeType=text/x-meem;`):
-  `meem-editor ملف.م` يفتح الملف، وفي النافذة نفسها إن كان المحرر يعمل؛ و`xdg-mime query default text/x-meem` هو المحرر.
-  وفي مديري الملفات المبنيين على GIO (GNOME) يُعرف ملف .م `text/x-meem` أيضاً (منذ 0.5.0؛ كان قيداً من GLib في 0.4.0).
-- الرخصة: `/usr/share/doc/meem-editor/LICENSE` (رخصة ميم، النص العربي هو المعتمد) و`LICENSE.en` (ترجمة إرشادية)، والنص
-  العربي في «حول».
-- **AppImage** (أي توزيعة فيها glibc 2.35+ ومكتبات الواجهة): `chmod +x` ثم تشغيله. يحتاج `libfuse2` (أو التشغيل بـ
-  `--appimage-extract-and-run`).
-- الإعدادات في `~/.config/meem-editor`، وبيانات الواجهة في `~/.local/share/meem-editor`، وفيه أيضاً `logs/` (سجل
-  الأعطال، محلي لا يُرسل) و`recovery/` (نسخ ما لم يُحفظ، تُفرَّغ عند الإغلاق السليم).
-- AppImage لا يسجّل نوع ملفات `.م` في النظام (أيقونة الملفات تأتي من حزمة deb وحدها).
-- لا يتصل المحرر بالشبكة عند التشغيل: خط Cairo مضمَّن فيه (رخصة SIL OFL 1.1، نصها في «حول»). الاتصال الوحيد زر «شرح»
-  بجانب معرّف الرسالة، بنقرك، يفتح meemlang.org في متصفحك.
-- بلا تسريع رسوميات (آلة افتراضية أو حاوية): المحرر يضبط الرسم البرمجي بنفسه.
-- ويندوز وماك: غير متاحَين (لا مجمّع ميم لهما بعد).
+- **deb** (Ubuntu, Debian): `sudo apt install ./meem-editor_0.6.0_amd64.deb`. It depends on `libwebkit2gtk-4.1-0` and
+  `libgtk-3-0` from the distribution. Installed size: 204 MiB. It installs `/usr/bin/meem-editor`, the "Meem Editor"
+  menu entry (`meem-editor.desktop`) with its icon, and the file type `text/x-meem` for `.me` files with the Meem
+  language logo as its icon in every hicolor size (the MIME database is updated on install and removal). The type is
+  linked to the editor (`MimeType=text/x-meem;`): `meem-editor file.me` opens the file, in the running window if
+  there is one, and `xdg-mime query default text/x-meem` is the editor. `*.me` is also claimed by `text/x-troff-me`
+  in the shared MIME database; Meem's pattern has a higher weight (80), so GIO-based file managers (GNOME) show `.me`
+  files as Meem source.
+- **AppImage** (any distribution with glibc 2.35+ and the GUI libraries): `chmod +x`, then run it. It needs
+  `libfuse2` (or run it with `--appimage-extract-and-run`). It carries the same `text/x-meem` definition and logo
+  icons, which AppImage integration tools (appimaged, AppImageLauncher) can register; the AppImage alone does not
+  change the system.
+- License: `/usr/share/doc/meem-editor/LICENSE` (the Meem License; the Arabic text is the authoritative one) and
+  `LICENSE.en` (an English translation for guidance), which the About window shows.
+- Settings are in `~/.config/meem-editor`, interface data in `~/.local/share/meem-editor`, with `logs/` (the crash
+  log, local and never sent) and `recovery/` (copies of unsaved work, emptied on a clean close).
+- The editor does not connect to the network: the Cairo font is bundled (SIL OFL 1.1, text in About). The only
+  connection is the "Explain" button next to a message ID, which opens meemlang.org in your browser when you click it.
+- Without graphics acceleration (a virtual machine or a container) the editor switches to software rendering itself.
+- Windows and macOS: not available (there is no Meem compiler for them yet).
 
-## كيف بُني واختُبر
+## How it was built and tested
 
-- البناء في حاوية Ubuntu 22.04 (`scripts/build-release-container.sh`، و`docs/bundle/build-env/Containerfile`)، بخيط
-  واحد وبلا LTO.
-- الاختبار في حاويتين نظيفتين على خادم عرض افتراضي (`docs/bundle/clean-env/verify-release.sh`): Ubuntu 22.04
-  (glibc 2.35) وDebian 12 (glibc 2.36) من صورهما الرسمية، وdeb مثبَّتة بـ `apt` من الصفر، بلا بايثون ولا مجمّع C؛
-  الحزمتان كلتاهما في كلٍّ منهما. وبلا شبكة إطلاقاً (`--network=none`، `verify-offline.sh`): يبدأ ويشغّل ويبني.
-  التفاصيل ولقطات في [../docs/release-build.md](../docs/release-build.md) و[../docs/release-0.5.0/notes.md](../docs/release-0.5.0/notes.md). التفاصيل والأرقام في
-  [../docs/release-build.md](../docs/release-build.md).
+- Built in an Ubuntu 22.04 container (`scripts/build-release-container.sh`, `docs/bundle/build-env/Containerfile`),
+  single-threaded and without LTO.
+- Tested in two clean containers on a virtual display (`docs/bundle/clean-env/verify-release.sh`): Ubuntu 22.04
+  (glibc 2.35) and Debian 12 (glibc 2.36) from their official images, the deb installed with `apt` from scratch, with
+  no Python or C compiler; both packages in each. And with no network at all (`--network=none`,
+  `verify-offline.sh`): it starts, runs and builds.

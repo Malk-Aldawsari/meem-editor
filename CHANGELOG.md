@@ -1,4 +1,34 @@
-# سجل التغييرات
+# Changelog
+
+(Entries before 0.6.0 are kept as they were written, in Arabic.)
+
+## 0.6.0 — Meem Editor, with Meem 0.18.1+fdbbcf3 (Linux x86_64)
+
+Meem became an English language in 0.18. The editor follows it and is now **Meem Editor**, in English throughout.
+
+- **Bundled compiler:** Meem **0.18.1+fdbbcf3** instead of 0.17.3, from `meem-0.18.1-linux-x86_64.tar.xz`, checked
+  against the SHA-256 recorded in the compiler's `build/release/SHA256SUMS`
+  (`a9ed5d97ab843b62dd1290dda8b2b185e344d36ec17d34006fd6363aa9b7ce13`).
+- **English interface, left to right:** menus, buttons, messages, settings, dialogs, templates, examples, help, the
+  shortcuts window, the About window and the desktop entry are in English. Arabic is no longer offered as an interface
+  language, and the window, file tree, terminal and panels run left to right.
+- **Arabic text in your code still shows correctly:** in left-to-right code, every string, character literal or
+  comment that holds Arabic (or other right-to-left) text is isolated, so it reads right to left inside its quotes and
+  never trades places with the code around it (`"مرحبا" + "عالم"` stays in order). Arabic program output in the
+  terminal is still shaped and ordered by the browser.
+- **The 0.18 syntax everywhere:** `.me` files; `//` line comments, nested `/* */` block comments, `///` doc
+  comments, and `#!` on the first line; `?` for optional types; `elif`; generic type arguments read from the
+  compiler's `type_args`. Highlighting, completion, templates, the outline, go to definition (F12) and rename (F2) all
+  skip block comments.
+- **Toggle comment (Ctrl+/) uses `//`.**
+- **English compiler output:** problems, runtime errors (`[runtime error E0429] line 6:8 - …`, with the places a
+  value was made and freed), clickable locations (`file.me:3:5` and `file.me, line 3`) and compiler options are read
+  in the 0.18 wording.
+- **The Meem language logo for `.me` files:** the file tree and the editor tabs show the language logo instead of a
+  generic green icon. The system file type `text/x-meem` (deb and AppImage) already used the logo; its `*.me` pattern
+  now has weight 80, because `*.me` is also claimed by `text/x-troff-me` in the shared MIME database. The application
+  icon is unchanged.
+- Test programs and fixtures were converted to the 0.18 syntax with the compiler's `scripts/ar2en.py` and by hand.
 
 ## 0.5.0 — مع ميم 0.17.3+434e13f (لينكس x86_64)
 
