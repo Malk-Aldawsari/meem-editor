@@ -25,9 +25,9 @@ Meem became an English language in 0.18. The editor follows it and is now **Meem
   value was made and freed), clickable locations (`file.me:3:5` and `file.me, line 3`) and compiler options are read
   in the 0.18 wording.
 - **The Meem language logo for `.me` files:** the file tree and the editor tabs show the language logo instead of a
-  generic green icon. The system file type `text/x-meem` (deb and AppImage) already used the logo; its `*.me` pattern
-  now has weight 80, because `*.me` is also claimed by `text/x-troff-me` in the shared MIME database. The application
-  icon is unchanged.
+  generic green icon. The system file type `text/x-meem` from the deb already used the logo; the AppImage now carries
+  the type and its icons too (for AppImage integration tools), and its `*.me` pattern has weight 80, because `*.me` is
+  also claimed by `text/x-troff-me` in the shared MIME database. The application icon is unchanged.
 - Test programs and fixtures were converted to the 0.18 syntax with the compiler's `scripts/ar2en.py` and by hand.
 
 ## 0.5.0 — مع ميم 0.17.3+434e13f (لينكس x86_64)

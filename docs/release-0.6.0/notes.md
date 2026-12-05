@@ -36,7 +36,8 @@ Meem is written in English since 0.18, and so is the editor:
 
 - The file tree and the editor tabs show the Meem language logo next to `.me` files instead of a generic green
   icon.
-- The system file type `text/x-meem` (installed by the deb package and the AppImage) uses the same logo. Its `*.me`
+- The system file type `text/x-meem` (installed by the deb package, and now carried in the AppImage for its
+  integration tools) uses the same logo. Its `*.me`
   pattern has weight 80, because the shared MIME database also gives `*.me` to `text/x-troff-me`.
 - The application icon is unchanged.
 
