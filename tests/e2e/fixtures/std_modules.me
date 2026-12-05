@@ -1,0 +1,76 @@
+// برنامج يستعمل كل وحدة قياسية والدالتين المدمجتين انتهى_الدخل ورتب_ب (بصيغة ميم 0.17) (لاختبارات الوحدة tests/stdlib.test.ts ولاختبار الواجهة run.sh --stdlib)
+import os
+import fs
+import random
+import math
+import path
+import collections
+
+// نظام: وسائط سطر الأوامر، متغيرات البيئة، الوقت والمؤقت والتاريخ
+start = os.monotonic()
+wsayty = os.args()
+print("عدد الوسائط: ", len(wsayty))
+house = os.env("HOME")
+if house == nil:
+    print("لا متغير HOME")
+else:
+    print("HOME معرَّف")
+print("الوقت بعد 2023: ", os.time() > 1700000000.0)
+alywm os.DateTime = os.now()
+print("السنة بعد 2025: ", alywm.year > 2025)
+print("التاريخ نصاً: ", len(os.format_date(alywm)) > 0)
+os.sleep(1)
+
+// ملفات: كتابة وإلحاق وقراءة ووجود، والسطور والمجلدات. منذ 0.7.0 تفشل بخطأ (!ن): جرّب أو والا
+path = "ناتج_وحدات.txt"
+try fs.write_file(path, "السطر الأول\n")
+try fs.append_file(path, "السطر الثاني\n")
+if fs.file_exists(path):
+    print(try fs.read_file(path))
+print("سطور الملف: ", len(try fs.read_lines(path)))
+fs.create_dir("مجلد_وحدات") iferr e:
+    print("المجلد: ", e)
+print("في المجلد: ", len(try fs.list_dir("مجلد_وحدات")))
+try fs.remove_file(path)
+
+// عشوائي: بذرة ثابتة فالنتائج تتكرر
+random.seed(42)
+nrd = random.randint(1, 6)
+hz = random.float()
+print("النرد بين 1 و6: ", nrd >= 1 and nrd <= 6, " والكسر دون 1: ", hz < 1.0)
+
+// رياضيات: دوال وثوابت
+print(math.sqrt(16.0), " ", math.pow(2, 10), " ", math.abs_int(-7))
+print(math.round(math.pi * 100.0), " ", math.gcd(12, 18))
+
+// مسارات (منذ 0.8.0): نصوص المسارات وحدها
+file_full = path.join("مجلد", "ملف.txt")
+print(file_full, " ", path.file_name(file_full), " ", path.dir_name(file_full), " ", path.extension(file_full))
+print(math.format_int(42, 5, true))
+
+// مجموعات (منذ 0.17): كومة وطابور ومجموعة بلا تكرار
+k = new(collections.stack_of([1, 2]))
+collections.push(k, 3)
+print("قمة الكومة: ", collections.top(deref(k)) iferr -1, " وسُحب ", collections.pop(k) iferr -1, " وبقي ", collections.stack_len(deref(k)))
+t = new(collections.queue_of([1, 2]))
+collections.push_back(t, 3)
+print("أول الطابور: ", collections.pop_front(t) iferr -1, " وبقي ", collections.queue_len(deref(t)))
+c = new(collections.set_of([1, 1, 2]))
+collections.set_add(c, 5)
+print("المجموعة: ", collections.set_len(deref(c)), " فيها 5: ", collections.set_has(deref(c), 5), " وحُذف 1: ", collections.set_remove(c, 1))
+
+// رتب_ب: ترتيب بمقارن
+func before(a i64, b i64) bool:
+    return a > b
+numbers list[i64] = [3, 1, 2]
+sort_by(numbers, before)
+print(numbers)
+
+// eof: قراءة كل الأسطر حتى نهاية الإدخال (fs.read_line لأن fs المستوردة تحجب read_line المدمجة باسمها)
+input_lines = 0
+while !eof():
+    line = fs.read_line(fs.stdin()) iferr ""
+    input_lines = input_lines + 1
+print("أسطر الإدخال: ", input_lines)
+print("المدة موجبة: ", os.monotonic() - start >= 0.0)
+os.exit(0)

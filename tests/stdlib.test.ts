@@ -11,7 +11,7 @@ import { buildMode } from "../src/language/mode";
 import { check, compiler, tables, tokenize } from "./helpers";
 
 const ROOT = process.cwd();
-const FIXTURE = join(ROOT, "tests/e2e/fixtures/وحدات_قياسية.م");
+const FIXTURE = join(ROOT, "tests/e2e/fixtures/std_modules.me");
 const PROGRAM = readFileSync(FIXTURE, "utf-8");
 const json = <T>(args: string[]) => JSON.parse(compiler([...args, "--json"]).stdout) as T;
 const STANDARD = json<{ modules: ModuleCandidate[] }>(["--list-modules"]).modules.filter((m) => m.origin === "standard");
@@ -36,12 +36,12 @@ const labels = (r: CompletionResult | null) => (r?.options ?? []).map((o) => o.l
 
 test("البرنامج يستعمل كل وحدة قياسية يعلنها المجمّع، وكل دالة مدمجة جديدة، والمجمّع يقبله", () => {
   assert.ok(STANDARD.length >= 1, "لا وحدات قياسية في --list-modules");
-  for (const module of STANDARD) assert.ok(PROGRAM.includes(`استورد ${module.name}\n`), `البرنامج لا يستورد ${module.name}`);
+  for (const module of STANDARD) assert.ok(PROGRAM.includes(`import ${module.name}\n`), `program no ystwrd ${module.name}`);
   // كل دالة من وحدات النظام والملفات والعشوائي مستعملة (الرياضيات كثيرة: عيّنة منها وثابت)
   for (const module of STANDARD) {
     const info = describe(module.name);
     const used = members(info).filter((name) => PROGRAM.includes(`${module.name}.${name}`));
-    assert.ok(info.functions.length > 6 ? used.length >= 5 : used.length === members(info).length, `${module.name}: المستعمل ${used} من ${members(info)}`);
+    assert.ok(info.functions.length > 6 ? used.length >= 5 : used.length === members(info).length, `${module.name}: almstaml ${used} from ${members(info)}`);
   }
   const result = check(PROGRAM, [], FIXTURE);
   assert.deepEqual(result.diagnostics, []);
@@ -52,14 +52,14 @@ test("التلوين: كل دالة مدمجة يعلنها المجمّع تُ�
   const t = tables();
   const toks = tokenize(PROGRAM);
   for (const builtin of t.info.builtins) {
-    const kind = tokenize(`س = ${builtin.name}()`).find((k) => k.text === builtin.name)?.kind;
+    const kind = tokenize(`x = ${builtin.name}()`).find((k) => k.text === builtin.name)?.kind;
     assert.ok(kind && /builtin/i.test(kind), `${builtin.name}: ${kind}`);
   }
   // ما ورد منها في البرنامج لُوّن كذلك (انتهى_الدخل الجديدة بينها)
   const seen = new Set(toks.filter((k) => /builtin/i.test(k.kind)).map((k) => k.text));
-  for (const name of ["انتهى_الدخل", "اطبع", "اقرأ", "طول"]) {
-    assert.ok(t.info.builtins.some((b) => b.name === name), `المجمّع لا يعلن ${name}`);
-    assert.ok(seen.has(name), `${name} لم تُلوَّن دالة مدمجة في البرنامج: ${[...seen]}`);
+  for (const name of ["eof", "print", "len"]) {
+    assert.ok(t.info.builtins.some((b) => b.name === name), `almjma no yaln ${name}`);
+    assert.ok(seen.has(name), `${name} not tlwn fn builtin in program: ${[...seen]}`);
   }
   // كل عضو مستعمل «وحدة.عضو» رمز واحد بعد النقطة (لا يُقطع عند التشكيل كما في «انهِ»)
   for (const module of STANDARD) {
@@ -72,23 +72,23 @@ test("التلوين: كل دالة مدمجة يعلنها المجمّع تُ�
     }
   }
   // كلمة الاستيراد كلمة مفتاحية من المجمّع، والتعليق والنص بفئتيهما
-  assert.ok(/keyword/i.test(toks.find((k) => k.text === "استورد")!.kind));
+  assert.ok(/keyword/i.test(toks.find((k) => k.text === "import")!.kind));
   assert.ok(toks.some((k) => /comment/i.test(k.kind)) && toks.some((k) => /string/i.test(k.kind)));
 });
 
 test("الإكمال: بعد «استورد» كل الوحدات القياسية، وبعد «وحدة.» أعضاؤها كما في --list-module", async () => {
-  const offered = labels(await complete("", "استورد |", true));
-  for (const module of STANDARD) assert.ok(offered.includes(module.name), `${module.name} ليست في اقتراحات الاستيراد: ${offered}`);
-  const imports = STANDARD.map((m) => `استورد ${m.name}\n`).join("");
+  const offered = labels(await complete("", "import |", true));
+  for (const module of STANDARD) assert.ok(offered.includes(module.name), `${module.name} lyst in aqtrahat import: ${offered}`);
+  const imports = STANDARD.map((m) => `import ${m.name}\n`).join("");
   for (const module of STANDARD) {
     const info = describe(module.name);
-    assert.deepEqual(labels(await complete(imports, `س = ${module.name}.|`)).sort(), members(info).sort(), module.name);
+    assert.deepEqual(labels(await complete(imports, `x = ${module.name}.|`)).sort(), members(info).sort(), module.name);
   }
   // داخل البرنامج نفسه، وبعد حرف من اسم العضو
-  const system = STANDARD.find((m) => describe(m.name).functions.some((f) => f.name === "وسائط"));
-  if (system) assert.ok(labels(await complete(PROGRAM.replace(/\n[^\n]*انهِ\(0\)\n$/, "\n"), `ق = ${system.name}.وس|`)).includes("وسائط"));
+  const system = STANDARD.find((m) => describe(m.name).functions.some((f) => f.name === "args"));
+  if (system) assert.ok(labels(await complete(PROGRAM.replace(/\n[^\n]*انهِ\(0\)\n$/, "\n"), `q = ${system.name}.ws|`)).includes("args"));
   // الإكمال العام يعرض كل دالة مدمجة يعلنها المجمّع
-  const general = labels(await complete(imports, "س = |", true));
+  const general = labels(await complete(imports, "x = |", true));
   for (const builtin of tables().info.builtins) assert.ok(general.includes(builtin.name), builtin.name);
 });
 
@@ -103,18 +103,20 @@ test("لا قائمة مكتوبة في المحرر: لا اسم وحدة قي�
   };
   walk(join(ROOT, "src"));
   walk(join(ROOT, "src-tauri/src"));
-  assert.ok(sources.length > 20, `ملفات المصدر: ${sources.length}`);
-  const words = new Set<string>(["انتهى_الدخل"]);
+  assert.ok(sources.length > 20, `fs almsdr: ${sources.length}`);
+  // منذ 0.18 الأسماء إنجليزية (path وclose وstdin كلمات عادية في كود المحرر)، فالقائمة المكتوبة تُعرف بصيغتها:
+  // اسم مؤهَّل بوحدته («"math.sqrt"») أو سطر استيراد («"import math"») في قيمة نصية
+  const words = new Set<string>();
   for (const module of STANDARD) {
-    words.add(module.name);
-    for (const name of members(describe(module.name))) if (name.length > 3) words.add(name);
+    words.add(`import ${module.name}`);
+    for (const name of members(describe(module.name))) words.add(`${module.name}.${name}`);
   }
   const hits: string[] = [];
   for (const path of sources) {
-    // التعليقات والأمثلة في نص الاختبارات داخل ملفات Rust ليست قوائم: نفحص القيم النصية وحدها («"كلمة"» كاملة)
     const text = readFileSync(path, "utf-8");
     for (const word of words) {
-      if (new RegExp(`["'\`]${word}["'\`]`).test(text)) hits.push(`${path.slice(ROOT.length + 1)}: ${word}`);
+      const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (new RegExp(`["'\`]${escaped}["'\`(]`).test(text)) hits.push(`${path.slice(ROOT.length + 1)}: ${word}`);
     }
   }
   assert.deepEqual(hits, []);

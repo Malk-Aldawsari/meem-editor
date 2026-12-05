@@ -45,11 +45,11 @@ test("التحقق من الاسم: الرموز الممنوعة والتعار
   for (const bad of ["", "  ", ".", "..", "ا/ب", "ا\\ب", "س:ص", "س*", "س?", "\"س\"", "<س>", "س|ص", "-خيار", " س", "س ", "س.", "سطر\nجديد", "س".repeat(200)]) {
     assert.notEqual(validateName(bad, siblings), null, JSON.stringify(bad));
   }
-  assert.match(validateName("ا.م", siblings)!, /يوجد عنصر/);
-  assert.match(validateName("ادوات", siblings)!, /يوجد عنصر/);
+  assert.match(validateName("ا.م", siblings)!, /already has an item/);
+  assert.match(validateName("ادوات", siblings)!, /already has an item/);
   // إعادة التسمية إلى الاسم نفسه ليست تعارضاً
   assert.equal(validateName("ا.م", siblings, "ا.م"), null);
-  assert.match(validateName("ادوات", siblings, "ا.م")!, /يوجد عنصر/);
+  assert.match(validateName("ادوات", siblings, "ا.م")!, /already has an item/);
 });
 
 test("المسارات: الأب، الاحتواء، التحويل عند النقل، والمستوى الأعلى", () => {
@@ -65,9 +65,9 @@ test("المسارات: الأب، الاحتواء، التحويل عند ال
 test("النقل: لا إلى داخل النفس ولا إلى المجلد نفسه", () => {
   assert.equal(moveProblem(["ا.م"], "ادوات"), null);
   assert.equal(moveProblem(["ادوات/س.م"], ""), null);
-  assert.match(moveProblem(["ادوات"], "ادوات")!, /داخل نفسه/);
-  assert.match(moveProblem(["ادوات"], "ادوات/عميق")!, /داخل نفسه/);
-  assert.match(moveProblem(["ادوات/س.م"], "ادوات")!, /أصلاً/);
+  assert.match(moveProblem(["ادوات"], "ادوات")!, /into itself/);
+  assert.match(moveProblem(["ادوات"], "ادوات/عميق")!, /into itself/);
+  assert.match(moveProblem(["ادوات/س.م"], "ادوات")!, /already in this folder/);
   assert.equal(moveProblem(["ادوات/س.م", "ا.م"], "ادوات"), null, "بعضها يُنقل");
   assert.equal(moveProblem(["ادوات2"], "ادوات"), null);
 });

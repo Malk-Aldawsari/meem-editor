@@ -40,7 +40,7 @@ export function tables(): LanguageTables {
 }
 
 /** فحص نص عبر stdin؛ path اسم الملف أو مساره (الاستيراد يُحل نسبةً إليه). */
-export function check(source: string, extra: string[] = [], path = "اختبار.م"): CheckResult {
+export function check(source: string, extra: string[] = [], path = "test.me"): CheckResult {
   return JSON.parse(compiler(["--check", "--json", "--stdin", path, ...extra], source).stdout) as CheckResult;
 }
 

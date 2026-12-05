@@ -13,7 +13,7 @@ const contract2 = () => (tables().info.contract ?? 1) >= 2;
 test("معرّف الرسالة: في كل تشخيص، وفي وسم تلميح المحرر كما يكتبه المجمّع، ويبقى في قائمة المشاكل", { skip: !contract2() }, () => {
   // تحذير يبقى تحذيراً في كل إصدار (E0271: تعريف يحجب اسماً مستورداً؛ «تعبير بلا عمل» E0274 صار خطأ في 0.17)، وخطأ
   const { float } = commonTypes(tables());
-  const source = `استورد رياضيات\nداله جذر(س ${float}) ${float}:\n    ارجع س\nاطبع(غير_معرف)\n`;
+  const source = `import math\nfunc sqrt(x ${float}) ${float}:\n    return x\nprint(not_defined)\n`;
   const result = check(source);
   assert.equal(result.diagnostics.length, 2, JSON.stringify(result.diagnostics.map((d) => [d.id, d.message])));
   for (const d of result.diagnostics) assert.match(String(d.id), /^E\d{4}$/, JSON.stringify(d));
@@ -21,17 +21,17 @@ test("معرّف الرسالة: في كل تشخيص، وفي وسم تلميح
   // معرّفات العقد نفسه (tools-contract.md، «ما تغيّر في 0.8.0»): ثابتة لا تتغير بتحسين نص الرسالة
   assert.deepEqual([warning.id, warning.severity, error.id, error.severity], ["E0271", "warning", "E0138", "error"]);
   const marks = toEditorDiagnostics(Text.of(source.split("\n")), result.diagnostics);
-  assert.ok(marks.some((m) => m.message.startsWith("[تحذير دلالي E0271] ")), marks.map((m) => m.message).join(" | "));
-  assert.ok(marks.some((m) => m.message.startsWith("[خطأ دلالي E0138] ")));
+  assert.ok(marks.some((m) => m.message.startsWith("[semantic warning E0271] ")), marks.map((m) => m.message).join(" | "));
+  assert.ok(marks.some((m) => m.message.startsWith("[semantic error E0138] ")));
   // قائمة المشاكل تحمل التشخيص كما هو (فيه id) فيعرضه صفّها وزر نسخه
-  assert.deepEqual(buildProblems("ا.م", result.diagnostics, "/").map((p) => p.diag.id).sort(), ["E0138", "E0271"]);
+  assert.deepEqual(buildProblems("a.me", result.diagnostics, "/").map((p) => p.diag.id).sort(), ["E0138", "E0271"]);
   // ووسم التشخيص النصي على stderr فيه المعرّف أيضاً
-  const text = compiler(["--check", "--stdin", "س.م"], source);
-  assert.match(text.stderr, /\[خطأ دلالي E0138\]/);
+  const text = compiler(["--check", "--stdin", "x.me"], source);
+  assert.match(text.stderr, /\[semantic error E0138\]/);
 });
 
 test("المهجور محذوف: لا حقل deprecated، ولا الخياران في --list-options، والصيغ القديمة أخطاء بمعرّفاتها", { skip: !contract2() }, () => {
-  const result = check("ق = []\nم[3] = [1, 2, 3]\nهيكل نقطة:\n    س\n") as unknown as Record<string, unknown> & { diagnostics: Record<string, unknown>[]; summary: Record<string, unknown> };
+  const result = check("q = []\nm[3] = [1, 2, 3]\nstruct point:\n    x\n") as unknown as Record<string, unknown> & { diagnostics: Record<string, unknown>[]; summary: Record<string, unknown> };
   assert.ok(!("deprecated" in result.summary), JSON.stringify(result.summary));
   assert.ok(result.diagnostics.every((d) => !("deprecated" in d)));
   const byId = Object.fromEntries(result.diagnostics.map((d) => [d.id, d.severity]));
@@ -41,18 +41,18 @@ test("المهجور محذوف: لا حقل deprecated، ولا الخيارا�
   const features = tables().info.features;
   assert.ok(!features.includes("deny-deprecated") && !features.includes("list-deprecated") && features.includes("message-ids"));
   // تمرير الخيار المحذوف خطأ استعمال (رمز 1): المحرر لا يمرّره أبداً (خياراته من --list-options)
-  assert.equal(compiler(["--deny-deprecated", "--check", "--stdin", "س.م"], "اطبع(1)\n").code, 1);
+  assert.equal(compiler(["--deny-deprecated", "--check", "--stdin", "x.me"], "print(1)\n").code, 1);
 });
 
 test("صيغ النص منذ 0.8.0: \\r و\\xHH و\\uHHHH تُلوَّن صيغةً من وصف المجمّع، وما سواها نص كما كُتب", { skip: !(tables().info.string.numeric_escapes) }, () => {
-  const toks = tokenize('س = "ا\\x41\\u0628\\r\\q"\nر = \'\\x41\'\n');
+  const toks = tokenize('x = "ا\\x41\\u0628\\r\\q"\nr = \'\\x41\'\n');
   const kinds = (text: string) => toks.filter((t) => t.text === text).map((t) => t.kind);
   for (const esc of ["\\x41", "\\u0628", "\\r"]) assert.deepEqual(kinds(esc), ["Escape"], `${esc}: ${JSON.stringify(toks)}`);
-  assert.ok(!toks.some((t) => t.kind === "Escape" && t.text.startsWith("\\q")), "\\q ليست صيغة");
+  assert.ok(!toks.some((t) => t.kind === "Escape" && t.text.startsWith("\\q")), "\\q lyst form");
   assert.deepEqual(kinds("'\\x41'"), ["Character"]);
   assert.ok(!toks.some((t) => t.kind === "Invalid"), JSON.stringify(toks));
   // والمجمّع يقبل البرنامج نفسه
-  assert.equal(check('س = "ا\\x41\\u0628\\r\\q"\nر = \'\\x41\'\nاطبع(س, ر)\n').summary.errors, 0);
+  assert.equal(check('x = "ا\\x41\\u0628\\r\\q"\nr = \'\\x41\'\nprint(x, r)\n').summary.errors, 0);
 });
 
 test("رابط المعرّف: صفحة الرسالة في فهرس الأخطاء على meemlang.org، ولا رابط لغير المعرّف", async () => {

@@ -1,0 +1,281 @@
+// ===========================================================================
+//  اختبار ميزات الدفعة الأولى (الخطوة 2):
+//  %  |  و/او المختصرة  |  اقرأ  |  مدى  |  حلل/عدد64/كسر64/نص  |  غير ذلك اذا
+//  احذف/يوجد  |  += و -=  |  اضف على حقل أو عنصر
+//
+//  يحتاج ملف الإدخال المرافق، شغّله هكذا:
+//      python -m my_compiler اختبار_الخطوة2.م < اختبار_الخطوة2.in
+//  (بدون "< ... .in" سينتظر البرنامج أن تكتب الإدخال بيدك)
+// ===========================================================================
+
+// بصيغة ميم 0.17: الأعداد بأحجامها، واقرأ ترجع نص؟ (لاشيء عند نهاية المدخل)، وقراءة الأعداد من النص بـ حلل
+import math
+
+ntayj = {"نجح": 0, "فشل": 0, "تخطي": 0}
+
+func verify(q map, describe str, alfaly str, almtwqa str) void:
+    if alfaly == almtwqa:
+        q["نجح"] = q["نجح"] + 1
+        print("  [نجح] ", describe)
+    else:
+        q["فشل"] = q["فشل"] + 1
+        print("  [فشل] ", describe, "  |  المتوقع: ", almtwqa, "  |  الفعلي: ", alfaly)
+
+// دوال مساعدة تُستخدم في عدة أقسام
+func janby(q map) bool:
+    q["n"] = q["n"] + 1
+    return true
+
+func index(q map) i64:
+    q["n"] = q["n"] + 1
+    return 0
+
+func tsnyf(n i64) str:
+    if n < 0:
+        return "سالب"
+    elif n == 0:
+        return "صفر"
+    elif n < 10:
+        return "صغير"
+    else:
+        return "كبير"
+
+// ---------------------------------------------------------------------------
+print("")
+print("== 1. الباقي % ==")
+verify(ntayj, "10 % 3", "" + str((10 % 3)), "1")
+verify(ntayj, "9 % 3", "" + str((9 % 3)), "0")
+verify(ntayj, "باقي سالب يقتطع نحو الصفر", "" + str(((-7) % 3)), "-1")
+verify(ntayj, "% بنفس أولوية * (من اليسار)", "" + str((7 % 2 * 3)), "3")
+verify(ntayj, "% على كسور", "" + str((7.5 % 2.0)), "1.5")
+m_even = 0
+m_ad = 1
+while m_ad <= 10:
+    if m_ad % 2 == 0:
+        m_even = m_even + m_ad
+    m_ad = m_ad + 1
+verify(ntayj, "مجموع الزوجي من 1 إلى 10 بواسطة %", "" + str(m_even), "30")
+
+print("== 2. و / او بتقييم مختصر ==")
+y0 = 0
+verify(ntayj, "خطاء و (قسمة على صفر): لا يُقيَّم الطرف الأيمن", "" + str((false and (10 / y0 == 1))), "false")
+verify(ntayj, "صواب او (قسمة على صفر): لا يُقيَّم الطرف الأيمن", "" + str((true or (10 / y0 == 1))), "true")
+verify(ntayj, "حارس قبل القسمة", "" + str(((y0 != 0) and (10 / y0 > 1))), "false")
+ad2 = {"n": 0}
+n2 = false and janby(ad2)
+verify(ntayj, "خطاء و f(): لم تُستدعَ f", "" + str(ad2["n"]), "0")
+n2 = true or janby(ad2)
+verify(ntayj, "صواب او f(): لم تُستدعَ f", "" + str(ad2["n"]), "0")
+n2 = true and janby(ad2)
+verify(ntayj, "صواب و f(): استُدعيت f", "" + str(ad2["n"]), "1")
+n2 = false or janby(ad2)
+verify(ntayj, "خطاء او f(): استُدعيت f", "" + str(ad2["n"]), "2")
+verify(ntayj, "النتيجة صحيحة بعد التقييم", "" + str(n2), "true")
+
+print("== 3. اقرأ (من ملف الإدخال) ==")
+x3 = read_line() iferr ""
+if len(x3) == 0:
+    ntayj["تخطي"] = ntayj["تخطي"] + 1
+    print("  [تخطي] لم يصل أي إدخال، فتم تخطي هذا القسم. شغّل البرنامج هكذا:")
+    print("         python -m my_compiler اختبار_الخطوة2.م < اختبار_الخطوة2.in")
+else:
+    verify(ntayj, "اقرأ ترجع نصاً", x3, "42")
+    verify(ntayj, "حلل(اقرأ) يعطي عدداً", "" + str(((parse(x3, i64) iferr 0) + 1)), "43")
+    n3 = read_line("ما اسمك؟ ") iferr ""
+    print("")
+    verify(ntayj, "اقرأ مع رسالة", n3, "مرحبا")
+    k3 = parse(read_line() iferr "", f64) iferr 0.0
+    verify(ntayj, "حلل(اقرأ(), كسر64)", "" + str((k3 * 2)), "7.0")
+    z3 = parse(read_line() iferr "", i64) iferr 0
+    verify(ntayj, "حلل(اقرأ(), عدد64)", "" + str((z3 * z3)), "49")
+    end3 = read_line()
+    verify(ntayj, "نهاية الإدخال ترجع لاشيء", "" + str(end3 == nil), "true")
+
+print("== 4. مدى ==")
+c4 = 0
+for a4 in range(5):
+    c4 = c4 + a4
+verify(ntayj, "مدى(5) تعطي 0..4", "" + str(c4), "10")
+c4 = 0
+for a4 in range(2, 6):
+    c4 = c4 + a4
+verify(ntayj, "مدى(2, 6) تعطي 2..5", "" + str(c4), "14")
+z4 = 0
+for a4 in range(0):
+    z4 = z4 + 1
+verify(ntayj, "مدى(0) فارغة", "" + str(z4), "0")
+for a4 in range(3, 3):
+    z4 = z4 + 1
+verify(ntayj, "مدى(3, 3) فارغة", "" + str(z4), "0")
+for a4 in range(5, 2):
+    z4 = z4 + 1
+verify(ntayj, "مدى(5, 2) فارغة", "" + str(z4), "0")
+limit4 = 4
+c4 = 0
+for a4 in range(limit4):
+    c4 = c4 + 1
+verify(ntayj, "مدى بمتغير", "" + str(c4), "4")
+c4 = 0
+for a4 in range(10):
+    if a4 == 2:
+        skip
+    if a4 == 6:
+        stop
+    c4 = c4 + a4
+verify(ntayj, "مدى مع تجاوز وتوقف", "" + str(c4), "13")
+z4 = 0
+for a4 in range(3):
+    for b4 in range(4):
+        z4 = z4 + 1
+verify(ntayj, "مدى متداخلة (3×4)", "" + str(z4), "12")
+
+print("== 5. حلل() و عدد64() و كسر64() و نص() ==")
+verify(ntayj, "بتر(3.99) يقتطع", "" + str(math.trunc(3.99)), "3")
+verify(ntayj, "بتر(-3.99) يقتطع نحو الصفر", "" + str(math.trunc(-3.99)), "-3")
+verify(ntayj, "حلل(نص, عدد64)", "" + str(((parse("42", i64) iferr 0) + 1)), "43")
+verify(ntayj, "عدد64(عدد)", "" + str(i64(7)), "7")
+verify(ntayj, "جمع عددين محوّلين من نصوص", "" + str(((parse("12", i64) iferr 0) + (parse("30", i64) iferr 0))), "42")
+verify(ntayj, "كسر64(عدد)", "" + str((f64(1) / 2)), "0.5")
+verify(ntayj, "حلل(نص, كسر64)", "" + str(((parse("2.5", f64) iferr 0.0) * 2)), "5.0")
+verify(ntayj, "نص(عدد)", str(12), "12")
+verify(ntayj, "نص(كسر)", str(2.5), "2.5")
+verify(ntayj, "طول(نص(عدد))", "" + str(len(str(12345))), "5")
+verify(ntayj, "ذهاب وإياب عدد ← نص ← عدد", "" + str(((parse(str(99), i64) iferr 0) + 1)), "100")
+
+print("== 6. غير ذلك اذا ==")
+verify(ntayj, "فرع 1 (سالب)", tsnyf(-5), "سالب")
+verify(ntayj, "فرع 2 (صفر)", tsnyf(0), "صفر")
+verify(ntayj, "فرع 3 (صغير)", tsnyf(5), "صغير")
+verify(ntayj, "الفرع الأخير غير ذلك", tsnyf(50), "كبير")
+n6 = 15
+result6 = "لا شيء"
+if n6 < 5:
+    result6 = "أقل من 5"
+elif n6 < 10:
+    result6 = "بين 5 و 10"
+elif n6 < 20:
+    result6 = "بين 10 و 20"
+verify(ntayj, "سلسلة بلا غير ذلك أخيرة (تطابق)", result6, "بين 10 و 20")
+n6 = 99
+result6 = "لم يتغير"
+if n6 < 5:
+    result6 = "أقل من 5"
+elif n6 < 10:
+    result6 = "بين 5 و 10"
+verify(ntayj, "سلسلة بلا غير ذلك أخيرة (لا تطابق)", result6, "لم يتغير")
+
+print("== 7. احذف و يوجد في القواميس ==")
+q7 = {"أ": 1, "ب": 2, "ج": 3}
+verify(ntayj, "يوجد: مفتاح موجود", "" + str(has(q7, "ب")), "true")
+verify(ntayj, "يوجد: مفتاح غير موجود", "" + str(has(q7, "ز")), "false")
+remove(q7, "ب")
+verify(ntayj, "احذف: الطول ينقص", "" + str(len(q7)), "2")
+verify(ntayj, "احذف: لم يعد موجوداً", "" + str(has(q7, "ب")), "false")
+verify(ntayj, "احذف: الباقي سليم", "" + str((q7["أ"] + q7["ج"])), "4")
+q7["ب"] = 20
+verify(ntayj, "إعادة إضافة مفتاح محذوف", "" + str(q7["ب"]), "20")
+verify(ntayj, "الطول بعد إعادة الإضافة", "" + str(len(q7)), "3")
+remove(q7, "أ")
+remove(q7, "ج")
+remove(q7, "ب")
+verify(ntayj, "حذف كل المفاتيح", "" + str(len(q7)), "0")
+q7["جديد"] = 1
+verify(ntayj, "الإضافة بعد الإفراغ", "" + str(q7["جديد"]), "1")
+q8 = {1: "واحد", 2: "اثنان"}
+verify(ntayj, "يوجد بمفتاح عددي", "" + str(has(q8, 2)), "true")
+remove(q8, 1)
+verify(ntayj, "احذف بمفتاح عددي", "" + str(has(q8, 1)), "false")
+q9 = {"ابدأ": 0}
+for a9 in range(1, 21):
+    q9["k" + str(a9)] = a9
+for a9 in range(1, 11):
+    remove(q9, "k" + str(a9))
+verify(ntayj, "حذف 10 من 21 بعد نمو القاموس", "" + str(len(q9)), "11")
+verify(ntayj, "قراءة عنصر متبقٍّ", "" + str(q9["k15"]), "15")
+verify(ntayj, "العنصر المحذوف لم يعد موجوداً", "" + str(has(q9, "k5")), "false")
+describe9 = ""
+if has(q9, "k15"):
+    describe9 = "موجود"
+else:
+    describe9 = "مفقود"
+verify(ntayj, "يوجد داخل شرط", describe9, "موجود")
+
+print("== 8. += و -= ==")
+x8 = 10
+x8 += 5
+verify(ntayj, "+= على متغير", "" + str(x8), "15")
+x8 -= 3
+verify(ntayj, "-= على متغير", "" + str(x8), "12")
+x8 += x8 * 2
+verify(ntayj, "+= مع تعبير على اليمين", "" + str(x8), "36")
+k8 = 1.5
+k8 += 1.5
+verify(ntayj, "+= على كسر", "" + str(k8), "3.0")
+struct counter:
+    value i64 = 0
+z8 = counter()
+z8.value += 4
+z8.value -= 1
+verify(ntayj, "+= و -= على حقل", "" + str(z8.value), "3")
+m8 = [10, 20, 30]
+m8[0] += 5
+m8[2] -= 10
+verify(ntayj, "+= على عنصر قائمة", "" + str(m8[0]), "15")
+verify(ntayj, "-= على عنصر قائمة", "" + str(m8[2]), "20")
+th8 array[i64, 3] = [1, 2, 3]
+th8[1] += 40
+verify(ntayj, "+= على عنصر مصفوفة ثابتة", "" + str(th8[1]), "42")
+d8 = {"a": 1}
+d8["a"] += 2
+verify(ntayj, "+= على عنصر قاموس", "" + str(d8["a"]), "3")
+ad8 = {"n": 0}
+m9 = [100, 200]
+m9[index(ad8)] += 5
+verify(ntayj, "الفهرس يُقيَّم مرة واحدة", "" + str(ad8["n"]), "1")
+verify(ntayj, "والعنصر زاد فعلاً", "" + str(m9[0]), "105")
+c8 = 0
+for a8 in range(1, 6):
+    c8 += a8
+verify(ntayj, "+= داخل حلقة مدى", "" + str(c8), "15")
+
+print("== 9. اضف على حقل أو عنصر ==")
+struct bag:
+    things list[i64] = [1]
+hh9 = bag()
+append(hh9.things, 2)
+append(hh9.things, 3)
+verify(ntayj, "اضف على حقل هيكل: الطول", "" + str(len(hh9.things)), "3")
+verify(ntayj, "اضف على حقل هيكل: آخر عنصر", "" + str(hh9.things[2]), "3")
+q9q = [[1], [2]]
+append(q9q[0], 5)
+verify(ntayj, "اضف على عنصر قائمة متداخلة", "" + str(len(q9q[0])), "2")
+verify(ntayj, "اضف على عنصر: العنصر الجديد", "" + str(q9q[0][1]), "5")
+verify(ntayj, "العنصر الآخر لم يتأثر", "" + str(len(q9q[1])), "1")
+
+print("== 10. ميزات مجتمعة ==")
+ad10 = 0
+for a10 in range(1, 31):
+    if (a10 % 3 == 0) and (a10 % 5 == 0):
+        ad10 += 1
+verify(ntayj, "مضاعفات 15 بين 1 و 30 (مدى + % + و + +=)", "" + str(ad10), "2")
+aamar = {"محمد": 25, "أحمد": 26}
+aamar["خالد"] = 28
+aamar["محمد"] += 1
+remove(aamar, "أحمد")
+mj10 = 0
+for name10 in aamar:
+    mj10 += aamar[name10]
+verify(ntayj, "قاموس + احذف + += + مرور", "" + str(mj10), "54")
+entry10 = "17"
+verify(ntayj, "تصنيف رقم مقروء من نص", tsnyf(parse(entry10, i64) iferr 0), "كبير")
+
+// ---------------------------------------------------------------------------
+print("")
+print("======================== النتيجة النهائية ========================")
+print("نجح: ", ntayj["نجح"], "   |   فشل: ", ntayj["فشل"], "   |   تخطي: ", ntayj["تخطي"])
+if ntayj["فشل"] == 0 and ntayj["تخطي"] == 0:
+    print("كل الاختبارات نجحت")
+elif ntayj["فشل"] == 0:
+    print("لا فشل، لكن تم تخطي قسم الإدخال: أعد التشغيل مع < اختبار_الخطوة2.in")
+else:
+    print("توجد اختبارات فاشلة، ابحث عن الأسطر المعلّمة [فشل] أعلاه")

@@ -8,19 +8,19 @@ import { EditorState, Transaction } from "@codemirror/state";
 import { fixTransaction, minimalChange } from "../src/language/fix";
 import { check, compiler, tables } from "./helpers";
 
-const OLD = 'هيكل شخص:\n    اسم\n    عمر\nم[3] = [1, 2, 3]\nش = شخص("ع", 3)\nاطبع(ش, م)\n';
+const OLD = 'struct person:\n    name\n    age\nm[3] = [1, 2, 3]\nsh = person("ع", 3)\nprint(sh, m)\n';
 
 /** ما يفعله أمر الخلفية fix_code: نسخة في مجلد مؤقت، --fix عليها، ثم قراءة الملف المجاور الناتج. */
 function fixInTemp(source: string) {
   const dir = mkdtempSync(join(tmpdir(), "mim-fix-"));
   try {
-    writeFileSync(join(dir, "ملف.م"), source);
-    const run = compiler(["--fix", "ملف.م"], "", dir);
-    const produced = readdirSync(dir).filter((f) => f !== "ملف.م" && f.endsWith(".م"));
+    writeFileSync(join(dir, "file.me"), source);
+    const run = compiler(["--fix", "file.me"], "", dir);
+    const produced = readdirSync(dir).filter((f) => f !== "file.me" && f.endsWith(".me"));
     return {
       // التقرير على stdout؛ وإن منعت أخطاء الترجمة الإصلاح فنصها على stderr
       code: run.code, report: run.stdout + run.stderr,
-      original: readFileSync(join(dir, "ملف.م"), "utf-8"),
+      original: readFileSync(join(dir, "file.me"), "utf-8"),
       fixed: produced.length ? readFileSync(join(dir, produced[0]), "utf-8") : null,
     };
   } finally {
@@ -48,10 +48,10 @@ test("الإصلاح يعمل على نسخة مؤقتة، والأصل لا ي�
   assert.ok(old.errors + old.warnings > 0, JSON.stringify(old));
   assert.deepEqual([check(r.fixed!).summary.errors, check(r.fixed!).summary.warnings], [0, 0]);
   // ملف بلا صيغ قديمة، وملف فيه خطأ: لا ملف ناتج، والتقرير يشرح
-  const clean = fixInTemp('اطبع("تم")\n');
+  const clean = fixInTemp('print("تم")\n');
   assert.equal(clean.fixed, null);
   assert.ok(clean.report.trim().length > 0);
-  const broken = fixInTemp("اطبع(غير_معرف\n");
+  const broken = fixInTemp("print(not_defined\n");
   assert.equal(broken.fixed, null);
   assert.equal(broken.code, 2);
 });
@@ -61,7 +61,7 @@ test("تطبيق الإصلاح تعديل واحد: Ctrl+Z واحدة تعيد 
   let state = EditorState.create({ doc: OLD, extensions: [history()] });
   const dispatch = (tr: Transaction) => { state = tr.state; };
   // تعديل للمستخدم قبل الإصلاح، ليتأكد أن التراجع يقف عند حدّ الإصلاح
-  dispatch(state.update({ changes: { from: OLD.length, insert: "# تعليق\n" }, userEvent: "input.type" }));
+  dispatch(state.update({ changes: { from: OLD.length, insert: "// تعليق\n" }, userEvent: "input.type" }));
   const beforeFix = state.doc.toString();
   const expected = fixInTemp(beforeFix).fixed!;
 

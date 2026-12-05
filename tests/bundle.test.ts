@@ -26,13 +26,13 @@ test("الحزمة فيها ما يحتاجه المحرر: المنفِّذ، �
   const named = [...new Set([...notice.matchAll(/licenses\/([^\s؛،)]+)/g)].map((m) => m[1]))].sort();
   const shipped = readdirSync(join(BUNDLE, "licenses")).sort();
   assert.deepEqual(named, shipped, "ملفات الرخص و NOTICE");
-  assert.ok(shipped.length >= 9, `ملفات الرخص: ${shipped.length}`);
+  assert.ok(shipped.length >= 9, `fs alrkhs: ${shipped.length}`);
   const version = JSON.parse(spawnSync(MEEM, ["--version", "--json"], { encoding: "utf-8" }).stdout);
   assert.equal(version.version, anyVersion ? info.version : pin.version);
   assert.equal(version.bundled, true);
   const self = spawnSync(MEEM, ["--self-test"], { encoding: "utf-8" });
   assert.equal(self.status, 0, self.stdout + self.stderr);
-  assert.match(self.stdout, /الفحص الذاتي نجح/);
+  assert.match(self.stdout, /the self-check passed/);
 });
 
 test("من نظام ملفات للقراءة فقط: فحص وتشغيل واستيراد وحدة ونداء C وإصلاح، والكتابة في المجلد المؤقت وحده", { skip: !BUNDLE || !bwrap }, () => {
@@ -40,30 +40,30 @@ test("من نظام ملفات للقراءة فقط: فحص وتشغيل واس
   try {
     // أسماء الأنواع كما يصفها المجمّع (عدد/كسر حتى 0.11، عدد64/كسر64 منذ 0.12)
     const { int, float } = commonTypes(tables());
-    writeFileSync(join(work, "وحدة.م"), `داله ضعف(س ${int}) ${int}:\n    ارجع س * 2\n`);
-    writeFileSync(join(work, "رئيسي.م"), [
-      "استورد وحدة",
-      "استورد رياضيات",
-      `خارجي "m" داله جذر_تربيعي(س ${float}) ${float} باسم "sqrt"`,
-      'اطبع("وحدة: ", وحدة.ضعف(21))',
-      'اطبع("خارجي: ", جذر_تربيعي(81))',
+    writeFileSync(join(work, "module.me"), `func twice(x ${int}) ${int}:\n    return x * 2\n`);
+    writeFileSync(join(work, "main.me"), [
+      "import module",
+      "import math",
+      `extern "m" func root_trbyay(x ${float}) ${float} as "sqrt"`,
+      'print("وحدة: ", module.twice(21))',
+      'print("خارجي: ", root_trbyay(81))',
       "",
     ].join("\n"));
     // الجذر كله للقراءة فقط (ومعه مجلد الحزمة ومجلد المشروع والبيت)؛ /tmp وحده قابل للكتابة وفارغ
     const sandbox = (args: string[]) => spawnSync("bwrap", [
-      "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--ro-bind", work, "/tmp/مشروع",
-      "--chdir", "/tmp/مشروع", "--setenv", "HOME", "/nonexistent", "--unsetenv", "XDG_CACHE_HOME", MEEM, ...args,
+      "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--ro-bind", work, "/tmp/project",
+      "--chdir", "/tmp/project", "--setenv", "HOME", "/nonexistent", "--unsetenv", "XDG_CACHE_HOME", MEEM, ...args,
     ], { encoding: "utf-8" });
-    const checked = sandbox(["--check", "--json", "رئيسي.م"]);
+    const checked = sandbox(["--check", "--json", "main.me"]);
     assert.equal(JSON.parse(checked.stdout).summary.errors, 0, checked.stdout + checked.stderr);
-    const ran = sandbox(["رئيسي.م"]);
+    const ran = sandbox(["main.me"]);
     assert.equal(ran.status, 0, ran.stdout + ran.stderr);
     assert.match(ran.stdout, /وحدة: 42/);
     assert.match(ran.stdout, /خارجي: 9/);
     assert.equal(sandbox(["--self-test"]).status, 0);
-    assert.equal(sandbox(["--list-module", "رياضيات", "--json"]).status, 0);
+    assert.equal(sandbox(["--list-module", "math", "--json"]).status, 0);
     // لم يُكتب شيء بجوار المصادر (لا ملفات مؤقتة ولا مخرجات)
-    assert.deepEqual(readdirSync(work).sort(), ["رئيسي.م", "وحدة.م"].sort());
+    assert.deepEqual(readdirSync(work).sort(), ["main.me", "module.me"].sort());
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -75,8 +75,8 @@ test("الحزمة لا تتغير بتشغيلها (لا ملفات تُكتب 
   const before = count(BUNDLE);
   const work = mkdtempSync(join(tmpdir(), "mce-run-"));
   try {
-    writeFileSync(join(work, "س.م"), 'اطبع("تم")\n');
-    assert.match(spawnSync(MEEM, ["س.م"], { cwd: work, encoding: "utf-8" }).stdout, /تم/);
+    writeFileSync(join(work, "x.me"), 'print("تم")\n');
+    assert.match(spawnSync(MEEM, ["x.me"], { cwd: work, encoding: "utf-8" }).stdout, /تم/);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
