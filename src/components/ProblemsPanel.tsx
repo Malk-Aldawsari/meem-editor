@@ -37,22 +37,22 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
 
   return (
     <div className={`problems-panel ${collapsed ? "collapsed" : ""}`} style={collapsed ? undefined : { height }} data-testid="problems-panel">
-      {!collapsed && <div className="problems-splitter" role="separator" title="اسحب لتغيير ارتفاع قائمة المشاكل" onMouseDown={onResizeStart} data-testid="problems-splitter" />}
+      {!collapsed && <div className="problems-splitter" role="separator" title="Drag to change the height of the problems list" onMouseDown={onResizeStart} data-testid="problems-splitter" />}
       <div className="terminal-header problems-header" onDoubleClick={onToggleCollapse}>
-        <button className="terminal-tool" onClick={onToggleCollapse} title={collapsed ? "إظهار القائمة" : "طيّ القائمة"} data-testid="problems-collapse">
+        <button className="terminal-tool" onClick={onToggleCollapse} title={collapsed ? "Show the list" : "Collapse the list"} data-testid="problems-collapse">
           {collapsed ? "▸" : "▾"}
         </button>
         <span data-testid="problems-title">
-          ⚑ المشاكل: <span className="problem-error"><span className="problem-icon">✖</span> {errors}</span>{" "}
+          ⚑ Problems: <span className="problem-error"><span className="problem-icon">✖</span> {errors}</span>{" "}
           <span className="problem-warning"><span className="problem-icon">⚠</span> {warnings}</span>
-          {groups.length !== problems.length && <span className="problems-note"> · {groups.length} صفاً بعد جمع المتكرر</span>}
+          {groups.length !== problems.length && <span className="problems-note"> · {groups.length} rows after grouping repeats</span>}
         </span>
         <span className="header-spacer" />
-        <button className="terminal-tool" onClick={onClose}>إخفاء</button>
+        <button className="terminal-tool" onClick={onClose}>Hide</button>
       </div>
       {!collapsed && (
         <div className="problems-list" data-testid="problems-list">
-          {problems.length === 0 && <div className="problem-empty">لا أخطاء ولا تحذيرات.</div>}
+          {problems.length === 0 && <div className="problem-empty">No errors or warnings.</div>}
           {shown.map((group) => {
             const p = group.first;
             const expanded = open === group.key;
@@ -64,7 +64,7 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
               >
                 <div
                   className={`problem-main ${p.file ? "problem-link" : ""}`}
-                  title={`[${p.diag.phase_label}${p.diag.id ? ` ${p.diag.id}` : ""}] ${text}${p.diag.hint ? `\nتلميح: ${oneLine(p.diag.hint)}` : ""}\n(انقر للتفاصيل${p.file ? " وللانتقال إلى الموضع" : ""})`}
+                  title={`[${p.diag.phase_label}${p.diag.id ? ` ${p.diag.id}` : ""}] ${text}${p.diag.hint ? `\nhint: ${oneLine(p.diag.hint)}` : ""}\n(click for details${p.file ? " and to go to the location" : ""})`}
                   onClick={() => {
                     setOpen(expanded ? null : group.key);
                     if (p.file && p.diag.line > 0) onOpen(p.file, p.diag.line, p.diag.column);
@@ -76,7 +76,7 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
                     <bdi>{p.label}</bdi>{p.diag.line > 0 && <>:<span dir="ltr">{p.diag.line}:{p.diag.column}</span></>}
                   </span>
                   {p.diag.id && <MessageId id={p.diag.id} />}
-                  {group.items.length > 1 && <span className="problem-count" title="المشكلة نفسها في أكثر من موضع">×{group.items.length}</span>}
+                  {group.items.length > 1 && <span className="problem-count" title="The same problem in more than one place">×{group.items.length}</span>}
                   <span className="problem-text">{text}</span>
                   {/* خطأ تشغيل (E0429/E0430): موضعا الإنشاء والتحرير ظاهران في الصف نفسه، وكلٌّ رابط إلى سطره */}
                   {p.diag.phase === "runtime" && p.related.length > 0 && (
@@ -87,7 +87,7 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
                           onClick={(e) => { e.stopPropagation(); if (r.file && r.line > 0) onOpen(r.file, r.line, 1); }}
                         >
                           {RELATED_LABEL[r.kind] ?? r.kind}{" "}
-                          {r.file === p.file ? <>سطر <span dir="ltr">{r.line}</span></> : <><bdi>{r.label}</bdi>:<span dir="ltr">{r.line}</span></>}
+                          {r.file === p.file ? <>line <span>{r.line}</span></> : <><bdi>{r.label}</bdi>:<span dir="ltr">{r.line}</span></>}
                         </span>
                       ))}
                     </span>
@@ -99,7 +99,7 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
           })}
           {groups.length > shown.length && (
             <button className="problems-more" onClick={() => setAll(true)} data-testid="problems-show-all">
-              عرض الكل ({groups.length}) — المعروض أول {shown.length}
+              Show all ({groups.length}) — showing the first {shown.length}
             </button>
           )}
         </div>
@@ -116,11 +116,11 @@ function Details({ group, onOpen }: { group: ProblemGroup; onOpen: ProblemsPanel
     <div className="problem-details" data-testid="problem-details">
       <div className="problem-full">[{d.phase_label}{d.id ? ` ${d.id}` : ""}] {d.message}</div>
       {source && (
-        <div className="problem-source" dir="auto" title="السطر كما رآه المجمّع، والمعلَّم موضع الخطأ">
+        <div className="problem-source" dir="auto" title="The line as the compiler saw it, with the error's location marked">
           {source[0]}<mark>{source[1] || " "}</mark>{source[2]}
         </div>
       )}
-      {d.hint && <div className="problem-hint">تلميح: {d.hint}</div>}
+      {d.hint && <div className="problem-hint">hint: {d.hint}</div>}
       {(d.notes ?? []).map((note, j) => <div key={`n${j}`} className="problem-related">{note}</div>)}
       {p.related.map((r, j) => (
         <div
@@ -135,7 +135,7 @@ function Details({ group, onOpen }: { group: ProblemGroup; onOpen: ProblemsPanel
       ))}
       {group.items.length > 1 && (
         <div className="problem-positions">
-          المواضع ({group.items.length}):{" "}
+          Locations ({group.items.length}):{" "}
           {group.items.map((item, j) => (
             <span
               key={j} className={`problem-where ${item.file ? "problem-link" : ""}`} data-testid="problem-position"
@@ -157,16 +157,16 @@ function MessageId({ id }: { id: string }) {
   const url = errorPageUrl(id);
   return (
     <span className="problem-id" onClick={(e) => e.stopPropagation()}>
-      <code dir="ltr" data-testid="problem-id" title="معرّف الرسالة الثابت: لا يتغير بتحسين نصها">{id}</code>
+      <code dir="ltr" data-testid="problem-id" title="The message's fixed ID: it does not change when the text is improved">{id}</code>
       <button
-        className="problem-copy" title={`نسخ المعرّف ${id}`} data-testid="problem-copy-id"
+        className="problem-copy" title={`Copy the ID ${id}`} data-testid="problem-copy-id"
         onClick={() => void writeText(id).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200); }).catch(() => undefined)}
       >{copied ? "✓" : "⧉"}</button>
       {url && (
         <button
-          className="problem-help" title={`صفحة ${id} في فهرس الأخطاء (meemlang.org، في المتصفح)`} data-testid="problem-help"
+          className="problem-help" title={`The page for ${id} in the error index (meemlang.org, in the browser)`} data-testid="problem-help"
           onClick={() => void invoke("open_site_url", { url }).catch(() => undefined)}
-        >شرح</button>
+        >Explain</button>
       )}
     </span>
   );

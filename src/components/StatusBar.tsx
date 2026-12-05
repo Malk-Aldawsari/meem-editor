@@ -18,7 +18,7 @@ function shortPath(path: string, parts: number): string {
   return pieces.length <= parts ? path : "…/" + pieces.slice(-parts).join("/");
 }
 
-const SOURCE_LABEL: Record<string, string> = { bundled: "المضمَّن", custom: "مخصص" };
+const SOURCE_LABEL: Record<string, string> = { bundled: "bundled", custom: "custom" };
 
 export const StatusBar: React.FC<StatusBarProps> = ({ projectDir, env, status, problems, mainFile, onToggleProblems }) => (
   <footer className="status-bar" data-testid="status-bar">
@@ -26,11 +26,11 @@ export const StatusBar: React.FC<StatusBarProps> = ({ projectDir, env, status, p
       {status.label}
     </span>
     <span className="status-item" title={projectDir ?? ""}>
-      📂 <span dir="ltr">{projectDir ? shortPath(projectDir, 2) : "لم يُفتح مجلد"}</span>
+      📂 <span dir="ltr">{projectDir ? shortPath(projectDir, 2) : "No folder open"}</span>
     </span>
     {problems !== null && <ProblemsChip {...problems} onClick={onToggleProblems} />}
     {mainFile && (
-      <span className="status-item" title="الملف الرئيسي: آخر ملف شُغّل. ما يستورده يُفحص معه." data-testid="main-file">
+      <span className="status-item" title="The main file: the last file run. What it imports is checked with it." data-testid="main-file">
         ▶ <bdi>{mainFile}</bdi>
       </span>
     )}
@@ -38,18 +38,18 @@ export const StatusBar: React.FC<StatusBarProps> = ({ projectDir, env, status, p
     {env === null ? (
       <span className="status-item">…</span>
     ) : env.checking ? (
-      <span className="status-item" data-testid="env-info" data-ok="checking" title="الفحص الذاتي للمجمّع يجري في الخلفية؛ الفحص والتشغيل ينتظران نتيجته">
-        ⏳ يُفحص المجمّع…
+      <span className="status-item" data-testid="env-info" data-ok="checking" title="The compiler's self-check is running in the background; checking and running wait for it">
+        ⏳ Checking the compiler…
       </span>
     ) : env.error ? (
       <span className="status-item status-env-error" data-testid="env-info" data-ok="false" title={env.error}>
         ⚠ {env.missing
-          ? (env.source === "custom" ? "المجمّع المخصص غير موجود" : env.origin === "resources" ? "تالف: المجمّع المضمَّن غير موجود" : "لا حزمة مجمّع (نسخة تطوير): الأمر في الشريط أعلاه")
+          ? (env.source === "custom" ? "The custom compiler is missing" : env.origin === "resources" ? "Damaged: the bundled compiler is missing" : "No compiler bundle (development copy): the command is in the bar above")
           : env.error.split("\n")[0]}
       </span>
     ) : (
       <span className="status-item" data-testid="env-info" data-ok="true" data-source={env.source} data-origin={env.origin} title={`${env.meem}\n${env.self_test}`}>
-        ✓ <span dir="ltr">meem {env.build || env.version}</span> ({SOURCE_LABEL[env.source] ?? env.source}) · سليم · عقد {env.contract} ·
+        ✓ <span dir="ltr">meem {env.build || env.version}</span> ({SOURCE_LABEL[env.source] ?? env.source}) · working · contract {env.contract} ·
         Python {env.python} · llvmlite {env.llvmlite}
       </span>
     )}
@@ -62,11 +62,11 @@ function ProblemsChip({ errors, warnings, onClick }: { errors: number; warnings:
     <span
       className={`status-chip problems-${kind} problems-toggle`}
       role="button"
-      title="إظهار قائمة المشاكل أو إخفاؤها"
+      title="Show or hide the problems list"
       onClick={onClick}
       data-testid="problems" data-errors={errors} data-warnings={warnings}
     >
-      {errors === 0 && warnings === 0 ? "✓ لا أخطاء" : `✖ ${errors}  ⚠ ${warnings}`}
+      {errors === 0 && warnings === 0 ? "✓ No errors" : `✖ ${errors}  ⚠ ${warnings}`}
     </span>
   );
 }

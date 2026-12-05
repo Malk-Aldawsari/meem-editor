@@ -109,7 +109,7 @@ pub fn serve(listener: UnixListener, app: AppHandle) {
                 let _ = window.show();
                 let _ = window.set_focus();
             }
-            crate::crashlog::log("معلومة", "المثيل", &format!("تشغيل آخر مرّر {} ملفاً", files.len()));
+            crate::crashlog::log("info", "instance", &format!("another launch passed {} file(s)", files.len()));
             let _ = app.emit("open-files", OpenFiles { files });
         }
     });
@@ -126,7 +126,7 @@ pub fn take_open_files(pending: tauri::State<PendingFiles>) -> Vec<String> {
     let files = std::mem::take(&mut *pending.0.lock().unwrap());
     if !files.is_empty() {
         // العدد وحده (لا مسارات ولا محتوى في السجل)
-        crate::crashlog::log("معلومة", "البدء", &format!("ملفات ممرَّرة عند البدء: {}", files.len()));
+        crate::crashlog::log("info", "start", &format!("files passed at start: {}", files.len()));
     }
     files
 }
@@ -179,7 +179,7 @@ mod tests {
         let Claim::Primary(listener) = claim(&socket, &[]) else { panic!("الأول لم يحجز") };
         let mode = std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
-        let files = vec!["/مشروع/ملف عربي.م".to_string(), "/مشروع/ب.م".to_string()];
+        let files = vec!["/مشروع/ملف عربي.me".to_string(), "/مشروع/ب.me".to_string()];
         let reader = std::thread::spawn(move || read_message(listener.accept().unwrap().0));
         assert!(matches!(claim(&socket, &files), Claim::Forwarded));
         assert_eq!(reader.join().unwrap(), files);
@@ -195,14 +195,14 @@ mod tests {
         let root = std::env::temp_dir().join(format!("mce-instance-proj-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("مشروع/فرعي")).unwrap();
-        std::fs::write(root.join("مشروع/فرعي/ملف عربي.م"), "اطبع(1)\n").unwrap();
-        std::fs::write(root.join("خارج.م"), "").unwrap();
+        std::fs::write(root.join("مشروع/فرعي/ملف عربي.me"), "اطبع(1)\n").unwrap();
+        std::fs::write(root.join("خارج.me"), "").unwrap();
         std::os::unix::fs::symlink(root.join("مشروع"), root.join("رابط")).unwrap();
         let project = root.join("رابط");
-        let inside = classify(root.join("مشروع/فرعي/ملف عربي.م").to_str().unwrap(), Some(&project));
-        assert_eq!(inside.name.as_deref(), Some("فرعي/ملف عربي.م"));
+        let inside = classify(root.join("مشروع/فرعي/ملف عربي.me").to_str().unwrap(), Some(&project));
+        assert_eq!(inside.name.as_deref(), Some("فرعي/ملف عربي.me"));
         assert!(!inside.is_dir);
-        let outside = classify(root.join("خارج.م").to_str().unwrap(), Some(&project));
+        let outside = classify(root.join("خارج.me").to_str().unwrap(), Some(&project));
         assert_eq!(outside.name, None);
         assert_eq!(outside.parent, root.canonicalize().unwrap().to_string_lossy());
         assert!(classify(root.join("مشروع/فرعي").to_str().unwrap(), None).is_dir);
@@ -212,7 +212,7 @@ mod tests {
     #[test]
     fn only_non_option_arguments_are_files_and_they_become_absolute() {
         let cwd = Path::new("/مشروع");
-        let got = path_args(["ا.م".into(), "--flag".into(), "/مطلق/ب.م".into(), String::new()], cwd);
-        assert_eq!(got, ["/مشروع/ا.م", "/مطلق/ب.م"]);
+        let got = path_args(["ا.me".into(), "--flag".into(), "/مطلق/ب.me".into(), String::new()], cwd);
+        assert_eq!(got, ["/مشروع/ا.me", "/مطلق/ب.me"]);
     }
 }

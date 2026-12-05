@@ -35,7 +35,7 @@ const fn parse_u64(text: &str) -> u64 {
     let mut value = 0u64;
     let mut i = 0;
     while i < bytes.len() {
-        assert!(bytes[i].is_ascii_digit(), "meem-bundle.json: contract ليس رقماً");
+        assert!(bytes[i].is_ascii_digit(), "meem-bundle.json: contract is not a number");
         value = value * 10 + (bytes[i] - b'0') as u64;
         i += 1;
     }
@@ -44,7 +44,7 @@ const fn parse_u64(text: &str) -> u64 {
 // البناء يُرفض إن ثُبّتت حزمة بعقد غير الذي كُتب له المحرر
 const _: () = assert!(
     parse_u64(PINNED_CONTRACT) == SUPPORTED_CONTRACT,
-    "meem-bundle.json: عقد الحزمة المثبَّتة يخالف SUPPORTED_CONTRACT في compiler.rs"
+    "meem-bundle.json: the pinned bundle's contract differs from SUPPORTED_CONTRACT in compiler.rs"
 );
 
 pub fn exe_name() -> &'static str {
@@ -73,14 +73,14 @@ fn bundled_release(resources: Option<PathBuf>) -> Bundled {
             dir: None,
             origin: "resources",
             help: format!(
-                "تثبيت المحرر تالف: المجمّع المضمَّن غير موجود في\n  {}\nأعد تثبيت المحرر.",
+                "The editor installation is damaged: the bundled compiler is missing from\n  {}\nReinstall the editor.",
                 dir.join(exe_name()).display()
             ),
         },
         None => Bundled {
             dir: None,
             origin: "resources",
-            help: "تثبيت المحرر تالف: تعذّر تحديد مجلد موارد التطبيق الذي فيه المجمّع المضمَّن. أعد تثبيت المحرر.".into(),
+            help: "The editor installation is damaged: could not find the application resources folder that holds the bundled compiler. Reinstall the editor.".into(),
         },
     }
 }
@@ -98,8 +98,8 @@ pub fn bundled_dev(env_bundle: Option<String>, env_bundles: Option<String>, edit
                 dir: None,
                 origin: "env",
                 help: format!(
-                    "المتغير MEEM_BUNDLE يشير إلى\n  {value}\nوليس فيه المنفِّذ {}. صحّح المسار (مجلد الحزمة نفسه، الذي فيه meem و _internal)، \
-أو احذف المتغير ليُستعمل ما في ‎../.bundles‎:\n  unset MEEM_BUNDLE",
+                    "MEEM_BUNDLE points to\n  {value}\nwhich has no {} executable. Fix the path (the bundle folder itself, which has meem and _internal), \
+or remove the variable to use what is in ../.bundles:\n  unset MEEM_BUNDLE",
                     exe_name()
                 ),
             }
@@ -121,27 +121,27 @@ pub fn bundled_dev(env_bundle: Option<String>, env_bundles: Option<String>, edit
         .unwrap_or_default();
     let root = editor.display();
     let mut help = if pin_name.is_empty() {
-        "لا حزمة مجمّع مثبَّتة لهذا المحرر (src-tauri/meem-bundle.json بلا اسم نسخة).".to_string()
+        "No compiler bundle is pinned for this editor (src-tauri/meem-bundle.json has no copy name).".to_string()
     } else {
-        format!("حزمة المجمّع المثبَّتة «{pin_name}» غير موجودة في\n  {}", home.display())
+        format!("The pinned compiler bundle \"{pin_name}\" is not in\n  {}", home.display())
     };
     if !others.is_empty() {
-        help.push_str(&format!("\n(الموجود هناك: {})", others.join("، ")));
+        help.push_str(&format!("\n(found there: {})", others.join(", ")));
     }
-    help.push_str("\nنفّذ من مجلد المحرر:\n");
+    help.push_str("\nRun from the editor folder:\n");
     if built {
-        help.push_str(&format!("  cd {root} && scripts/pin-bundle.sh\n(في مستودع المجمّع حزمة مبنية: هذا ينسخها ويثبّتها.)"));
+        help.push_str(&format!("  cd {root} && scripts/pin-bundle.sh\n(the compiler repository has a built bundle: this copies and pins it.)"));
     } else if compiler.join("scripts").join("build-bundle.sh").is_file() {
         help.push_str(&format!(
-            "  (cd {} && scripts/build-bundle.sh) && cd {root} && scripts/pin-bundle.sh\n(تُبنى الحزمة في مستودع المجمّع أولاً، ثم تُثبَّت للمحرر.)",
+            "  (cd {} && scripts/build-bundle.sh) && cd {root} && scripts/pin-bundle.sh\n(the bundle is built in the compiler repository first, then pinned for the editor.)",
             compiler.display()
         ));
     } else {
         help.push_str(&format!(
-            "  cd {root} && scripts/pin-bundle.sh /مسار/my_compiler\n(لا مستودع مجمّع بجوار المحرر: أعطِ مساره، وفيه ناتج scripts/build-bundle.sh.)"
+            "  cd {root} && scripts/pin-bundle.sh /path/to/my_compiler\n(no compiler repository next to the editor: give its path, with the output of scripts/build-bundle.sh in it.)"
         ));
     }
-    help.push_str("\nأو شغّل على حزمة جاهزة:  MEEM_BUNDLE=/مسار/مجلد_الحزمة npm run tauri dev\nأو حدّد «مجمّعاً مخصصاً» (منفِّذ meem) في الإعدادات ⚙.");
+    help.push_str("\nOr run on a ready bundle:  MEEM_BUNDLE=/path/to/bundle npm run tauri dev\nOr set a custom compiler (a meem executable) in Settings ⚙.");
     Bundled { dir: None, origin: "pinned", help }
 }
 
@@ -171,7 +171,7 @@ pub fn resolve(settings: &Settings, bundled: &Bundled) -> Result<Meem, String> {
             Ok(Meem { program: custom.to_string(), source: "custom", dir: path.parent().unwrap_or(Path::new(".")).to_path_buf() })
         } else {
             Err(format!(
-                "المجمّع المخصص في الإعدادات لا يشير إلى ملف: {custom}\nصحّحه في الإعدادات (⚙) أو أفرغه ليُستعمل المجمّع المضمَّن."
+                "The custom compiler in the settings does not point to a file: {custom}\nFix it in Settings (⚙) or clear it to use the bundled compiler."
             ))
         };
     }
@@ -215,7 +215,7 @@ pub struct EnvInfo {
 pub fn read_version(json: &str, info: &mut EnvInfo) {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
         info.error = Some(
-            "المجمّع لا يفهم «meem --version --json»: نسخة أقدم من عقد الأدوات الذي يحتاجه المحرر. حدّث المجمّع.".into(),
+            "The compiler does not understand \"meem --version --json\": it is older than the tools contract the editor needs. Update the compiler.".into(),
         );
         return;
     };
@@ -230,18 +230,18 @@ pub fn read_version(json: &str, info: &mut EnvInfo) {
         Some(c) if (MIN_SUPPORTED_CONTRACT..=SUPPORTED_CONTRACT).contains(&c) => info.ok = true,
         Some(c) if c > SUPPORTED_CONTRACT => {
             info.error = Some(format!(
-                "المجمّع (meem {}) عقد أدواته {c}، والمحرر يدعم العقد {SUPPORTED_CONTRACT}: المجمّع أحدث من المحرر. \
-حدّث المحرر، أو استعمل مجمّعاً بالعقد {SUPPORTED_CONTRACT}.",
+                "The compiler (meem {}) has tools contract {c}, and the editor supports contract {SUPPORTED_CONTRACT}: the compiler is newer than the editor. \
+Update the editor, or use a compiler with contract {SUPPORTED_CONTRACT}.",
                 info.version
             ));
         }
         Some(c) => {
             info.error = Some(format!(
-                "المجمّع (meem {}) عقد أدواته {c}، والمحرر يحتاج العقد {MIN_SUPPORTED_CONTRACT} أو أحدث: المجمّع أقدم من المحرر. حدّث المجمّع.",
+                "The compiler (meem {}) has tools contract {c}, and the editor needs contract {MIN_SUPPORTED_CONTRACT} or newer: the compiler is older than the editor. Update the compiler.",
                 info.version
             ));
         }
-        None => info.error = Some("خرج «meem --version --json» بلا رقم عقد (contract). حدّث المجمّع.".into()),
+        None => info.error = Some("The output of \"meem --version --json\" has no contract number. Update the compiler.".into()),
     }
 }
 
@@ -280,7 +280,7 @@ fn run_with_timeout(mut cmd: Command, limit: Duration) -> Result<Ran, String> {
             None if started.elapsed() > limit => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("لم ينتهِ خلال {} ثانية", limit.as_secs()));
+                return Err(format!("did not finish within {} seconds", limit.as_secs()));
             }
             None => std::thread::sleep(Duration::from_millis(15)),
         }
@@ -310,14 +310,14 @@ pub fn inspect(settings: &Settings, bundled: &Bundled) -> (Option<Meem>, EnvInfo
     info.meem = meem.program.clone();
     info.dir = meem.dir.to_string_lossy().to_string();
     info.source = meem.source.into();
-    let what = if meem.source == "bundled" { "المجمّع المضمَّن" } else { "المجمّع المخصص" };
-    let damaged = if meem.source == "bundled" { "تثبيت المحرر تالف: " } else { "" };
-    let last = |text: &str| text.trim().lines().last().unwrap_or("بلا رسالة").trim().to_string();
+    let what = if meem.source == "bundled" { "the bundled compiler" } else { "the custom compiler" };
+    let damaged = if meem.source == "bundled" { "The editor installation is damaged: " } else { "" };
+    let last = |text: &str| text.trim().lines().last().unwrap_or("no message").trim().to_string();
     match run_with_timeout(quiet(&meem.program, &["--version", "--json"]), Duration::from_secs(60)) {
         // JSON يُقرأ من stdout وحده: ما يطبعه المجمّع على stderr (تحذير مثلاً) لا يفسد تحليله
         Ok(ran) if ran.ok => read_version(&ran.stdout, &mut info),
-        Ok(ran) => info.error = Some(format!("{damaged}تعذّر تشغيل {what} («{} --version --json»): {}", meem.program, last(&ran.all()))),
-        Err(e) => info.error = Some(format!("{damaged}تعذّر تشغيل {what} («{}»): {e}", meem.program)),
+        Ok(ran) => info.error = Some(format!("{damaged}could not run {what} (\"{} --version --json\"): {}", meem.program, last(&ran.all()))),
+        Err(e) => info.error = Some(format!("{damaged}could not run {what} (\"{}\"): {e}", meem.program)),
     }
     if !info.ok {
         return (Some(meem), info);
@@ -327,7 +327,7 @@ pub fn inspect(settings: &Settings, bundled: &Bundled) -> (Option<Meem>, EnvInfo
     if pinned_expected && info.version != PINNED_VERSION {
         info.ok = false;
         info.error = Some(format!(
-            "تثبيت المحرر تالف: المجمّع المضمَّن بالإصدار {} والمحرر بُني مع الإصدار {PINNED_VERSION}. أعد تثبيت المحرر.",
+            "The editor installation is damaged: the bundled compiler is version {} and the editor was built with version {PINNED_VERSION}. Reinstall the editor.",
             info.version
         ));
         return (Some(meem), info);
@@ -336,11 +336,11 @@ pub fn inspect(settings: &Settings, bundled: &Bundled) -> (Option<Meem>, EnvInfo
         info.ok = false;
         let short = |c: &str| c.chars().take(8).collect::<String>();
         info.error = Some(format!(
-            "المجمّع المضمَّن من الإيداع {} والمحرر بُني مع الإيداع {} (الإصدار نفسه {}). {}",
+            "The bundled compiler is from commit {} and the editor was built with commit {} (same version {}). {}",
             short(&info.commit),
             short(PINNED_COMMIT),
             info.version,
-            if bundled.origin == "resources" { "تثبيت المحرر تالف: أعد تثبيته." } else { "ثبّت الحزمة الحالية: scripts/pin-bundle.sh، أو وجّه MEEM_BUNDLE إلى الحزمة المثبَّتة." }
+            if bundled.origin == "resources" { "The editor installation is damaged: reinstall it." } else { "Pin the current bundle: scripts/pin-bundle.sh, or point MEEM_BUNDLE to the pinned bundle." }
         ));
         return (Some(meem), info);
     }
@@ -349,11 +349,11 @@ pub fn inspect(settings: &Settings, bundled: &Bundled) -> (Option<Meem>, EnvInfo
         Ok(ran) if ran.ok => info.self_test = last(if ran.stdout.trim().is_empty() { &ran.stderr } else { &ran.stdout }),
         Ok(ran) => {
             info.ok = false;
-            info.error = Some(format!("{damaged}فشل الفحص الذاتي لـ{what} (meem --self-test):\n{}", ran.all().trim()));
+            info.error = Some(format!("{damaged}the self-check of {what} failed (meem --self-test):\n{}", ran.all().trim()));
         }
         Err(e) => {
             info.ok = false;
-            info.error = Some(format!("{damaged}الفحص الذاتي لـ{what} (meem --self-test): {e}"));
+            info.error = Some(format!("{damaged}the self-check of {what} (meem --self-test): {e}"));
         }
     }
     (Some(meem), info)
@@ -417,12 +417,12 @@ impl Compiler {
             if let Some((meem, info)) = &slot.result {
                 return match (meem, info.ok) {
                     (Some(meem), true) => Ok(meem.clone()),
-                    _ => Err(info.error.clone().unwrap_or_else(|| "المجمّع غير متاح".into())),
+                    _ => Err(info.error.clone().unwrap_or_else(|| "The compiler is not available".into())),
                 };
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Err("فحص المجمّع لم ينتهِ".into());
+                return Err("The compiler check has not finished".into());
             }
             slot = self.changed.wait_timeout(slot, left).unwrap().0;
         }
@@ -485,14 +485,14 @@ pub fn about_info(app: AppHandle, state: State<AppState>) -> About {
 #[tauri::command(async)]
 pub fn about_license(state: State<AppState>, name: String) -> Result<String, String> {
     if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
-        return Err("اسم ملف رخصة غير صالح".into());
+        return Err("Not a valid license file name".into());
     }
-    let dir = compiler_dir(&state).ok_or("لا مجمّع")?;
+    let dir = compiler_dir(&state).ok_or("No compiler")?;
     let path = dir.join("licenses").join(&name);
     if std::fs::metadata(&path).map(|m| m.len() > 4 * 1024 * 1024).unwrap_or(true) {
-        return Err(format!("تعذّرت قراءة الرخصة '{name}'"));
+        return Err(format!("Could not read the license '{name}'"));
     }
-    std::fs::read(&path).map(|bytes| String::from_utf8_lossy(&bytes).to_string()).map_err(|e| format!("تعذّرت قراءة الرخصة '{name}': {e}"))
+    std::fs::read(&path).map(|bytes| String::from_utf8_lossy(&bytes).to_string()).map_err(|e| format!("Could not read the license '{name}': {e}"))
 }
 
 #[cfg(test)]
@@ -527,8 +527,8 @@ mod tests {
         let pin = "meem-0.4.0-abc-linux-x86_64";
         // لا شيء: لا مستودع مجمّع بجوار المحرر
         let none = bundled_dev(None, None, &editor, pin);
-        assert!(none.dir.is_none() && none.help.contains("scripts/pin-bundle.sh /مسار/my_compiler") && none.help.contains(pin), "{}", none.help);
-        assert!(none.help.contains("MEEM_BUNDLE=") && none.help.contains("مجمّعاً مخصصاً"));
+        assert!(none.dir.is_none() && none.help.contains("scripts/pin-bundle.sh /path/to/my_compiler") && none.help.contains(pin), "{}", none.help);
+        assert!(none.help.contains("MEEM_BUNDLE=") && none.help.contains("custom compiler"));
         // مستودع المجمّع موجود بلا حزمة مبنية: ابنِ ثم ثبّت
         fs::create_dir_all(root.join("my_compiler/scripts")).unwrap();
         fs::write(root.join("my_compiler/scripts/build-bundle.sh"), "").unwrap();
@@ -542,7 +542,7 @@ mod tests {
         // نسخة أخرى مثبَّتة غير المطلوبة: تُذكر
         fs::create_dir_all(root.join(".bundles/meem-قديمة/bundle")).unwrap();
         fs::write(root.join(".bundles/meem-قديمة/bundle").join(exe_name()), "").unwrap();
-        assert!(bundled_dev(None, None, &editor, pin).help.contains("الموجود هناك: meem-قديمة"));
+        assert!(bundled_dev(None, None, &editor, pin).help.contains("found there: meem-قديمة"));
         // النسخة المثبَّتة موجودة: تُستعمل وحدها بلا متغيرات
         let pinned = root.join(".bundles").join(pin).join("bundle");
         fs::create_dir_all(&pinned).unwrap();
@@ -557,7 +557,7 @@ mod tests {
         assert_eq!((by_env.origin, by_env.dir.as_deref()), ("env", Some(other.as_path())));
         // MEEM_BUNDLE خاطئ: خطأ يسمّيه، لا رجوع صامت إلى المثبَّتة
         let wrong = bundled_dev(Some("/لا/وجود".into()), None, &editor, pin);
-        assert!(wrong.dir.is_none() && wrong.help.contains("MEEM_BUNDLE يشير إلى") && wrong.help.contains("unset MEEM_BUNDLE"), "{}", wrong.help);
+        assert!(wrong.dir.is_none() && wrong.help.contains("MEEM_BUNDLE points to") && wrong.help.contains("unset MEEM_BUNDLE"), "{}", wrong.help);
         // MEEM_BUNDLES يغيّر مكان النسخ المثبَّتة
         let elsewhere = temp("dev-home");
         fs::create_dir_all(elsewhere.join(pin).join("bundle")).unwrap();
@@ -598,7 +598,7 @@ mod tests {
         assert_eq!((found.source, found.dir.as_path()), ("custom", custom_dir.as_path()));
         // مخصص لا وجود له: خطأ واضح، لا رجوع صامت إلى المضمَّن
         let wrong = Settings { meem_path: Some("/لا/وجود/له/meem".into()), ..Default::default() };
-        assert!(resolve(&wrong, &at(&bundle)).unwrap_err().contains("المجمّع المخصص"));
+        assert!(resolve(&wrong, &at(&bundle)).unwrap_err().contains("custom compiler"));
         // لا مضمَّن: «تثبيت تالف»، ولو كان meem في PATH أو في مجلد المشروع
         let old_path = std::env::var_os("PATH");
         std::env::set_var("PATH", &on_path);
@@ -607,8 +607,8 @@ mod tests {
         if let Some(p) = old_path {
             std::env::set_var("PATH", p);
         }
-        assert!(error.contains("تثبيت المحرر تالف") && error.contains("غير موجود"), "{error}");
-        assert!(resolve(&Settings::default(), &bundled_release(None)).unwrap_err().contains("تثبيت المحرر تالف"));
+        assert!(error.contains("installation is damaged") && error.contains("missing"), "{error}");
+        assert!(resolve(&Settings::default(), &bundled_release(None)).unwrap_err().contains("installation is damaged"));
         clean(&["bundle", "custom", "empty", "path"]);
     }
 
@@ -623,9 +623,9 @@ mod tests {
         assert!(same.ok && same.error.is_none());
         assert_eq!((same.version.as_str(), same.python.as_str(), same.llvmlite.as_str()), ("0.4.0", "3.13", "0.49"));
         let newer = check(&format!(r#"{{"version":"9.0.0","contract":{}}}"#, SUPPORTED_CONTRACT + 1));
-        assert!(!newer.ok && newer.error.as_deref().unwrap().contains("أحدث من المحرر"));
+        assert!(!newer.ok && newer.error.as_deref().unwrap().contains("newer than the editor"));
         let older = check(r#"{"version":"0.1.0","contract":0}"#);
-        assert!(!older.ok && older.error.as_deref().unwrap().contains("أقدم من المحرر"));
+        assert!(!older.ok && older.error.as_deref().unwrap().contains("older than the editor"));
         // مجمّع 0.7.x (العقد 1) ما زال مقبولاً بعد 0.8.0 (العقد 2)
         let previous = check(&format!(r#"{{"version":"0.7.0","contract":{MIN_SUPPORTED_CONTRACT}}}"#));
         assert!(previous.ok && previous.error.is_none(), "{:?}", previous.error);
@@ -655,24 +655,24 @@ mod tests {
         script(&broken, &format!("case \"$1\" in --version) echo '{version}';; --self-test) echo 'تعذّر تحميل LLVM' >&2; exit 1;; esac"));
         let (_, info) = inspect(&Settings::default(), &at(&broken));
         let error = info.error.unwrap();
-        assert!(!info.ok && error.contains("تثبيت المحرر تالف") && error.contains("الفحص الذاتي") && error.contains("تعذّر تحميل LLVM"), "{error}");
+        assert!(!info.ok && error.contains("installation is damaged") && error.contains("self-check") && error.contains("تعذّر تحميل LLVM"), "{error}");
         // إصدار غير الذي بُني عليه المحرر
         let other = temp("other");
         script(&other, &format!("echo '{{\"version\":\"0.0.1\",\"contract\":{SUPPORTED_CONTRACT}}}'"));
         let (_, info) = inspect(&Settings::default(), &at(&other));
-        assert!(!info.ok && info.error.unwrap().contains("بُني مع الإصدار"));
+        assert!(!info.ok && info.error.unwrap().contains("built with version"));
         // المنفِّذ لا يعمل أصلاً
         let dead = temp("dead");
         script(&dead, "echo 'خطأ في الإقلاع' >&2; exit 127");
         let (_, info) = inspect(&Settings::default(), &at(&dead));
-        assert!(!info.ok && info.error.unwrap().contains("تعذّر تشغيل المجمّع المضمَّن"));
+        assert!(!info.ok && info.error.unwrap().contains("could not run the bundled compiler"));
         // مجمّع مخصص بعقد أحدث: رسالة العقد، بلا «تثبيت تالف»، ولا يُقارن إصداره بالمثبَّت
         let custom = temp("custom");
         let path = script(&custom, "echo '{\"version\":\"9.9.9\",\"contract\":99}'");
         let settings = Settings { meem_path: Some(path.to_string_lossy().to_string()), ..Default::default() };
         let (_, info) = inspect(&settings, &at(&good));
         let error = info.error.unwrap();
-        assert!(info.source == "custom" && error.contains("أحدث من المحرر") && !error.contains("تالف"), "{error}");
+        assert!(info.source == "custom" && error.contains("newer than the editor") && !error.contains("damaged"), "{error}");
         // تحذير على stderr لا يفسد قراءة JSON من stdout
         let noisy = temp("noisy");
         script(&noisy, &format!("case \"$1\" in --version) echo 'تحذير: شيء' >&2; echo '{version}';; --self-test) echo 'ملاحظة' >&2; echo 'meem: الفحص الذاتي نجح';; esac"));
@@ -680,10 +680,10 @@ mod tests {
         assert!(info.ok && info.self_test == "meem: الفحص الذاتي نجح", "{info:?}");
         // حزمة من MEEM_BUNDLE (غير مثبَّتة بعد) بإصدار آخر: تُقبل، فالمطوّر وجّه إليها صراحةً
         let (_, info) = inspect(&Settings::default(), &Bundled { dir: Some(other.clone()), origin: "env", help: String::new() });
-        assert!(info.error.as_deref().map(|e| !e.contains("بُني مع")).unwrap_or(true), "{info:?}");
+        assert!(info.error.as_deref().map(|e| !e.contains("built with")).unwrap_or(true), "{info:?}");
         // غياب المضمَّن
         let (meem, info) = inspect(&Settings::default(), &bundled_release(Some(temp("none"))));
-        assert!(meem.is_none() && info.missing && info.error.unwrap().contains("غير موجود"));
+        assert!(meem.is_none() && info.missing && info.error.unwrap().contains("missing"));
         clean(&["broken", "custom", "dead", "good", "noisy", "none", "other"]);
     }
 }

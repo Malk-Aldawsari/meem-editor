@@ -8,29 +8,29 @@ use tauri::State;
 
 use crate::AppState;
 
-pub const SOURCE_EXT: &str = ".م";
+pub const SOURCE_EXT: &str = ".me";
 const INPUT_EXT: &str = ".in";
 
 /// اسم ملف مصدر صالح داخل مجلد المشروع: مسار نسبي بفواصل '/' (ادوات/نصوص.م) بلا ".." ولا مسار
-/// مطلق، لا يبدأ جزء منه بـ '-' (كي لا يُفهم خياراً لسطر الأوامر) ولا بـ '.'، وبالامتداد ".م".
+/// مطلق، لا يبدأ جزء منه بـ '-' (كي لا يُفهم خياراً لسطر الأوامر) ولا بـ '.'، وبالامتداد ".me".
 pub fn validate_name(name: &str) -> Result<(), String> {
-    let stem = name.strip_suffix(SOURCE_EXT).ok_or("اسم الملف يجب أن ينتهي بالامتداد .م")?;
+    let stem = name.strip_suffix(SOURCE_EXT).ok_or("The file name must end with the extension .me")?;
     if stem.rsplit('/').next().unwrap_or("").trim().is_empty() {
-        return Err("اكتب اسماً للملف قبل الامتداد .م".into());
+        return Err("Type a file name before the extension .me".into());
     }
     if name.contains('\\') || name.contains("..") || name.starts_with('/') {
-        return Err("اسم الملف مسار نسبي داخل المشروع: بلا '\\' ولا '..' ولا '/' في أوله".into());
+        return Err("The file name is a relative path inside the project: no '\\', no '..', and no leading '/'".into());
     }
     for part in name.split('/') {
         if part.trim().is_empty() {
-            return Err("في اسم الملف مجلد بلا اسم ('//')".into());
+            return Err("The file name has a folder with no name ('//')".into());
         }
         if part.starts_with('-') || part.starts_with('.') {
-            return Err("اسم الملف أو المجلد لا يجوز أن يبدأ بـ '-' أو '.'".into());
+            return Err("A file or folder name cannot start with '-' or '.'".into());
         }
     }
     if name.chars().any(|c| c.is_control() || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|')) {
-        return Err("اسم الملف يحتوي رمزاً غير مسموح".into());
+        return Err("The file name has a character that is not allowed".into());
     }
     Ok(())
 }
@@ -79,7 +79,7 @@ pub fn source_path(state: &State<AppState>, name: &str) -> Result<PathBuf, Strin
 /// أي ملف نصي داخل المشروع (يُفتح من شجرة الملفات): مساره يُحلّ داخل الجذر، بلا خروج منه ولو برابط رمزي.
 fn project_file(state: &State<AppState>, name: &str) -> Result<PathBuf, String> {
     if name.is_empty() {
-        return Err("لا اسم ملف".into());
+        return Err("No file name".into());
     }
     crate::tree::resolve(&state.settings.lock().unwrap().project_path()?, name, true)
 }
@@ -116,7 +116,7 @@ pub struct FileEntry {
 pub fn list_files(state: State<AppState>) -> Result<Vec<FileEntry>, String> {
     let dir = state.settings.lock().unwrap().project_path()?;
     if fs::read_dir(&dir).is_err() {
-        return Err("فشل قراءة مجلد المشروع".into());
+        return Err("Could not read the project folder".into());
     }
     let mut entries: Vec<FileEntry> = project_sources(&dir)
         .into_iter()
@@ -141,11 +141,11 @@ pub struct LoadedFile {
 pub fn read_file(state: State<AppState>, name: String) -> Result<LoadedFile, String> {
     let path = project_file(&state, &name)?;
     if fs::metadata(&path).map(|m| m.len() > MAX_OPEN_BYTES).unwrap_or(false) {
-        return Err(format!("الملف '{name}' أكبر من أن يُفتح في المحرر"));
+        return Err(format!("The file '{name}' is too large to open in the editor"));
     }
-    let bytes = fs::read(&path).map_err(|e| format!("تعذّرت قراءة '{name}': {e}"))?;
+    let bytes = fs::read(&path).map_err(|e| format!("Could not read '{name}': {e}"))?;
     let content = String::from_utf8(bytes.clone())
-        .map_err(|_| format!("الملف '{name}' ليس نصاً بترميز UTF-8"))?;
+        .map_err(|_| format!("The file '{name}' is not UTF-8 text"))?;
     let input = fs::read_to_string(input_path(&path, &name)).ok();
     Ok(LoadedFile { content, stamp: fingerprint(&bytes), input })
 }
@@ -191,9 +191,9 @@ pub fn save_file(
         }
     }
     if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| format!("تعذّر إنشاء مجلد '{name}': {e}"))?;
+        fs::create_dir_all(dir).map_err(|e| format!("Could not create the folder for '{name}': {e}"))?;
     }
-    fs::write(&path, content.as_bytes()).map_err(|e| format!("فشل حفظ '{name}': {e}"))?;
+    fs::write(&path, content.as_bytes()).map_err(|e| format!("Could not save '{name}': {e}"))?;
     Ok(SaveResult { status: "saved", stamp: new_stamp })
 }
 
@@ -201,7 +201,7 @@ pub fn save_file(
 #[tauri::command(async)]
 pub fn save_input(state: State<AppState>, name: String, content: String) -> Result<(), String> {
     let source = source_path(&state, &name)?;
-    fs::write(input_path(&source, &name), content).map_err(|e| format!("فشل حفظ ملف الإدخال: {e}"))
+    fs::write(input_path(&source, &name), content).map_err(|e| format!("Could not save the input file: {e}"))
 }
 
 #[cfg(test)]
@@ -210,12 +210,12 @@ mod tests {
 
     #[test]
     fn accepts_nested_relative_names_only() {
-        for good in ["س.م", "ادوات/نصوص.م", "مكتبات/عميق/مشتركة.م", "اسم فيه فراغ (1).م"] {
+        for good in ["س.me", "ادوات/نصوص.me", "مكتبات/عميق/مشتركة.me", "اسم فيه فراغ (1).me"] {
             assert!(validate_name(good).is_ok(), "{good}");
         }
         for bad in [
-            "س.txt", ".م", "ادوات/.م", "/مطلق.م", "../خارج.م", "ا/../ب.م", "ا//ب.م", "ا\\ب.م", "-خيار.م",
-            "ادوات/-خيار.م", ".مخفي/س.م", "س:ص.م", "سطر\nجديد.م",
+            "س.txt", ".me", "ادوات/.me", "/مطلق.me", "../خارج.me", "ا/../ب.me", "ا//ب.me", "ا\\ب.me", "-خيار.me",
+            "ادوات/-خيار.me", ".مخفي/س.me", "س:ص.me", "سطر\nجديد.me",
         ] {
             assert!(validate_name(bad).is_err(), "{bad:?}");
         }
@@ -223,9 +223,9 @@ mod tests {
 
     #[test]
     fn input_file_sits_next_to_its_source() {
-        let source = PathBuf::from("/مشروع/ادوات/قياس.م");
-        assert_eq!(input_path(&source, "ادوات/قياس.م"), PathBuf::from("/مشروع/ادوات/قياس.in"));
-        assert_eq!(input_path(&PathBuf::from("/مشروع/س.م"), "س.م"), PathBuf::from("/مشروع/س.in"));
+        let source = PathBuf::from("/مشروع/ادوات/قياس.me");
+        assert_eq!(input_path(&source, "ادوات/قياس.me"), PathBuf::from("/مشروع/ادوات/قياس.in"));
+        assert_eq!(input_path(&PathBuf::from("/مشروع/س.me"), "س.me"), PathBuf::from("/مشروع/س.in"));
     }
 
     #[test]
@@ -236,10 +236,10 @@ mod tests {
             fs::create_dir_all(dir.join(sub)).unwrap();
         }
         fs::write(dir.join("حزمة/__init__.py"), "").unwrap();
-        for file in ["ب.م", "ا.م", "ادوات/قياس.م", "مكتبات/مشتركة.م", ".مخفي/س.م", "node_modules/س.م", "حزمة/داخل/س.م", "نص.txt"] {
+        for file in ["ب.me", "ا.me", "ادوات/قياس.me", "مكتبات/مشتركة.me", ".مخفي/س.me", "node_modules/س.me", "حزمة/داخل/س.me", "نص.txt"] {
             fs::write(dir.join(file), "").unwrap();
         }
-        assert_eq!(project_sources(&dir), ["ا.م", "ادوات/قياس.م", "ب.م", "مكتبات/مشتركة.م"]);
+        assert_eq!(project_sources(&dir), ["ا.me", "ادوات/قياس.me", "ب.me", "مكتبات/مشتركة.me"]);
         let _ = fs::remove_dir_all(dir);
     }
 }

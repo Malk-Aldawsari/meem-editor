@@ -92,7 +92,7 @@ export const TerminalPanel = forwardRef<TerminalPanelHandle, Props>(
     }, [projectDir]);
 
     const addTab = useCallback((name?: string): Tab => {
-      const tab: Tab = { key: nextKey++, id: null, name: name ?? `طرفية ${nextKey - 1}`, renamed: Boolean(name) };
+      const tab: Tab = { key: nextKey++, id: null, name: name ?? `Terminal ${nextKey - 1}`, renamed: Boolean(name) };
       setTabs((prev) => [...prev, tab]);
       setActiveKey(tab.key);
       void start(tab.key).catch((err) => {
@@ -246,7 +246,7 @@ export const TerminalPanel = forwardRef<TerminalPanelHandle, Props>(
               data-testid="term-tab"
               onClick={() => setActiveKey(tab.key)}
               onDoubleClick={() => setRenaming(tab.key)}
-              title="نقرتان لإعادة التسمية"
+              title="Double-click to rename"
             >
               {renaming === tab.key ? (
                 <input
@@ -267,27 +267,27 @@ export const TerminalPanel = forwardRef<TerminalPanelHandle, Props>(
                 <bdi className="term-tab-name">{tab.name}</bdi>
               )}
               <button
-                className="term-tab-close" title="إغلاق الطرفية وإنهاء ما يعمل فيها" data-testid="term-close"
+                className="term-tab-close" title="Close the terminal and end what runs in it" data-testid="term-close"
                 onClick={(e) => { e.stopPropagation(); closeTab(tab.key); }}
               >×</button>
             </div>
           ))}
-          <button className="terminal-tool" onClick={() => addTab()} disabled={!projectDir} title="طرفية جديدة" data-testid="term-new">＋</button>
+          <button className="terminal-tool" onClick={() => addTab()} disabled={!projectDir} title="New terminal" data-testid="term-new">＋</button>
           <span className="header-spacer" />
-          {!fontFits && <span className="term-warning" title="الخط المختار لا يعرض الحروف العربية بعرض الخلية؛ غيّره من الإعدادات">⚠ الخط لا يناسب العربية</span>}
-          <button className="terminal-tool" onClick={() => setSearchOpen((v) => !v)} title="بحث في السجل (Ctrl+Shift+F)" data-testid="term-search-toggle">🔍</button>
-          <button className="terminal-tool" onClick={() => setZoom((z) => z - 1)} title="تصغير الخط (Ctrl+-)" data-testid="term-zoom-out">A−</button>
-          <button className="terminal-tool" onClick={() => setZoom((z) => z + 1)} title="تكبير الخط (Ctrl+=)" data-testid="term-zoom-in">A+</button>
-          <button className="terminal-tool" onClick={onToggleMaximize} title={maximized ? "استعادة حجم اللوحة" : "تكبير اللوحة"} data-testid="term-maximize">
+          {!fontFits && <span className="term-warning" title="The chosen font does not draw Arabic letters at the cell width (for programs that print Arabic); change it in Settings">⚠ Font does not fit Arabic output</span>}
+          <button className="terminal-tool" onClick={() => setSearchOpen((v) => !v)} title="Search the history (Ctrl+Shift+F)" data-testid="term-search-toggle">🔍</button>
+          <button className="terminal-tool" onClick={() => setZoom((z) => z - 1)} title="Smaller font (Ctrl+-)" data-testid="term-zoom-out">A−</button>
+          <button className="terminal-tool" onClick={() => setZoom((z) => z + 1)} title="Larger font (Ctrl+=)" data-testid="term-zoom-in">A+</button>
+          <button className="terminal-tool" onClick={onToggleMaximize} title={maximized ? "Restore the panel size" : "Maximize the panel"} data-testid="term-maximize">
             {maximized ? "🗗" : "🗖"}
           </button>
-          <button className="terminal-tool" onClick={onHide} title="إخفاء الطرفية (Ctrl+`)" data-testid="term-hide">▁</button>
+          <button className="terminal-tool" onClick={onHide} title="Hide the terminal (Ctrl+`)" data-testid="term-hide">▁</button>
         </div>
 
         {searchOpen && (
           <div className="term-search">
             <input
-              className="field-input" dir="auto" autoFocus value={query} placeholder="ابحث في سجل الطرفية…" data-testid="term-search-input"
+              className="field-input" dir="auto" autoFocus value={query} placeholder="Search the terminal history…" data-testid="term-search-input"
               onChange={(e) => { setQuery(e.target.value); setFound(null); }}
               onKeyDown={(e) => {
                 e.stopPropagation();
@@ -295,10 +295,10 @@ export const TerminalPanel = forwardRef<TerminalPanelHandle, Props>(
                 if (e.key === "Escape") { setSearchOpen(false); setQuery(""); focusTerminal(); }
               }}
             />
-            <button className="terminal-tool" onClick={() => void search(false)} title="السابق (الأقدم)" data-testid="term-search-prev">▲</button>
-            <button className="terminal-tool" onClick={() => void search(true)} title="التالي (الأحدث)">▼</button>
+            <button className="terminal-tool" onClick={() => void search(false)} title="Previous (older)" data-testid="term-search-prev">▲</button>
+            <button className="terminal-tool" onClick={() => void search(true)} title="Next (newer)">▼</button>
             <span className="term-search-count" data-testid="term-search-count">
-              {found === null ? "" : found.total === 0 ? "لا نتائج" : `${found.current} من ${found.total}`}
+              {found === null ? "" : found.total === 0 ? "No results" : `${found.current} of ${found.total}`}
             </span>
           </div>
         )}
@@ -334,19 +334,19 @@ export const TerminalPanel = forwardRef<TerminalPanelHandle, Props>(
             />
             {active.exit !== undefined && (
               <div className="term-exited" data-testid="term-exited">
-                انتهت الصدفة{active.exit != null ? ` برمز الخروج ${active.exit}` : ""}. اضغط Enter لتشغيلها من جديد، أو أغلق التبويب.
+                The shell ended{active.exit != null ? ` with exit code ${active.exit}` : ""}. Press Enter to start it again, or close the tab.
               </div>
             )}
             {screen && screen.scrollback > 0 && (
               <button
                 className="term-to-bottom" data-testid="term-to-bottom"
                 onClick={() => active.id != null && void invoke("term_scroll", { id: active.id, delta: 0, bottom: true })}
-              >↓ آخر المخرجات ({screen.scrollback} سطر أعلى)</button>
+              >↓ Latest output ({screen.scrollback} lines above)</button>
             )}
           </>
         ) : (
           <div className="term-empty">
-            {projectDir ? <button className="btn" onClick={() => addTab()}>＋ طرفية جديدة</button> : "افتح مجلد مشروع لتُفتح فيه الطرفية."}
+            {projectDir ? <button className="btn" onClick={() => addTab()}>＋ New terminal</button> : "Open a project folder to open a terminal in it."}
           </div>
         )}
       </div>

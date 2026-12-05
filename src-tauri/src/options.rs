@@ -48,9 +48,11 @@ pub struct CompilerOption {
 
 /// قسم نص المساعدة من عنوانه (سطر غير مُزاح ينتهي بنقطتين): البناء، أو ما يديره المحرر (الفحص والأدوات)، وإلا التشغيل.
 fn scope_of(heading: &str) -> Option<&'static str> {
-    if heading.contains("البناء") || heading.contains("build") {
+    // منذ 0.18 بالإنجليزية: «Build options (with build; ...)»، «Check options (with --check)»، «For tools ...»
+    let heading = heading.to_lowercase();
+    if heading.starts_with("build") {
         Some("build")
-    } else if heading.contains("الفحص") || heading.contains("للأدوات") {
+    } else if heading.starts_with("check") || heading.contains("tools") || heading.starts_with("exit codes") || heading.starts_with("usage") {
         None
     } else {
         Some("run")
@@ -215,7 +217,7 @@ pub fn split_args(text: &str) -> Result<Vec<String>, String> {
         }
     }
     if quote.is_some() {
-        return Err("الوسائط الإضافية: علامة تنصيص غير مغلقة".into());
+        return Err("Extra arguments: an unclosed quote".into());
     }
     if started {
         args.push(current);
@@ -230,7 +232,7 @@ pub fn extra_args(settings: &Settings) -> Result<Vec<String>, String> {
         let name = arg.split('=').next().unwrap_or("");
         if MANAGED.contains(&name) {
             return Err(format!(
-                "الوسيط الإضافي '{name}' يديره المحرر نفسه (الفحص والإصلاح لهما أزرارهما)؛ احذفه من الإعدادات"
+                "The extra argument '{name}' is managed by the editor itself (check and fix have their own buttons); remove it from the settings"
             ));
         }
     }
@@ -242,9 +244,9 @@ mod tests {
     use super::*;
 
     const USAGE: &str = "خطأ: يرجى تحديد الملف المصدر. مثال:
-  python -m my_compiler الرئيسي.م
+  python -m my_compiler الرئيسي.me
 
-خيارات اختيارية:
+Optional options:
   --debug      عرض التفاصيل الكاملة (Traceback) عند حدوث خطأ داخلي
   --wrap-overflow   التفاف ناتج + و - و * عند تجاوز حدود 64 بت
   --strict     معاملة كل تحذير كخطأ يمنع التنفيذ
@@ -252,7 +254,7 @@ mod tests {
   --check      فحص الملف
   --json       مع --check أو --list-keywords: خرج منظّم JSON بدل النص
 
-أو بلا ملف:
+Or with no file:
   python -m my_compiler --list-keywords [--json]
                عرض كلمات اللغة
 --not-indented ليس خياراً
@@ -290,7 +292,7 @@ mod tests {
         ]});
         let supported = options_from_json(&listing).unwrap();
         assert!(supported.iter().all(|o| !o.default_on), "لا خيار مفعّل افتراضياً");
-        assert!(effective_flags(&settings("dev", &[], ""), &supported).is_empty(), "التشغيل الافتراضي: meem برنامج.م");
+        assert!(effective_flags(&settings("dev", &[], ""), &supported).is_empty(), "التشغيل الافتراضي: meem برنامج.me");
         let fast = settings("dev", &[("--release", true), ("--debug-mem", true), ("--debug", true), ("--strict", true)], "");
         assert_eq!(effective_flags(&fast, &supported), ["--strict", "--release"]);
         assert!(!build_run_flags(&fast, &supported).contains(&"--release".to_string()), "--release للتشغيل المباشر وحده");
@@ -380,15 +382,15 @@ mod tests {
     #[test]
     fn build_options_are_a_separate_section_and_never_run_flags() {
         let usage = "meem — مجمّع
-الاستعمال:
-  meem build ملف.م [-o ناتج]     بناء ملف تنفيذي
+Usage:
+  meem build ملف.me [-o ناتج]     بناء ملف تنفيذي
 
-خيارات التشغيل:
+Run options:
   --strict          كل تحذير خطأ
   --debug-mem       كشف أخطاء الذاكرة
   --emit-ir[=ملف]   حفظ IR
 
-خيارات البناء (مع build، ومعها خيارات التشغيل عدا --emit-ir بلا مسار):
+Build options (with build; the run options also apply, except --emit-ir with no path):
   -o ناتج           اسم الملف الناتج
   --static          ربط ساكن
   --dynamic         ربط حركي
@@ -396,11 +398,11 @@ mod tests {
   --link-arg وسيط   وسيط إضافي للرابط؛ يتكرر
   --json            نتيجة البناء بصيغة JSON
 
-خيارات الفحص (مع --check):
+Check options (with --check):
   --json            خرج منظّم
   --quiet           لا يطبع شيئاً
 
-للأدوات (كلها تقبل --json):
+For tools (all of them accept --json):
   meem --list-keywords           كلمات اللغة
 ";
         let all = parse_options(usage);

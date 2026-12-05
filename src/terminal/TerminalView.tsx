@@ -87,13 +87,13 @@ function findMarks(text: string, decor: Decor): Mark[] {
   if (decor.onLink) {
     // «سطر N» بلا عمود يُقبل فقط في أسطر تقرير الذاكرة (مسافة بادئة ثم «سطر N:» أو «ملف.م، سطر N:»):
     // الطرفية لا تفرّق مخرجات البرنامج عن رسائل المجمّع، وبرنامج المستخدم قد يطبع «سطر 1»
-    const loose = /^\s+(?:\S+[،,] )?سطر \d+: /.test(text);
+    const loose = /^\s+(?:\S+, )?line \d+: /.test(text);
     for (const loc of findLocations(text, decor.extension, loose)) {
       marks.push({
         from: loc.index, to: loc.index + loc.length,
         node: (s, k) => (
           <span
-            key={k} className="tlink" role="link" title="انتقل إلى هذا الموضع في المحرر (Ctrl+نقرة)"
+            key={k} className="tlink" role="link" title="Go to this location in the editor (Ctrl+click)"
             data-file={loc.file ?? ""} data-line={loc.line} data-column={loc.column}
             onClick={(e) => { if (e.ctrlKey || e.metaKey) decor.onLink!(loc.file, loc.line, loc.column); }}
           >{s}</span>
@@ -349,7 +349,7 @@ function FlowRow({ line, cursor, cw, height, block, cols, decor }: RowProps) {
           if (piece.kind === "box") return <span key={key} className="tflip" style={style}>{content}</span>;
           return style ? <span key={key} style={style}>{content}</span> : content;
         })}
-        {undecided && <span className="tcur2" data-x="" title="هنا يظهر الحرف التالي إن كان عربياً" />}
+        {undecided && <span className="tcur2" data-x="" title="The next character appears here if it is Arabic" />}
         {withTail && !inIsland && (
           <span data-x="" style={bare || (solid >= 0 && pieces[solid].sign && gapCells === 0) ? { marginRight: cw } : undefined}>{gap}{RLM}{CURSOR}{RLM}</span>
         )}
@@ -373,7 +373,10 @@ function FlowRow({ line, cursor, cw, height, block, cols, decor }: RowProps) {
   return <div className="trow trow-rtl" style={rowStyle}>{render(layout.pieces, tail, "p")}</div>;
 }
 
-const Row = memo((props: RowProps) => (props.grid ? <GridRow {...props} /> : <FlowRow {...props} />));
+// منذ 0.6.0 (الواجهة الإنجليزية) الشاشة العادية شبكة يسارية كالشاشة البديلة: كل مقطع لوني صندوق بعرض خلاياه، والمتصفح
+// يرتّب الحروف العربية داخل المقطع (ناتج برنامج يطبع نصاً عربياً). FlowRow (الوضع اليميني) باقٍ لمن يعيده.
+const Row = memo((props: RowProps) => <GridRow {...props} />);
+void FlowRow;
 
 export interface TerminalViewProps {
   id: number | null;

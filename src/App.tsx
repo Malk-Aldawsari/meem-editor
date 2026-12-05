@@ -27,7 +27,7 @@ import { TERMINAL_HEIGHT, clampTerminalHeight } from "./terminal/layout";
 import { SHORTCUTS } from "./shortcuts";
 import "./styles/editor.css";
 
-const IDLE: RunStatus = { kind: "idle", label: "جاهز" };
+const IDLE: RunStatus = { kind: "idle", label: "Ready" };
 
 /** مدة التوقف عن الكتابة قبل الفحص التلقائي (ms). */
 const CHECK_DELAY_MS = 1000;
@@ -170,7 +170,7 @@ export default function App() {
       setTables(buildTables(await invoke<LanguageInfo>("language_info")));
     } catch (err) {
       setTables(EMPTY_TABLES);
-      fail(`تعذّر جلب وصف اللغة من المجمّع، فالتلوين والإكمال محدودان: ${err}`);
+      fail(`Could not get the language description from the compiler, so highlighting and completion are limited: ${err}`);
     }
   }, []);
 
@@ -246,7 +246,7 @@ export default function App() {
     const targets = await invoke<Target[]>("open_targets", { paths }).catch((err) => { fail(err); return [] as Target[]; });
     for (const t of targets) {
       if (!t.is_dir && !t.path.endsWith(extensionRef.current)) {
-        setNotice(`ليس ملف ميم (${extensionRef.current}): ${t.path}`);
+        setNotice(`Not a Meem file (${extensionRef.current}): ${t.path}`);
         continue;
       }
       if (t.name && !t.is_dir) {
@@ -254,7 +254,7 @@ export default function App() {
         continue;
       }
       if (Object.values(docsRef.current).some(isDirty)) {
-        setNotice(`«${t.path}» خارج المشروع المفتوح، وفي المحرر تعديلات غير محفوظة: احفظها ثم افتحه مرة أخرى.`);
+        setNotice(`"${t.path}" is outside the open project, and the editor has unsaved changes: save them, then open it again.`);
         continue;
       }
       await openProjectDir(t.is_dir ? t.path : t.parent);
@@ -484,7 +484,7 @@ export default function App() {
     const doc = docsRef.current[name];
     try {
       // الفحص الذاتي للمجمّع ما زال يجري (بدء المحرر): الأمر ينتظره في الخلفية، والواجهة تبقى تتفاعل
-      if (envRef.current?.checking) setStatus({ kind: "idle", label: "⏳ ينتظر فحص المجمّع…" });
+      if (envRef.current?.checking) setStatus({ kind: "idle", label: "⏳ Waiting for the compiler check…" });
       const { command, program, dir, args } = await invoke<{ command: string; program: string; dir: string; args: string[] }>("run_command", { name });
       const words = [name, ...args].map(shellQuote);
       // الإدخال الجاهز (ملف اسم.in بجوار الملف): يُوجَّه إلى البرنامج كما في الطرفية
@@ -497,7 +497,7 @@ export default function App() {
       }
       // التشغيل يقرأ الملفات المستوردة من القرص: ما لم يُحفظ منها لا يراه البرنامج
       const unsaved = unsavedExcept(name).map((d) => d.name);
-      if (unsaved.length) setInfo(`⚠ ملفات مفتوحة فيها تعديلات غير محفوظة لا يراها التشغيل: ${unsaved.join("، ")}`);
+      if (unsaved.length) setInfo(`⚠ Open files with unsaved changes that the run does not see: ${unsaved.join(", ")}`);
       setMainFile(name);
       if (termHiddenRef.current) toggleTerminal();           // الطرفية هي وسيلة التشغيل الوحيدة: تُظهَر
       // «meem» القصير حيث مجلد المجمّع الحالي في مسار الطرفية (كل طرفية يفتحها المحرر)، ومساره الكامل في
@@ -508,11 +508,11 @@ export default function App() {
         const current = await invoke<boolean>("term_has_compiler", { id, dir }).catch(() => false);
         sent = [current ? command : shellQuote(program), ...words].join(" ");
         return sent;
-      }, "تشغيل");
+      }, "Run");
       watchRun(terminal, name, sent);
     } catch (err) {
       fail(err);
-      setStatus({ kind: "failed", label: "❌ تعذّر بدء التشغيل" });
+      setStatus({ kind: "failed", label: "❌ Could not start the run" });
     }
   };
 
@@ -520,7 +520,7 @@ export default function App() {
   const watchRun = (terminal: number, label: string, runCommand?: string) => {
     const started = Date.now();
     run.current.terminal = terminal;
-    setStatus({ kind: "running", label: `⏳ يعمل: ${label}` });
+    setStatus({ kind: "running", label: `⏳ Running: ${label}` });
     window.clearInterval(run.current.timer);
     let quiet = 0;
     run.current.timer = window.setInterval(async () => {
@@ -529,7 +529,7 @@ export default function App() {
       if (quiet >= 2 && run.current.terminal === terminal) {
         window.clearInterval(run.current.timer);
         run.current.terminal = null;
-        setStatus({ kind: "finished", label: `■ انتهى التشغيل: ${label} · ${((Date.now() - started) / 1000).toFixed(1)} ث` });
+        setStatus({ kind: "finished", label: `■ Run finished: ${label} · ${((Date.now() - started) / 1000).toFixed(1)} s` });
         // أخطاء التشغيل (لا يبلّغها الفحص): من مخرجات هذا التشغيل في الطرفية إلى قائمة المشاكل
         if (runCommand) {
           invoke<string[]>("term_tail", { id: terminal, lines: 400 }).then((lines) => {
@@ -557,9 +557,9 @@ export default function App() {
         if (saved !== "saved") return setModal({ type: saved, name, then: "nothing" });
       }
       const unsaved = unsavedExcept(target).map((d) => d.name);
-      if (unsaved.length) setInfo(`⚠ ملفات مفتوحة فيها تعديلات غير محفوظة لا يراها البناء: ${unsaved.join("، ")}`);
+      if (unsaved.length) setInfo(`⚠ Open files with unsaved changes that the build does not see: ${unsaved.join(", ")}`);
       setBuilt(null);
-      setStatus({ kind: "idle", label: `🔨 يبني: ${target}…` });
+      setStatus({ kind: "idle", label: `🔨 Building: ${target}…` });
       const result = await invoke<BuildResult>("build_program", { name: target, output: output.trim() || null, flags });
       const projectDir = settingsRef.current?.project_dir ?? "";
       const items = buildProblems(target, result.diagnostics ?? [], projectDir);
@@ -571,13 +571,13 @@ export default function App() {
       }
       if (result.build) {
         setBuilt({ source: target, info: result.build });
-        setStatus({ kind: "finished", label: `✔ بُني: ${relativeOutput(result.build.output, projectDir)}` });
+        setStatus({ kind: "finished", label: `✔ Built: ${relativeOutput(result.build.output, projectDir)}` });
       } else {
-        setStatus({ kind: "failed", label: `❌ فشل البناء: ${result.summary?.errors ?? items.length} خطأ` });
+        setStatus({ kind: "failed", label: `❌ Build failed: ${result.summary?.errors ?? items.length} error(s)` });
       }
     } catch (err) {
       fail(err);
-      setStatus({ kind: "failed", label: "❌ تعذّر البناء" });
+      setStatus({ kind: "failed", label: "❌ Could not build" });
     }
   };
 
@@ -587,7 +587,7 @@ export default function App() {
     try {
       const projectDir = settingsRef.current?.project_dir ?? "";
       if (termHiddenRef.current) toggleTerminal();
-      const terminal = await terminalRef.current!.runCommand(runLine(built.info.output, projectDir), "تشغيل");
+      const terminal = await terminalRef.current!.runCommand(runLine(built.info.output, projectDir), "Run");
       watchRun(terminal, relativeOutput(built.info.output, projectDir));
     } catch (err) {
       fail(err);
@@ -618,7 +618,7 @@ export default function App() {
 
   const handleSave = () => {
     if (docsRef.current[activeRef.current ?? ""]?.readOnly) {
-      setNotice("هذا الملف من المكتبة القياسية، للقراءة فقط: لا يُحفظ.");
+      setNotice("This file is from the standard library and is read-only: it cannot be saved.");
       return;
     }
     if (activeRef.current) void saveThen(activeRef.current, "nothing");
@@ -654,16 +654,16 @@ export default function App() {
       const report = result.report.trim();
       let outcome: string;
       if (result.fixed === null) {
-        outcome = "لم يتغير شيء في المحرر.";
+        outcome = "Nothing changed in the editor.";
       } else if (activeRef.current !== name || editorRef.current?.view()?.state.doc.toString() !== content) {
-        outcome = "تغيّر النص أثناء الإصلاح فلم يُطبَّق؛ أعد المحاولة.";
+        outcome = "The text changed during the fix, so it was not applied; try again.";
       } else if (editorRef.current!.applyFix(result.fixed)) {
-        outcome = "طُبّق الإصلاح على المحرر: Ctrl+Z يتراجع عنه، والملف على القرص لم يتغير حتى تحفظ.";
+        outcome = "The fix was applied in the editor: Ctrl+Z undoes it, and the file on disk is unchanged until you save.";
       } else {
-        outcome = "الناتج يطابق ما في المحرر.";
+        outcome = "The result matches what is in the editor.";
       }
       // التقرير (ما أُصلح وما تُرك، أو الأخطاء التي منعت الإصلاح) يُعرض في لوحة المخرجات
-      setInfo(`🛠 إصلاح الصيغة القديمة — ${name}\n${report ? report + "\n" : ""}${outcome}`);
+      setInfo(`🛠 Fix old syntax — ${name}\n${report ? report + "\n" : ""}${outcome}`);
     } catch (err) {
       fail(err);
     } finally {
@@ -681,7 +681,7 @@ export default function App() {
     if (!doc) return;
     try {
       if (doc.stamp === null) {
-        fail("احفظ الملف أولاً قبل حفظ ملف الإدخال");
+        fail("Save the file before saving its input file");
         return;
       }
       await invoke("save_input", { name: doc.name, content: doc.input });
@@ -879,7 +879,7 @@ export default function App() {
           if (part || mentions) items = mergeProblems(items, whole);
           else if (contextOf.current.get(checkName) === main) contextOf.current.delete(checkName);
         } catch (err) {
-          console.warn(`تعذّر فحص الملف الرئيسي ${main}:`, err);      // حُذف أو تعذّرت قراءته: يكفي فحص الملف نفسه
+          console.warn(`Could not check the main file ${main}:`, err);      // حُذف أو تعذّرت قراءته: يكفي فحص الملف نفسه
         }
         if (seq !== checkSeq.current) return;
         // الملفات الأخرى التي ذُكرت في فحص هذا الملف: حين تُفتح يُفحص هذا البرنامج معها
@@ -891,7 +891,7 @@ export default function App() {
         setProblems({ name: checkName, items });
       } catch (err) {
         if (seq === checkSeq.current) setProblems(null);
-        console.warn("تعذّر الفحص:", err);
+        console.warn("Could not check:", err);
       }
     }, CHECK_DELAY_MS);
     return () => window.clearTimeout(timer);
@@ -907,7 +907,7 @@ export default function App() {
       return;
     }
     if (!inProject) {
-      setNotice(`التعريف في ${where} خارج مجلد المشروع فلا يُفتح في المحرر.`);
+      setNotice(`The definition is in ${where}, outside the project folder, so it is not opened in the editor.`);
       return;
     }
     const name = inProject;
@@ -976,7 +976,7 @@ export default function App() {
     const known = new Set(filesRef.current.map((f) => f.name));
     const candidates = [main ? resolvePath(dirOf(main), file) : null, resolvePath("", file)];
     const name = candidates.find((c) => c !== null && known.has(c)) ?? candidates.find((c) => c !== null);
-    if (!name) return setNotice(`الملف ${file} خارج مجلد المشروع فلا يُفتح في المحرر.`);
+    if (!name) return setNotice(`The file ${file} is outside the project folder, so it is not opened in the editor.`);
     openAt(name, line, column);
   };
 
@@ -1119,9 +1119,9 @@ export default function App() {
   const tabItems = useMemo(
     () => tabs.tabs.filter((name) => docs[name]).map((name) => ({
       name, dirty: isDirty(docs[name]), preview: tabs.preview === name, missing: Boolean(docs[name].missing),
-      readOnly: Boolean(docs[name].readOnly),
+      readOnly: Boolean(docs[name].readOnly), source: name.endsWith(extension),
     })),
-    [tabs, docs],
+    [tabs, docs, extension],
   );
   const explorerInitial = useMemo(
     () => ({ expanded: projectState.expanded ?? [], showHidden: Boolean(projectState.show_hidden) }),
@@ -1205,8 +1205,8 @@ export default function App() {
 
           {env?.error && (
             <Notice key={env.error} text={env.error} kind="notice-setup" testId="meem-problem" startOpen>
-              <button className="btn btn-quiet" onClick={() => setModal({ type: "settings" })}>⚙ الإعدادات</button>
-              <button className="btn btn-quiet" onClick={() => void invoke("recheck_compiler")} title="أعد فحص المجمّع">↻ أعد المحاولة</button>
+              <button className="btn btn-quiet" onClick={() => setModal({ type: "settings" })}>⚙ Settings</button>
+              <button className="btn btn-quiet" onClick={() => void invoke("recheck_compiler")} title="Check the compiler again">↻ Retry</button>
             </Notice>
           )}
 
@@ -1215,11 +1215,11 @@ export default function App() {
           {built && (
             <Notice
               key={built.info.output} kind="notice-built" testId="built" onClose={() => setBuilt(null)}
-              text={`✔ بُني الملف التنفيذي: ${relativeOutput(built.info.output, settings?.project_dir ?? "")} — ${describeBuild(built.info)}`}
+              text={`✔ Executable built: ${relativeOutput(built.info.output, settings?.project_dir ?? "")} — ${describeBuild(built.info)}`}
             >
               {!built.info.object && (
-                <button className="btn btn-run" onClick={() => void runBuilt()} disabled={isRunning} data-testid="run-built" title="يكتب مسار الناتج في الطرفية ويشغّله">
-                  ▶ تشغيل الناتج
+                <button className="btn btn-run" onClick={() => void runBuilt()} disabled={isRunning} data-testid="run-built" title="Types the output path in the terminal and runs it">
+                  ▶ Run output
                 </button>
               )}
             </Notice>
@@ -1237,9 +1237,9 @@ export default function App() {
             {activeDoc ? (
               <>
               {activeDoc.readOnly && (
-                <div className="readonly-bar" data-testid="readonly-bar" dir="rtl">
-                  <span className="readonly-badge" data-testid="readonly-badge">للقراءة فقط</span>
-                  <span>من المكتبة القياسية: <bdi>{activeDoc.readOnly.path}</bdi></span>
+                <div className="readonly-bar" data-testid="readonly-bar">
+                  <span className="readonly-badge" data-testid="readonly-badge">Read-only</span>
+                  <span>From the standard library: <bdi>{activeDoc.readOnly.path}</bdi></span>
                 </div>
               )}
               <CodeEditor
@@ -1262,8 +1262,8 @@ export default function App() {
               <div className="no-file-selected">
                 <p>
                   {hasProject
-                    ? "اختر ملفاً من شجرة الملفات أو أنشئ ملفاً جديداً"
-                    : "افتح مجلد المشروع أولاً (📂 فتح مجلد)"}
+                    ? "Choose a file from the file tree or create a new one"
+                    : "Open a project folder first (📂 Open folder)"}
                 </p>
               </div>
             )}
@@ -1285,7 +1285,7 @@ export default function App() {
           {hasProject && !termHidden && !termMaximized && (
             <div
               className={`term-splitter ${dragging ? "dragging" : ""}`} role="separator" aria-orientation="horizontal"
-              title="اسحب لتغيير ارتفاع الطرفية" data-testid="term-splitter" onMouseDown={startDrag}
+              title="Drag to change the terminal height" data-testid="term-splitter" onMouseDown={startDrag}
             />
           )}
           <TerminalPanel
@@ -1300,7 +1300,7 @@ export default function App() {
             maximized={termMaximized}
             onToggleMaximize={() => setTermMaximized((m) => !m)}
             onHide={toggleTerminal}
-            side={settings?.terminal_side === "ltr" ? "ltr" : "rtl"}
+            side="ltr"
           />
 
         </div>
@@ -1318,12 +1318,12 @@ export default function App() {
 
       {modal?.type === "close-tab" && (
         <Modal
-          title="تعديلات غير محفوظة"
+          title="Unsaved changes"
           testId="close-tab-modal"
           onCancel={cancelModal}
           actions={[
             {
-              label: "حفظ ثم إغلاق", kind: "primary", testId: "close-tab-save",
+              label: "Save and close", kind: "primary", testId: "close-tab-save",
               onClick: () => {
                 saveDoc(modal.name, false).then((result) => {
                   if (result === "saved") { setModal(null); closeDocs([modal.name]); }
@@ -1331,114 +1331,114 @@ export default function App() {
                 }).catch((err) => { setModal(null); fail(err); });
               },
             },
-            { label: "إغلاق دون حفظ", kind: "danger", testId: "close-tab-discard", onClick: () => { setModal(null); closeDocs([modal.name]); } },
-            { label: "إلغاء", testId: "close-tab-cancel", onClick: cancelModal },
+            { label: "Close without saving", kind: "danger", testId: "close-tab-discard", onClick: () => { setModal(null); closeDocs([modal.name]); } },
+            { label: "Cancel", testId: "close-tab-cancel", onClick: cancelModal },
           ]}
         >
-          <p>في «<bdi>{modal.name}</bdi>» تعديلات لم تُحفظ.</p>
+          <p>"<bdi>{modal.name}</bdi>" has unsaved changes.</p>
         </Modal>
       )}
 
       {modal?.type === "conflict" && (
         <Modal
-          title="الملف تغيّر على القرص"
+          title="The file changed on disk"
           testId="conflict-modal"
           onCancel={cancelModal}
           actions={[
             {
-              label: "إعادة تحميل من القرص", kind: "primary", testId: "conflict-reload",
+              label: "Reload from disk", kind: "primary", testId: "conflict-reload",
               onClick: () => {
                 reloadDoc(modal.name).then(cancelModal).catch((err) => { setModal(null); fail(err); });
               },
             },
             {
-              label: "استبدال بما في المحرر", kind: "danger", testId: "conflict-overwrite",
+              label: "Overwrite with the editor's content", kind: "danger", testId: "conflict-overwrite",
               onClick: () => void saveThen(modal.name, modal.then, true),
             },
-            { label: "إلغاء", testId: "conflict-cancel", onClick: cancelModal },
+            { label: "Cancel", testId: "conflict-cancel", onClick: cancelModal },
           ]}
         >
           <p>
-            الملف «{modal.name}» عُدّل من خارج المحرر منذ آخر تحميل أو حفظ. لم يُكتب شيء على القرص
-            {modal.then === "run" ? " ولم يبدأ التشغيل" : ""}.
+            The file "{modal.name}" was changed outside the editor since it was last loaded or saved. Nothing was written to disk
+            {modal.then === "run" ? " and the run did not start" : ""}.
           </p>
-          <p>«إعادة تحميل» تأخذ نسخة القرص وتتجاهل ما في المحرر؛ «استبدال» يكتب ما في المحرر فوق نسخة القرص.</p>
+          <p>"Reload" takes the disk copy and discards the editor's content; "Overwrite" writes the editor's content over the disk copy.</p>
         </Modal>
       )}
 
       {modal?.type === "exists" && (
         <Modal
-          title="يوجد ملف بهذا الاسم"
+          title="A file with this name exists"
           testId="exists-modal"
           onCancel={cancelModal}
           actions={[
             {
-              label: "استبدال الملف الموجود", kind: "danger", testId: "exists-overwrite",
+              label: "Replace the existing file", kind: "danger", testId: "exists-overwrite",
               onClick: () => void saveThen(modal.name, modal.then, true),
             },
-            { label: "إلغاء", testId: "exists-cancel", onClick: cancelModal },
+            { label: "Cancel", testId: "exists-cancel", onClick: cancelModal },
           ]}
         >
-          <p>في مجلد المشروع ملف باسم «{modal.name}». لم يُكتب شيء. هل تريد استبداله بمحتوى المحرر؟</p>
+          <p>The project folder has a file named "{modal.name}". Nothing was written. Replace it with the editor's content?</p>
         </Modal>
       )}
 
       {modal?.type === "crashed" && (
         <Modal
-          title="أُغلق المحرر على نحو غير متوقع"
+          title="The editor closed unexpectedly"
           testId="crashed-modal"
           onCancel={cancelModal}
           actions={[
-            { label: "فتح مجلد السجل", kind: "primary", testId: "crashed-open-log", onClick: () => void invoke("open_log_dir").catch(fail) },
-            { label: "نسخ المسار", testId: "crashed-copy-path", onClick: () => void writeText(modal.logDir).catch(fail) },
-            { label: "إغلاق", testId: "crashed-close", onClick: cancelModal },
+            { label: "Open log folder", kind: "primary", testId: "crashed-open-log", onClick: () => void invoke("open_log_dir").catch(fail) },
+            { label: "Copy path", testId: "crashed-copy-path", onClick: () => void writeText(modal.logDir).catch(fail) },
+            { label: "Close", testId: "crashed-close", onClick: cancelModal },
           ]}
         >
           <p>
-            لم ينتهِ التشغيل السابق{modal.since ? <> (بدأ <bdi dir="ltr" data-testid="crashed-since">{modal.since.replace("T", " ").replace("Z", " UTC")}</bdi>)</> : null}
-            {" "}إغلاقاً سليماً: عطل، أو أُوقف المحرر، أو انقطع الجهاز.
+            The previous session{modal.since ? <> (started <bdi data-testid="crashed-since">{modal.since.replace("T", " ").replace("Z", " UTC")}</bdi>)</> : null}
+            {" "}did not end cleanly: it crashed, was killed, or the machine lost power.
           </p>
-          <p>كُتب ما عُرف عنه في سجل المحرر على هذا الجهاز وحده (لا يُرسل شيء). مجلد السجل:</p>
+          <p>What is known about it was written to the editor's log on this machine only (nothing is sent). Log folder:</p>
           <p><code dir="ltr" data-testid="crashed-log-dir">{modal.logDir}</code></p>
         </Modal>
       )}
 
       {!modal && recovery.length > 0 && (
         <Modal
-          title="استعادة العمل غير المحفوظ؟"
+          title="Recover unsaved work?"
           testId="recovery-modal"
           onCancel={() => ignoreCopy(recovery[0])}
           actions={[
-            { label: "استعادة", kind: "primary", testId: "recovery-restore", onClick: () => void restoreCopy(recovery[0]) },
-            { label: "تجاهل", kind: "danger", testId: "recovery-ignore", onClick: () => ignoreCopy(recovery[0]) },
+            { label: "Recover", kind: "primary", testId: "recovery-restore", onClick: () => void restoreCopy(recovery[0]) },
+            { label: "Discard", kind: "danger", testId: "recovery-ignore", onClick: () => ignoreCopy(recovery[0]) },
           ]}
         >
           <p>
-            في «<bdi data-testid="recovery-name">{recovery[0].name}</bdi>» تعديلات لم تُحفظ قبل أن ينتهي التشغيل السابق،
-            نُسخت <bdi dir="ltr">{recovery[0].saved_at_text.replace("T", " ").replace("Z", " UTC")}</bdi>
+            "<bdi data-testid="recovery-name">{recovery[0].name}</bdi>" had unsaved changes when the previous session ended,
+            copied at <bdi>{recovery[0].saved_at_text.replace("T", " ").replace("Z", " UTC")}</bdi>
             {" "}({formatBytes(recovery[0].bytes)}).
           </p>
-          {!recovery[0].exists && <p>الملف لم يعد في المشروع؛ الاستعادة تفتحه بالمحتوى المنسوخ، والحفظ يعيد إنشاءه.</p>}
-          {recovery[0].has_input && <p data-testid="recovery-has-input">ومعه «إدخال جاهز» (ملف .in) معدّل لم يُحفظ، يُستعاد كذلك.</p>}
-          <p>الاستعادة تفتح الملف بهذه التعديلات دون حفظها. التجاهل يحذف النسخة.{recovery.length > 1 ? ` (ملفات أخرى بعده: ${recovery.length - 1})` : ""}</p>
+          {!recovery[0].exists && <p>The file is no longer in the project; recovering opens it with the copied content, and saving creates it again.</p>}
+          {recovery[0].has_input && <p data-testid="recovery-has-input">Its unsaved preset input (.in file) is recovered too.</p>}
+          <p>Recover opens the file with these changes without saving them. Discard deletes the copy.{recovery.length > 1 ? ` (more files after it: ${recovery.length - 1})` : ""}</p>
         </Modal>
       )}
 
       {modal?.type === "close" && (
         <Modal
-          title="تعديلات غير محفوظة"
+          title="Unsaved changes"
           testId="close-modal"
           onCancel={cancelModal}
           actions={[
-            { label: "حفظ الكل ثم إغلاق", kind: "primary", testId: "close-save", onClick: () => void saveAllThenClose() },
+            { label: "Save all and close", kind: "primary", testId: "close-save", onClick: () => void saveAllThenClose() },
             {
-              label: "إغلاق دون حفظ", kind: "danger", testId: "close-discard",
+              label: "Close without saving", kind: "danger", testId: "close-discard",
               onClick: () => invoke("confirm_close").catch(fail),
             },
-            { label: "إلغاء", testId: "close-cancel", onClick: cancelModal },
+            { label: "Cancel", testId: "close-cancel", onClick: cancelModal },
           ]}
         >
-          <p>توجد ملفات فيها تعديلات لم تُحفظ:</p>
+          <p>These files have unsaved changes:</p>
           <ul>
             {Object.values(docs).filter(isDirty).map((d) => <li key={d.name}>{d.name}</li>)}
           </ul>
@@ -1447,34 +1447,34 @@ export default function App() {
 
       {modal?.type === "switch-project" && (
         <Modal
-          title="تعديلات غير محفوظة"
+          title="Unsaved changes"
           onCancel={cancelModal}
           actions={[
             {
-              label: "متابعة دون حفظ", kind: "danger",
+              label: "Continue without saving", kind: "danger",
               onClick: () => { setModal(null); void pickFolder(); },
             },
-            { label: "إلغاء", onClick: cancelModal },
+            { label: "Cancel", onClick: cancelModal },
           ]}
         >
-          <p>فتح مجلد آخر سيغلق الملفات المفتوحة، وفيها تعديلات لم تُحفظ. احفظها أولاً (Ctrl+S) إن أردت.</p>
+          <p>Opening another folder closes the open files, which have unsaved changes. Save them first (Ctrl+S) if you want to keep them.</p>
         </Modal>
       )}
 
       {modal?.type === "preset" && activeDoc && (
         <Modal
-          title={`الإدخال الجاهز — ${activeDoc.name}`}
+          title={`Preset input — ${activeDoc.name}`}
           testId="preset-modal"
           onCancel={cancelModal}
           actions={[
             {
-              label: "حفظ كملف .in", kind: "primary", testId: "preset-save",
+              label: "Save as .in file", kind: "primary", testId: "preset-save",
               disabled: activeDoc.input === activeDoc.savedInput, onClick: () => void savePreset().then(cancelModal),
             },
-            { label: "إغلاق", onClick: cancelModal },
+            { label: "Close", onClick: cancelModal },
           ]}
         >
-          <p>إن لم يكن فارغاً يُوجَّه إلى البرنامج عند التشغيل (‎&lt; الملف.in‎)، سطر لكل استدعاء اقرأ().</p>
+          <p>When not empty, it is fed to the program when it runs (&lt; file.in), one line per read_line() call.</p>
           <textarea
             className="preset-text" dir="auto" value={activeDoc.input} data-testid="preset-text"
             onChange={(e) => updateDoc(activeDoc.name, { input: e.target.value })}
@@ -1485,21 +1485,21 @@ export default function App() {
       {modal?.type === "about" && <AboutModal onClose={cancelModal} />}
 
       {modal?.type === "shortcuts" && (
-        <Modal title="اختصارات لوحة المفاتيح" testId="shortcuts-modal" onCancel={cancelModal} actions={[{ label: "إغلاق", testId: "shortcuts-close", onClick: cancelModal }]}>
+        <Modal title="Keyboard shortcuts" testId="shortcuts-modal" onCancel={cancelModal} actions={[{ label: "Close", testId: "shortcuts-close", onClick: cancelModal }]}>
           <table className="shortcuts-table">
             <tbody>
               {SHORTCUTS.map(({ group, items }) => [
                 <tr key={group}><th colSpan={2} className="shortcuts-group">{group}</th></tr>,
                 ...items.map((s) => (
                   <tr key={`${group}-${s.what}`} data-testid="shortcut">
-                    <td>{s.keys.map((k, i) => <span key={k}>{i > 0 && " أو "}<kbd dir="ltr">{k}</kbd></span>)}</td>
+                    <td>{s.keys.map((k, i) => <span key={k}>{i > 0 && " or "}<kbd dir="ltr">{k}</kbd></span>)}</td>
                     <td>{s.what}</td>
                   </tr>
                 )),
               ])}
             </tbody>
           </table>
-          <p className="field-hint">لوحة البحث (Ctrl+F) فيها الاستبدال أيضاً، وخيارات مطابقة الحالة والتعبير النمطي والكلمة الكاملة.</p>
+          <p className="field-hint">The search panel (Ctrl+F) also replaces, and has match case, regular expression and whole word options.</p>
         </Modal>
       )}
 
@@ -1566,12 +1566,12 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
 
   return (
     <Modal
-      title="الإعدادات"
+      title="Settings"
       testId="settings-modal"
       onCancel={onCancel}
       actions={[
         {
-          label: "حفظ", kind: "primary", testId: "settings-save", 
+          label: "Save", kind: "primary", testId: "settings-save", 
           onClick: () => onSave({
             ...settings, meem_path: meemPath.trim() || null,
             run_profile: profile, run_flags: flags, extra_args: extraArgs.trim(),
@@ -1579,29 +1579,29 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
             terminal_font_size: Math.min(40, Math.max(0, Math.round(Number(terminalSize)) || 0)),
           }),
         },
-        { label: "إلغاء", onClick: onCancel },
+        { label: "Cancel", onClick: onCancel },
       ]}
     >
-      <label className="field-label">مجلد المشروع:</label>
+      <label className="field-label">Project folder:</label>
       <div className="field-row">
         <span className="field-static" dir="ltr">{settings.project_dir ?? "—"}</span>
-        <button className="btn btn-quiet" onClick={onPickFolder}>📂 تغيير</button>
+        <button className="btn btn-quiet" onClick={onPickFolder}>📂 Change</button>
       </div>
 
-      <label className="field-label" htmlFor="set-profile">وضع التشغيل:</label>
+      <label className="field-label" htmlFor="set-profile">Run mode:</label>
       <select
         id="set-profile" className="field-input" value={profile}
         onChange={(e) => setProfile(e.target.value)} data-testid="settings-profile"
       >
-        <option value="dev">تطوير (مع خيارات الكشف إن دعمها المجمّع)</option>
-        <option value="final">نهائي (بلا خيارات التطوير)</option>
+        <option value="dev">Development (with the checking options the compiler supports)</option>
+        <option value="final">Final (without development options)</option>
       </select>
 
-      <label className="field-label">خيارات المجمّع عند التشغيل:</label>
+      <label className="field-label">Compiler options when running:</label>
       <div className="option-list" data-testid="settings-options">
-        {options === null && <p className="field-hint">يُسأل المجمّع عن خياراته…</p>}
+        {options === null && <p className="field-hint">Asking the compiler for its options…</p>}
         {options?.length === 0 && (
-          <p className="field-hint">{optionsError ?? "المجمّع في هذا المشروع لا يعلن عن خيارات تشغيل."}</p>
+          <p className="field-hint">{optionsError ?? "The compiler for this project declares no run options."}</p>
         )}
         {options?.map((o) => (
           <label key={o.flag} className="option-item" title={o.description}>
@@ -1613,17 +1613,17 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
             <code dir="ltr">{o.flag}</code>
             <span className="option-text">
               {o.description}
-              {o.dev_only && (profile === "final" ? " — لا يُمرَّر في الوضع النهائي" : o.default_on ? " — خيار تطوير، مفعّل افتراضياً" : " — خيار تطوير")}
-              {excludedByRelease(o) && " — لا يُمرَّر مع --release (لا يجتمعان)"}
+              {o.dev_only && (profile === "final" ? " — not passed in final mode" : o.default_on ? " — development option, on by default" : " — development option")}
+              {excludedByRelease(o) && " — not passed with --release (they do not combine)"}
             </span>
           </label>
         ))}
       </div>
-      <p className="field-hint">القائمة من المجمّع نفسه (‎--list-options‎)؛ خيار جديد فيه يظهر هنا تلقائياً.</p>
+      <p className="field-hint">The list comes from the compiler itself (--list-options); a new option appears here automatically.</p>
 
       {cpuNative !== null && (
         <>
-          <label className="field-label">عند البناء (🔨):</label>
+          <label className="field-label">When building (🔨):</label>
           <div className="option-list" data-testid="settings-build-options">
             <label className="option-item" title={cpuNative}>
               <input
@@ -1632,25 +1632,25 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
               />
               <code dir="ltr">{CPU_NATIVE_FLAG}</code>
               <span className="option-text">
-                {cpuNative} — تنبيه: الملف الناتج قد لا يعمل على جهاز غير هذا (معالج أقدم أو من نوع آخر)؛ لا تفعّله لملف توزّعه.
+                {cpuNative} — note: the output may not run on another machine (an older or different processor); do not enable it for a file you distribute.
               </span>
             </label>
           </div>
         </>
       )}
 
-      <label className="field-label" htmlFor="set-extra">وسائط إضافية (تُلحق بأمر التشغيل كما هي):</label>
+      <label className="field-label" htmlFor="set-extra">Extra arguments (appended to the run command as they are):</label>
       <input
         id="set-extra" className="field-input" dir="ltr" value={extraArgs}
-        onChange={(e) => setExtraArgs(e.target.value)} placeholder="--اسم-الخيار ..." data-testid="settings-extra"
+        onChange={(e) => setExtraArgs(e.target.value)} placeholder="--option-name ..." data-testid="settings-extra"
       />
 
-      <label className="field-label" htmlFor="set-shell">صدفة الطرفية (فارغ = ‎$SHELL‎؛ تُطبَّق على الطرفيات الجديدة):</label>
+      <label className="field-label" htmlFor="set-shell">Terminal shell (empty = $SHELL; applies to new terminals):</label>
       <input
         id="set-shell" className="field-input" dir="ltr" value={shell} placeholder="/bin/bash"
         onChange={(e) => setShell(e.target.value)} data-testid="settings-shell"
       />
-      <label className="field-label" htmlFor="set-term-font">خط الطرفية (سلسلة خطوط؛ فارغ = الافتراضية) وحجمه:</label>
+      <label className="field-label" htmlFor="set-term-font">Terminal font (a font list; empty = the default) and size:</label>
       <div className="field-row">
         <input
           id="set-term-font" className="field-input" dir="ltr" value={terminalFont} placeholder={DEFAULT_TERMINAL_FONT}
@@ -1661,33 +1661,33 @@ function SettingsModal({ settings, env, onPickFolder, onSave, onCancel }: Settin
           placeholder={String(DEFAULT_TERMINAL_FONT_SIZE)} onChange={(e) => setTerminalSize(e.target.value)} data-testid="settings-term-size"
         />
       </div>
-      <p className="field-hint">الطرفية تحتاج خطاً ثابت العرض فيه حروف عربية بعرض الخلية نفسه، مثل DejaVu Sans Mono.</p>
+      <p className="field-hint">The terminal needs a monospace font, such as DejaVu Sans Mono.</p>
       <p className="field-hint" data-testid="settings-ui-font">
-        خط الواجهة والمحرر: Cairo، مضمَّن في المحرر (لا يُنزَّل من الشبكة)، برخصة SIL Open Font License 1.1؛ نصها في «حول».
+        Interface and editor font: Cairo, bundled with the editor (never downloaded), under the SIL Open Font License 1.1; its text is in About.
       </p>
 
-      <label className="field-label" htmlFor="set-meem">مجمّع مخصص، للتطوير (مسار منفِّذ meem؛ فارغ = المجمّع المضمَّن في المحرر):</label>
+      <label className="field-label" htmlFor="set-meem">Custom compiler, for development (path to a meem executable; empty = the bundled compiler):</label>
       <input
         id="set-meem" className="field-input" dir="ltr" value={meemPath} data-testid="settings-meem"
-        onChange={(e) => setMeemPath(e.target.value)} placeholder="فارغ: المجمّع المضمَّن"
+        onChange={(e) => setMeemPath(e.target.value)} placeholder="Empty: the bundled compiler"
       />
       <p className="field-hint">
         {env?.checking
-          ? "يُفحص المجمّع الآن…"
+          ? "Checking the compiler…"
           : env?.ok
-            ? `المستعمل الآن: ${env.source === "custom" ? "المجمّع المخصص" : "المجمّع المضمَّن"}، meem ${env.version} (عقد الأدوات ${env.contract}) — ${env.meem}`
-            : "المجمّع الحالي لا يعمل؛ الرسالة في أعلى النافذة تشرح السبب."}
+            ? `In use: ${env.source === "custom" ? "the custom compiler" : "the bundled compiler"}, meem ${env.version} (tools contract ${env.contract}) — ${env.meem}`
+            : "The current compiler does not work; the message at the top of the window explains why."}
       </p>
     </Modal>
   );
 }
 
-const ORIGIN_LABEL: Record<string, string> = { env: " (نسخة تطوير: من MEEM_BUNDLE)", pinned: " (نسخة تطوير: من ‎../.bundles‎)", resources: "" };
+const ORIGIN_LABEL: Record<string, string> = { env: " (development copy: from MEEM_BUNDLE)", pinned: " (development copy: from ../.bundles)", resources: "" };
 
 interface Component { name: string; version: string; license: string; kind: "npm" | "rust" | "font"; url: string; texts: string[] }
 interface ThirdParty { generated: string; components: Component[]; texts: Record<string, string> }
 /** المكوّنات التي تُبرز أولاً في القائمة. */
-const MAIN_COMPONENTS = ["Cairo (خط)", "tauri", "wry", "tao", "react", "react-dom", "@codemirror/view", "@codemirror/state", "@codemirror/language", "@tauri-apps/api", "alacritty_terminal", "portable-pty", "notify", "trash"];
+const MAIN_COMPONENTS = ["Cairo (font)", "tauri", "wry", "tao", "react", "react-dom", "@codemirror/view", "@codemirror/state", "@codemirror/language", "@tauri-apps/api", "alacritty_terminal", "portable-pty", "notify", "trash"];
 
 /** رخص مكوّنات المحرر نفسه (Tauri، React، CodeMirror، وحزم Rust و npm التي تدخل التطبيق): تُحمَّل عند الطلب. */
 function EditorLicenses() {
@@ -1701,7 +1701,7 @@ function EditorLicenses() {
     fetch("/third-party-licenses.json")
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((d: ThirdParty) => alive && setData(d))
-      .catch((err) => alive && setError(`تعذّر تحميل رخص مكوّنات المحرر (تُولَّد بـ npm run licenses): ${err}`));
+      .catch((err) => alive && setError(`Could not load the licenses of the editor's components (generated by npm run licenses): ${err}`));
     return () => { alive = false; };
   }, []);
 
@@ -1716,17 +1716,17 @@ function EditorLicenses() {
 
   return (
     <>
-      <h4 className="about-heading">رخص مكوّنات المحرر</h4>
+      <h4 className="about-heading">Licenses of the editor's components</h4>
       {error && <p className="field-error">{error}</p>}
       {data && (
         <>
           <p className="field-hint" data-testid="about-components-count">
-            {data.components.filter((c) => c.kind === "rust").length} حزمة Rust و {data.components.filter((c) => c.kind === "npm").length} حزمة npm تدخل التطبيق
-            (Tauri، React، CodeMirror وغيرها)، وخط Cairo مضمَّناً في المحرر (رخصة OFL 1.1؛ لا يُطلب من الشبكة). انقر
-            مكوّناً لنص رخصته كما في حزمته.
+            {data.components.filter((c) => c.kind === "rust").length} Rust crates and {data.components.filter((c) => c.kind === "npm").length} npm packages go into the application
+            (Tauri, React, CodeMirror and others), and the Cairo font bundled with the editor (OFL 1.1; never fetched from the network). Click
+            a component for its license text as shipped in its package.
           </p>
           <input
-            className="field-input" dir="ltr" value={filter} placeholder="ابحث باسم مكوّن أو رخصة…" spellCheck={false}
+            className="field-input" dir="ltr" value={filter} placeholder="Search by component or license…" spellCheck={false}
             onChange={(e) => setFilter(e.target.value)} data-testid="about-components-filter"
           />
           <div className="about-components" data-testid="about-components">
@@ -1745,7 +1745,7 @@ function EditorLicenses() {
               {`${picked.name} ${picked.version} — ${picked.license}${picked.url ? `\n${picked.url}` : ""}\n\n`}
               {picked.texts.length
                 ? picked.texts.map((key) => data.texts[key]).join("\n\n────────────────────\n\n")
-                : "(حزمة هذا المكوّن لا تحوي ملف رخصة؛ رخصته المعلنة أعلاه.)"}
+                : "(This component's package has no license file; its declared license is above.)"}
             </pre>
           )}
         </>
@@ -1770,30 +1770,30 @@ function AboutModal({ onClose }: { onClose: () => void }) {
   const bundle = about?.bundle ?? null;
   const field = (key: string) => (bundle && bundle[key] !== undefined ? String(bundle[key]) : "");
   return (
-    <Modal title="حول محرر ميم" testId="about-modal" onCancel={onClose} actions={[{ label: "إغلاق", testId: "about-close", onClick: onClose }]}>
+    <Modal title="About Meem Editor" testId="about-modal" onCancel={onClose} actions={[{ label: "Close", testId: "about-close", onClick: onClose }]}>
       {error && <p className="field-error">{error}</p>}
       {about && compiler && (
         <div className="about">
           <table className="about-table">
             <tbody>
-              <tr><th>المحرر</th><td dir="ltr" data-testid="about-editor">{about.editor_version}</td></tr>
+              <tr><th>Editor</th><td dir="ltr" data-testid="about-editor">{about.editor_version}</td></tr>
               <tr>
-                <th>المجمّع المستعمل الآن</th>
+                <th>Compiler in use</th>
                 <td data-testid="about-compiler">
-                  {compiler.checking ? "يُفحص الآن…" : (
+                  {compiler.checking ? "Checking…" : (
                     <>
-                      <span dir="ltr">meem {compiler.build || compiler.version || "؟"}</span> — {compiler.source === "custom" ? "مجمّع مخصص من الإعدادات" : `المضمَّن في المحرر${ORIGIN_LABEL[compiler.origin] ?? ""}`}
-                      {compiler.ok ? " · سليم" : " · لا يعمل"}
+                      <span dir="ltr">meem {compiler.build || compiler.version || "?"}</span> — {compiler.source === "custom" ? "custom compiler from the settings" : `bundled with the editor${ORIGIN_LABEL[compiler.origin] ?? ""}`}
+                      {compiler.ok ? " · working" : " · not working"}
                     </>
                   )}
                 </td>
               </tr>
-              <tr><th>مساره</th><td dir="ltr" className="about-path">{compiler.meem || "—"}</td></tr>
-              <tr><th>الحزمة التي بُني عليها المحرر</th><td dir="ltr">meem {compiler.pinned_version} · contract {compiler.supported_contract}</td></tr>
-              {compiler.self_test && <tr><th>الفحص الذاتي</th><td>{compiler.self_test}</td></tr>}
+              <tr><th>Path</th><td dir="ltr" className="about-path">{compiler.meem || "—"}</td></tr>
+              <tr><th>Bundle the editor was built with</th><td dir="ltr">meem {compiler.pinned_version} · contract {compiler.supported_contract}</td></tr>
+              {compiler.self_test && <tr><th>Self-check</th><td>{compiler.self_test}</td></tr>}
               {bundle && (
                 <tr>
-                  <th>معلومات الحزمة</th>
+                  <th>Bundle information</th>
                   <td dir="ltr" data-testid="about-bundle">
                     {field("platform")} · Python {field("python")} · llvmlite {field("llvmlite")} · commit {field("commit").slice(0, 8)}
                     {field("dirty") === "true" ? " (dirty)" : ""} · {field("built")}
@@ -1802,15 +1802,15 @@ function AboutModal({ onClose }: { onClose: () => void }) {
               )}
             </tbody>
           </table>
-          <h4 className="about-heading">رخصة ميم</h4>
+          <h4 className="about-heading">Meem License</h4>
           {about.license
-            ? <pre className="about-notice about-meem-license" dir="rtl" data-testid="about-meem-license">{about.license}</pre>
-            : <p className="field-hint">نص الرخصة غير موجود في الحزمة المضمَّنة (LICENSE).</p>}
-          <p className="field-hint">ونسختها الإنجليزية الإرشادية LICENSE.en بجوارها، وفي ‎/usr/share/doc/meem-editor/‎ بعد التثبيت.</p>
-          <h4 className="about-heading">رخص المكوّنات المضمَّنة مع المجمّع</h4>
+            ? <pre className="about-notice about-meem-license" data-testid="about-meem-license">{about.license}</pre>
+            : <p className="field-hint">The license text is missing from the bundled compiler (LICENSE).</p>}
+          <p className="field-hint">The license files are LICENSE and LICENSE.en, also in /usr/share/doc/meem-editor/ after installing.</p>
+          <h4 className="about-heading">Licenses of the components bundled with the compiler</h4>
           {about.notice
             ? <pre className="about-notice" dir="auto" data-testid="about-notice">{about.notice}</pre>
-            : <p className="field-hint">هذا المجمّع لا يسلّم ملف NOTICE (مجمّع مخصص ليس حزمة مضمَّنة).</p>}
+            : <p className="field-hint">This compiler ships no NOTICE file (a custom compiler, not a bundle).</p>}
           {about.licenses.length > 0 && (
             <div className="about-licenses" data-testid="about-licenses">
               {about.licenses.map((name) => (
@@ -1869,14 +1869,14 @@ function BuildModal({ target, extension, onBuild, onCancel }: {
   };
   return (
     <Modal
-      title={`بناء ملف تنفيذي — ${target}`} testId="build-modal" onCancel={onCancel}
+      title={`Build an executable — ${target}`} testId="build-modal" onCancel={onCancel}
       actions={[
-        { label: "🔨 بناء", kind: "primary", testId: "build-confirm", disabled: Boolean(problem), onClick: build },
-        { label: "إلغاء", onClick: onCancel },
+        { label: "🔨 Build", kind: "primary", testId: "build-confirm", disabled: Boolean(problem), onClick: build },
+        { label: "Cancel", onClick: onCancel },
       ]}
     >
-      <p className="field-hint">ملف مستقل يعمل بلا ميم ولا بايثون. يُحفظ الملف أولاً، وتظهر أخطاء البناء في قائمة المشاكل.</p>
-      <label className="field-label" htmlFor="build-output">اسم الملف الناتج (مسار نسبي في المشروع):</label>
+      <p className="field-hint">A standalone file that runs without Meem or Python. The file is saved first, and build errors appear in the problems list.</p>
+      <label className="field-label" htmlFor="build-output">Output file name (a path relative to the project):</label>
       <input
         id="build-output" className="field-input" dir="auto" autoFocus value={output} spellCheck={false} data-testid="build-output"
         onChange={(e) => setOutput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") build(); }}
@@ -1885,10 +1885,10 @@ function BuildModal({ target, extension, onBuild, onCancel }: {
       {optimizeHint !== null && (
         <label className="option-item" title={optimizeHint} data-testid="build-optimize-row">
           <input type="checkbox" checked={optimize} data-testid="build-optimize" onChange={(e) => setOptimize(e.target.checked)} />
-          <strong>محسّن</strong>
+          <strong>Optimized</strong>
           {optimizeDefault ? (
             <span className="option-text">
-              البناء محسَّن افتراضياً (O2). أزل التحديد لبناء بلا تحسين (<code dir="ltr">{OPTIMIZE_OFF_FLAG}</code>): {optimizeHint}
+              The build is optimized by default (O2). Clear it to build without optimization (<code>{OPTIMIZE_OFF_FLAG}</code>): {optimizeHint}
             </span>
           ) : (
             <>
@@ -1900,12 +1900,12 @@ function BuildModal({ target, extension, onBuild, onCancel }: {
       )}
       {nativeCpu && (
         <p className="field-hint" data-testid="build-native-cpu">
-          يُبنى بتعليمات معالج هذا الجهاز (<code dir="ltr">{CPU_NATIVE_FLAG}</code> من الإعدادات): قد لا يعمل الناتج على جهاز آخر.
+          Built for this machine's processor (<code>{CPU_NATIVE_FLAG}</code> from the settings): the output may not run on another machine.
         </p>
       )}
       {options.length > 0 && (
         <>
-          <label className="field-label">خيارات البناء:</label>
+          <label className="field-label">Build options:</label>
           <div className="option-list" data-testid="build-options">
             {options.map((o) => (
               <label key={o.flag} className="option-item" title={o.description}>
@@ -1926,7 +1926,7 @@ function BuildModal({ target, extension, onBuild, onCancel }: {
 
 /** حجم بالبايت بوحدة مقروءة (بايت، ك.ب، م.ب). */
 function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} بايت`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} ك.ب`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} م.ب`;
+  if (bytes < 1024) return `${bytes} bytes`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }

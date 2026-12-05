@@ -53,7 +53,7 @@ pub struct ProjectState {
 #[tauri::command]
 pub fn set_project_state(app: AppHandle, state: State<AppState>, project: ProjectState) -> Result<Settings, String> {
     let mut settings = state.settings.lock().unwrap().clone();
-    let dir = settings.project_dir.clone().ok_or("لم يُفتح مجلد مشروع بعد")?;
+    let dir = settings.project_dir.clone().ok_or("No project folder is open yet")?;
     let mut clean = project;
     clean.main_file = clean.main_file.filter(|f| crate::files::validate_name(f).is_ok());
     clean.expanded.retain(|d| !d.is_empty() && crate::tree::check_relative(d).is_ok());
@@ -85,12 +85,12 @@ pub fn load(app: &AppHandle) -> Settings {
 }
 
 fn persist(app: &AppHandle, settings: &Settings) -> Result<(), String> {
-    let path = settings_path(app).ok_or("تعذّر تحديد مجلد الإعدادات")?;
+    let path = settings_path(app).ok_or("Could not find the settings folder")?;
     if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| format!("تعذّر إنشاء مجلد الإعدادات: {e}"))?;
+        fs::create_dir_all(dir).map_err(|e| format!("Could not create the settings folder: {e}"))?;
     }
     let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    fs::write(&path, text).map_err(|e| format!("تعذّر حفظ الإعدادات: {e}"))
+    fs::write(&path, text).map_err(|e| format!("Could not save the settings: {e}"))
 }
 
 #[tauri::command]
@@ -106,9 +106,8 @@ pub fn set_settings(app: AppHandle, state: State<AppState>, settings: Settings) 
     clean.terminal_font = clean.terminal_font.filter(|s| !s.trim().is_empty());
     clean.extra_args = clean.extra_args.trim().to_string();
     crate::options::extra_args(&clean)?;      // وسائط حرة غير صالحة تُرفض عند الحفظ لا عند التشغيل
-    if clean.terminal_side != "ltr" {
-        clean.terminal_side = "rtl".into();
-    }
+    // الواجهة يسارية منذ 0.6.0: لوحة الطرفية من اليسار دائماً
+    clean.terminal_side = "ltr".into();
     if clean.run_profile != "final" {
         clean.run_profile = "dev".into();
     }
@@ -128,11 +127,11 @@ pub fn set_settings(app: AppHandle, state: State<AppState>, settings: Settings) 
 /// يفتح مربع اختيار مجلد النظام. (أمر غير متزامن كي لا يُحجز الخيط الرئيسي.)
 #[tauri::command]
 pub async fn pick_project_dir(app: AppHandle) -> Result<Option<String>, String> {
-    let picked = app.dialog().file().set_title("اختر مجلد المشروع").blocking_pick_folder();
+    let picked = app.dialog().file().set_title("Choose the project folder").blocking_pick_folder();
     match picked {
         None => Ok(None),
         Some(p) => {
-            let path = p.into_path().map_err(|e| format!("مسار غير صالح: {e}"))?;
+            let path = p.into_path().map_err(|e| format!("Not a valid path: {e}"))?;
             Ok(Some(path.to_string_lossy().to_string()))
         }
     }
@@ -142,7 +141,7 @@ pub async fn pick_project_dir(app: AppHandle) -> Result<Option<String>, String> 
 #[tauri::command]
 pub fn open_project(app: AppHandle, state: State<AppState>, dir: String) -> Result<Settings, String> {
     if !Path::new(&dir).is_dir() {
-        return Err(format!("المجلد غير موجود: {dir}"));
+        return Err(format!("The folder does not exist: {dir}"));
     }
     let mut settings = state.settings.lock().unwrap().clone();
     settings.project_dir = Some(dir);
@@ -153,12 +152,12 @@ pub fn open_project(app: AppHandle, state: State<AppState>, dir: String) -> Resu
 
 impl Settings {
     pub fn project_path(&self) -> Result<PathBuf, String> {
-        let dir = self.project_dir.as_deref().ok_or("لم يُفتح مجلد مشروع بعد")?;
+        let dir = self.project_dir.as_deref().ok_or("No project folder is open yet")?;
         let path = PathBuf::from(dir);
         if path.is_dir() {
             Ok(path)
         } else {
-            Err(format!("مجلد المشروع غير موجود: {dir}"))
+            Err(format!("The project folder does not exist: {dir}"))
         }
     }
 }

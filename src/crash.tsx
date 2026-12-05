@@ -17,11 +17,11 @@ export function logFrontendError(message: string, source?: string, stack?: strin
 export function installErrorHandlers() {
   window.addEventListener("error", (e) => {
     const where = e.filename ? `${e.filename.replace(/^.*\//, "")}:${e.lineno}:${e.colno}` : undefined;
-    logFrontendError(String(e.message || e.error || "خطأ"), where, e.error instanceof Error ? e.error.stack : undefined);
+    logFrontendError(String(e.message || e.error || "error"), where, e.error instanceof Error ? e.error.stack : undefined);
   });
   window.addEventListener("unhandledrejection", (e) => {
     const reason = e.reason;
-    logFrontendError(`وعد مرفوض بلا معالجة: ${reason instanceof Error ? reason.message : String(reason)}`, undefined,
+    logFrontendError(`unhandled promise rejection: ${reason instanceof Error ? reason.message : String(reason)}`, undefined,
       reason instanceof Error ? reason.stack : undefined);
   });
 }
@@ -35,17 +35,17 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   }
 
   componentDidCatch(error: unknown, info: React.ErrorInfo) {
-    logFrontendError(`خطأ في رسم الواجهة: ${error instanceof Error ? error.message : String(error)}`, undefined,
+    logFrontendError(`interface rendering error: ${error instanceof Error ? error.message : String(error)}`, undefined,
       `${error instanceof Error ? error.stack ?? "" : ""}\n${info.componentStack ?? ""}`);
   }
 
   render() {
     if (this.state.failed === null) return this.props.children;
     return (
-      <div className="crash-screen" dir="rtl" data-testid="crash-screen">
-        <h2>حدث خطأ في واجهة المحرر</h2>
-        <p>كُتب الخطأ في سجل المحرر. أعد تحميل الواجهة؛ الملفات المحفوظة على القرص لم تتأثر.</p>
-        <button className="btn btn-primary" onClick={() => window.location.reload()}>إعادة تحميل الواجهة</button>
+      <div className="crash-screen" data-testid="crash-screen">
+        <h2>An error occurred in the editor interface</h2>
+        <p>The error was written to the editor's log. Reload the interface; the files saved on disk are not affected.</p>
+        <button className="btn btn-primary" onClick={() => window.location.reload()}>Reload the interface</button>
       </div>
     );
   }

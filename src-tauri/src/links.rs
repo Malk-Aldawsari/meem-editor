@@ -8,13 +8,13 @@ pub const ALLOWED_HOST: &str = "meemlang.org";
 
 /// الرابط إن كان https إلى meemlang.org بلا اسم مستخدم ولا منفذ آخر؛ وإلا سبب الرفض.
 pub fn allowed(url: &str) -> Result<Url, String> {
-    let parsed = Url::parse(url).map_err(|_| format!("رابط غير صالح: {url}"))?;
+    let parsed = Url::parse(url).map_err(|_| format!("Not a valid link: {url}"))?;
     let ok = parsed.scheme() == "https"
         && parsed.host_str() == Some(ALLOWED_HOST)
         && parsed.username().is_empty()
         && parsed.password().is_none()
         && parsed.port().is_none();
-    if ok { Ok(parsed) } else { Err(format!("لا يفتح المحرر إلا روابط https://{ALLOWED_HOST}: {url}")) }
+    if ok { Ok(parsed) } else { Err(format!("The editor opens only https://{ALLOWED_HOST} links: {url}")) }
 }
 
 /// يفتح صفحة من موقع اللغة في المتصفح الافتراضي.

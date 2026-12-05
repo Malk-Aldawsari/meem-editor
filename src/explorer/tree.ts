@@ -66,19 +66,19 @@ export function flatten(
 
 /** يطابق قواعد الخلفية (tree.rs: check_entry_name)، ويمنع التعارض مع اسم موجود في المجلد نفسه. */
 export function validateName(name: string, siblings: string[], current?: string): string | null {
-  if (name.trim() === "") return "اكتب اسماً";
-  if (name === "." || name === "..") return "الاسم '.' و '..' محجوزان";
-  if (name !== name.trim()) return "الاسم لا يبدأ ولا ينتهي بفراغ";
-  if (name.startsWith("-")) return "الاسم لا يبدأ بـ '-' (كي لا يُفهم خياراً في سطر الأوامر)";
-  if (name.endsWith(".")) return "الاسم لا ينتهي بنقطة";
+  if (name.trim() === "") return "Type a name";
+  if (name === "." || name === "..") return "The names '.' and '..' are reserved";
+  if (name !== name.trim()) return "A name cannot start or end with a space";
+  if (name.startsWith("-")) return "A name cannot start with '-' (it would read as a command-line option)";
+  if (name.endsWith(".")) return "A name cannot end with a dot";
   const bad = /[/\\:*?"<>|]/.exec(name);
-  if (bad) return `الرمز '${bad[0]}' غير مسموح في الأسماء`;
+  if (bad) return `The character '${bad[0]}' is not allowed in names`;
   // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f-\u009f]/.test(name)) return "في الاسم رمز تحكم غير مسموح";
-  if (new TextEncoder().encode(name).length > 255) return "الاسم أطول من المسموح (255 بايت)";
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(name)) return "The name has a control character, which is not allowed";
+  if (new TextEncoder().encode(name).length > 255) return "The name is too long (the limit is 255 bytes)";
   const same = (a: string, b: string) => a.normalize("NFC") === b.normalize("NFC");
   if (!(current !== undefined && same(name, current)) && siblings.some((s) => same(s, name))) {
-    return `يوجد عنصر باسم «${name}» في هذا المجلد`;
+    return `This folder already has an item named "${name}"`;
   }
   return null;
 }
@@ -86,11 +86,11 @@ export function validateName(name: string, siblings: string[], current?: string)
 /** لماذا لا تُنقل paths إلى المجلد target (أو null إن جاز النقل). */
 export function moveProblem(paths: string[], target: string): string | null {
   const moving = topLevel(paths);
-  if (moving.length === 0) return "لا شيء يُنقل";
+  if (moving.length === 0) return "Nothing to move";
   for (const path of moving) {
-    if (target === path || target.startsWith(`${path}/`)) return "لا يُنقل مجلد إلى داخل نفسه";
+    if (target === path || target.startsWith(`${path}/`)) return "A folder cannot be moved into itself";
   }
-  if (moving.every((p) => parentOf(p) === target)) return "العناصر في هذا المجلد أصلاً";
+  if (moving.every((p) => parentOf(p) === target)) return "The items are already in this folder";
   return null;
 }
 

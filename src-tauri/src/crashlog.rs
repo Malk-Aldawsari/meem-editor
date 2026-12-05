@@ -104,10 +104,10 @@ pub fn describe_panic(info: &std::panic::PanicHookInfo) -> String {
         .downcast_ref::<&str>()
         .map(|s| s.to_string())
         .or_else(|| info.payload().downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "(بلا رسالة)".into());
+        .unwrap_or_else(|| "(no message)".into());
     let place = info.location().map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column())).unwrap_or_default();
-    let thread = std::thread::current().name().unwrap_or("بلا اسم").to_string();
-    format!("panic في الخيط «{thread}» عند {place}: {payload}")
+    let thread = std::thread::current().name().unwrap_or("unnamed").to_string();
+    format!("panic in thread \"{thread}\" at {place}: {payload}")
 }
 
 /// ما وُجد عند البدء: هل انتهى التشغيل السابق على نحو غير متوقع؟
@@ -126,7 +126,7 @@ pub fn begin(dir: &Path) -> StartState {
     let _ = fs::create_dir_all(dir);
     let _ = fs::write(&marker, format!("{} {}\n", now(), std::process::id()));
     if let Some(text) = &previous {
-        append(dir, "خطأ", "البدء", &format!("التشغيل السابق (بدأ {}) انتهى على نحو غير متوقع", text.trim()));
+        append(dir, "error", "start", &format!("the previous session (started {}) ended unexpectedly", text.trim()));
     }
     StartState {
         unexpected: previous.is_some(),
@@ -143,7 +143,7 @@ pub fn end(dir: &Path) {
 /// الإغلاق السليم للمحرر (RunEvent::Exit).
 pub fn finish() {
     if let Some(dir) = LOG_DIR.get() {
-        append(dir, "معلومة", "الإغلاق", "إغلاق سليم");
+        append(dir, "info", "close", "clean close");
         end(dir);
     }
 }
@@ -153,10 +153,10 @@ pub fn install(app: &AppHandle) -> StartState {
     let Some(dir) = log_dir_for(app) else { return StartState::default() };
     let _ = LOG_DIR.set(dir.clone());
     let state = begin(&dir);
-    append(&dir, "معلومة", "البدء", &format!("محرر ميم {} (pid {})", env!("CARGO_PKG_VERSION"), std::process::id()));
+    append(&dir, "info", "start", &format!("Meem Editor {} (pid {})", env!("CARGO_PKG_VERSION"), std::process::id()));
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        log("عطل", "Rust", &describe_panic(info));
+        log("crash", "Rust", &describe_panic(info));
         previous(info);
     }));
     state
@@ -181,7 +181,7 @@ pub fn log_frontend_error(message: String, source: Option<String>, stack: Option
     if let Some(stack) = stack.filter(|s| !s.is_empty()) {
         text.push_str(&format!("\n{stack}"));
     }
-    log("عطل", "الواجهة", &text);
+    log("crash", "interface", &text);
 }
 
 /// آخر أسطر السجل (لاختبار ما كُتب، ولعرضه إن لزم).
@@ -197,7 +197,7 @@ pub fn crash_log_tail(lines: Option<usize>) -> Vec<String> {
 /// يفتح مجلد السجل في مدير ملفات النظام (بنقر المستخدم). MCE_OPEN_LOG (للاختبارات): يكتب المطلوب فيه بدل الفتح.
 #[tauri::command]
 pub fn open_log_dir() -> Result<String, String> {
-    let dir = LOG_DIR.get().ok_or("لا مجلد سجل")?.to_string_lossy().to_string();
+    let dir = LOG_DIR.get().ok_or("no log folder")?.to_string_lossy().to_string();
     crate::open_external(&dir, false)?;
     Ok(dir)
 }
@@ -206,16 +206,16 @@ pub fn open_log_dir() -> Result<String, String> {
 #[tauri::command]
 pub fn debug_crash(kind: String) -> Result<(), String> {
     if std::env::var("MEEM_ALLOW_TEST_CRASH").as_deref() != Ok("1") {
-        return Err("غير متاح".into());
+        return Err("not available".into());
     }
     match kind.as_str() {
-        "panic" => panic!("عطل مقصود للاختبار"),
+        "panic" => panic!("deliberate crash for testing"),
         "thread-panic" => {
-            let _ = std::thread::Builder::new().name("اختبار".into()).spawn(|| panic!("عطل مقصود في خيط")).map(|h| h.join());
+            let _ = std::thread::Builder::new().name("test".into()).spawn(|| panic!("deliberate crash in a thread")).map(|h| h.join());
             Ok(())
         }
         "abort" => std::process::abort(),
-        _ => Err(format!("نوع غير معروف: {kind}")),
+        _ => Err(format!("unknown kind: {kind}")),
     }
 }
 
@@ -244,7 +244,7 @@ mod tests {
         // لم يُستدعَ end: كأن العملية قُتلت
         let second = begin(&dir);
         assert!(second.unexpected && !second.previous_start.is_empty());
-        assert!(fs::read_to_string(dir.join(LOG_NAME)).unwrap().contains("انتهى على نحو غير متوقع"));
+        assert!(fs::read_to_string(dir.join(LOG_NAME)).unwrap().contains("ended unexpectedly"));
         end(&dir);
         assert!(!begin(&dir).unexpected, "بعد إغلاق سليم");
         end(&dir);
@@ -274,12 +274,12 @@ mod tests {
         let dir = temp("panic");
         let target = dir.clone();
         let previous = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| append(&target, "عطل", "Rust", &describe_panic(info))));
+        std::panic::set_hook(Box::new(move |info| append(&target, "crash", "Rust", &describe_panic(info))));
         let result = std::thread::Builder::new().name("عامل".into()).spawn(|| panic!("عطل مقصود")).unwrap().join();
         std::panic::set_hook(previous);
         assert!(result.is_err());
         let text = fs::read_to_string(dir.join(LOG_NAME)).unwrap();
-        assert!(text.contains("[عطل] [Rust] panic في الخيط «عامل» عند ") && text.contains("crashlog.rs") && text.contains("عطل مقصود"), "{text}");
+        assert!(text.contains("[crash] [Rust] panic in thread \"عامل\" at ") && text.contains("crashlog.rs") && text.contains("عطل مقصود"), "{text}");
         let _ = fs::remove_dir_all(dir);
     }
 }

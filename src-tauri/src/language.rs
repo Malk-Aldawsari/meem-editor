@@ -72,7 +72,7 @@ fn run_compiler_within(mut cmd: Command, input: Option<String>, limit: Duration)
     cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| format!("تعذّر تشغيل المجمّع: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| format!("Could not run the compiler: {e}"))?;
     let writer = input.map(|text| {
         let mut stdin = child.stdin.take().expect("stdin piped");
         thread::spawn(move || {
@@ -99,7 +99,7 @@ fn run_compiler_within(mut cmd: Command, input: Option<String>, limit: Duration)
     if let Some(w) = writer {
         let _ = w.join();
     }
-    output.map_err(|e| format!("تعذّر تشغيل المجمّع: {e}"))
+    output.map_err(|e| format!("Could not run the compiler: {e}"))
 }
 
 /// مجلد مؤقت يُحذف بكل ما فيه عند الخروج من النطاق (ولو بخطأ).
@@ -113,7 +113,7 @@ impl TempDir {
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::SeqCst)
         ));
-        std::fs::create_dir_all(&dir).map_err(|e| format!("تعذّر إنشاء مجلد مؤقت: {e}"))?;
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create a temporary folder: {e}"))?;
         Ok(TempDir(dir))
     }
 }
@@ -141,7 +141,7 @@ fn overlays(project: &Path, buffers: &[Buffer]) -> Result<Overlays, String> {
     for (i, buffer) in buffers.iter().enumerate() {
         validate_name(&buffer.name)?;
         let file = dir.0.join(format!("{i}{SOURCE_EXT}"));
-        std::fs::write(&file, buffer.content.as_bytes()).map_err(|e| format!("تعذّرت كتابة المحتوى المؤقت: {e}"))?;
+        std::fs::write(&file, buffer.content.as_bytes()).map_err(|e| format!("Could not write the temporary content: {e}"))?;
         args.push("--overlay".to_string());
         args.push(format!("{}={}", project.join(&buffer.name).display(), file.display()));
     }
@@ -153,9 +153,10 @@ fn overlays(project: &Path, buffers: &[Buffer]) -> Result<Overlays, String> {
 fn failure_line(text: &str) -> &str {
     let lines = || text.lines().map(str::trim).filter(|l| !l.is_empty());
     lines()
-        .find(|l| l.starts_with("خطأ") || l.starts_with("[خطأ"))
+        // منذ 0.18:  «error: an unknown option: --bogus»  و«[file error] ...»  و«[semantic error E0138] ...»
+        .find(|l| l.starts_with("error") || (l.starts_with('[') && l.split(']').next().is_some_and(|tag| tag.contains("error"))))
         .or_else(|| lines().last())
-        .unwrap_or("المجمّع لم يُرجع نتيجة")
+        .unwrap_or("the compiler returned no result")
 }
 
 /// JSON الأدوات يُقرأ من stdout وحده؛ إن لم يكن JSON فالرسالة من النص على stdout و stderr معاً.
@@ -171,9 +172,9 @@ fn parse_json(output: &std::process::Output, what: &str) -> Result<Value, String
 #[tauri::command]
 pub async fn language_info(state: State<'_, AppState>) -> Result<Value, String> {
     let output = run_compiler(compiler_command(&state.compiler.wait()?, &["--list-keywords", "--json"])?, None)?;
-    let info = parse_json(&output, "وصف اللغة من المجمّع ليس JSON صالحاً")?;
+    let info = parse_json(&output, "The language description from the compiler is not valid JSON")?;
     if info.get("keywords").is_none() || info.get("builtins").is_none() {
-        return Err("وصف اللغة من المجمّع ناقص".into());
+        return Err("The language description from the compiler is incomplete".into());
     }
     Ok(info)
 }
@@ -334,7 +335,7 @@ pub fn build_args(
             supported.iter().any(|o| o.scope == "build" && !o.takes_value && o.flag == *flag)
         };
         if !declared {
-            return Err(format!("خيار البناء '{flag}' لا يعلنه المجمّع الحالي"));
+            return Err(format!("The current compiler does not declare the build option '{flag}'"));
         }
         args.push(flag.clone());
     }
@@ -353,18 +354,18 @@ pub fn build_args(
 pub fn build_output(project: &Path, source: &str, output: &str) -> Result<PathBuf, String> {
     let output = output.trim();
     if output.is_empty() {
-        return Err("اكتب اسم الملف الناتج".into());
+        return Err("Type the output file name".into());
     }
     crate::tree::check_entry_name(output.rsplit('/').next().unwrap_or(output))?;
     if output == source || output.ends_with(SOURCE_EXT) {
-        return Err("اسم الناتج لا يكون ملفاً مصدرياً (.م): سيُكتب فوقه".into());
+        return Err("The output cannot be a source file (.me): it would be overwritten".into());
     }
     let path = crate::tree::resolve(project, output, false)?;
     if path.is_dir() {
-        return Err(format!("'{output}' مجلد موجود؛ اختر اسماً آخر للناتج"));
+        return Err(format!("'{output}' is an existing folder; choose another output name"));
     }
     if !path.parent().map(Path::is_dir).unwrap_or(false) {
-        return Err("مجلد الناتج غير موجود في المشروع".into());
+        return Err("The output folder does not exist in the project".into());
     }
     Ok(path)
 }
@@ -392,7 +393,7 @@ pub async fn build_program(
     cmd.current_dir(&project);
     let out = run_compiler_within(cmd, None, BUILD_TIMEOUT)?;
     // النتيجة والتشخيصات JSON على stdout (رمز الخروج 0 أو 2)؛ خطأ الاستعمال (رمز 1) نص على stderr
-    parse_json(&out, "تعذّر بناء الملف التنفيذي")
+    parse_json(&out, "Could not build the executable")
 }
 
 /// يفحص ملفاً دون تنفيذه ويرجع خرج `meem --check --json` كما هو (التشخيصات، ومعها imports و files).
@@ -425,11 +426,11 @@ pub async fn check_code(
     let mut with_flags = args.clone();
     with_flags.extend(flags.iter().map(String::as_str));
     let output = run_compiler(compiler_command(&meem, &with_flags)?, content.clone())?;
-    let parsed = parse_json(&output, "تعذّر الفحص");
+    let parsed = parse_json(&output, "Could not check");
     // مجمّع أقدم يرفض خياراً منها مع --check (خطأ استعمال، رمز 1، بلا JSON): فحص بلا الخيارات خير من لا فحص
     if parsed.is_err() && !flags.is_empty() && output.status.code() == Some(1) {
         let output = run_compiler(compiler_command(&meem, &args)?, content)?;
-        return parse_json(&output, "تعذّر الفحص");
+        return parse_json(&output, "Could not check");
     }
     parsed
 }
@@ -454,7 +455,7 @@ pub async fn module_info(
 ) -> Result<Value, String> {
     validate_name(&name)?;
     if spec.starts_with('-') || spec.chars().any(char::is_control) {
-        return Err("اسم وحدة غير صالح".into());
+        return Err("Not a valid module name".into());
     }
     let settings = state.settings.lock().unwrap().clone();
     let project = settings.project_path()?;
@@ -498,16 +499,16 @@ const MAX_STANDARD_BYTES: u64 = 8 * 1024 * 1024;
 #[tauri::command]
 pub async fn standard_module_source(state: State<'_, AppState>, module: String) -> Result<Value, String> {
     if module.is_empty() || module.starts_with(['-', '.']) || module.contains(['/', '\\']) || module.chars().any(char::is_control) {
-        return Err("اسم وحدة غير صالح".into());
+        return Err("Not a valid module name".into());
     }
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let empty = std::env::temp_dir().join(format!("mce-stdlib-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-    std::fs::create_dir_all(&empty).map_err(|e| format!("تعذّر إنشاء مجلد مؤقت: {e}"))?;
+    std::fs::create_dir_all(&empty).map_err(|e| format!("Could not create a temporary folder: {e}"))?;
     let result = (|| {
         let mut cmd = compiler_command(&state.compiler.wait()?, &["--list-module", module.as_str(), "--json"])?;
         cmd.current_dir(&empty);
         let output = run_compiler(cmd, None)?;
-        parse_json(&output, "تعذّر وصف الوحدة")
+        parse_json(&output, "Could not describe the module")
     })();
     let _ = std::fs::remove_dir_all(&empty);
     let info = result?;
@@ -518,18 +519,18 @@ pub async fn standard_module_source(state: State<'_, AppState>, module: String) 
 /// مسار ملف الوحدة ومحتواه من وصف المجمّع، إن كانت قياسية وملفها مصدر ميم يُقرأ نصاً.
 fn standard_source(info: &Value) -> Result<(String, String), String> {
     if info.get("standard").and_then(Value::as_bool) != Some(true) {
-        return Err("ليست وحدة من المكتبة القياسية".into());
+        return Err("Not a standard library module".into());
     }
-    let file = info.get("file").and_then(Value::as_str).ok_or("المجمّع لم يذكر ملف الوحدة")?;
+    let file = info.get("file").and_then(Value::as_str).ok_or("The compiler did not name the module's file")?;
     let path = Path::new(file);
     if !file.ends_with(SOURCE_EXT) || !path.is_absolute() || !path.is_file() {
-        return Err(format!("ملف الوحدة غير صالح: {file}"));
+        return Err(format!("Not a valid module file: {file}"));
     }
     if std::fs::metadata(path).map(|m| m.len() > MAX_STANDARD_BYTES).unwrap_or(true) {
-        return Err(format!("ملف الوحدة أكبر من أن يُعرض: {file}"));
+        return Err(format!("The module file is too large to show: {file}"));
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("تعذّر قراءة {file}: {e}"))?;
-    let content = String::from_utf8(bytes).map_err(|_| format!("{file} ليس بترميز UTF-8"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("Could not read {file}: {e}"))?;
+    let content = String::from_utf8(bytes).map_err(|_| format!("{file} is not UTF-8"))?;
     Ok((file.to_string(), content))
 }
 
@@ -540,7 +541,7 @@ pub async fn available_modules(state: State<'_, AppState>, name: String) -> Resu
     let settings = state.settings.lock().unwrap().clone();
     let path = settings.project_path()?.join(&name).to_string_lossy().to_string();
     let output = run_compiler(compiler_command(&state.compiler.wait()?, &["--list-modules", path.as_str(), "--json"])?, None)?;
-    parse_json(&output, "تعذّر سرد الوحدات")
+    parse_json(&output, "Could not list the modules")
 }
 
 #[derive(Serialize)]
@@ -603,9 +604,9 @@ pub async fn fix_code(
         validate_name(&buffer.name)?;
         let target = temp.0.join(&buffer.name);
         if let Some(dir) = target.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("تعذّر تجهيز نسخة الإصلاح: {e}"))?;
+            std::fs::create_dir_all(dir).map_err(|e| format!("Could not prepare the copy to fix: {e}"))?;
         }
-        std::fs::write(&target, buffer.content.as_bytes()).map_err(|e| format!("تعذّر تجهيز نسخة الإصلاح: {e}"))?;
+        std::fs::write(&target, buffer.content.as_bytes()).map_err(|e| format!("Could not prepare the copy to fix: {e}"))?;
     }
     let source = temp.0.join(&name);
     let dir = source.parent().map(Path::to_path_buf).unwrap_or_else(|| temp.0.clone());
@@ -629,7 +630,7 @@ pub async fn fix_code(
     let mut fixed = None;
     for path in listing(&dir) {
         if !before.contains(&path) && path.extension() == source.extension() {
-            fixed = Some(std::fs::read_to_string(&path).map_err(|e| format!("ناتج الإصلاح ليس نصاً صالحاً: {e}"))?);
+            fixed = Some(std::fs::read_to_string(&path).map_err(|e| format!("The fixed output is not valid text: {e}"))?);
         }
     }
     Ok(FixResult { fixed, report, code: output.status.code() })
@@ -648,16 +649,16 @@ mod tests {
             stderr: stderr.as_bytes().to_vec(),
         };
         // خطأ استعمال على stderr (0.5.2) أو على stdout (قبله): الرسالة سطر الخطأ، لا سطر «للمساعدة»
-        let usage = "خطأ: خيار غير معروف: --bogus\nللمساعدة:  meem --help\n";
+        let usage = "error: an unknown option: --bogus\nfor help:  meem --help\n";
         for out in [output("", usage), output(usage, "")] {
-            assert_eq!(parse_json(&out, "تعذّر الفحص").unwrap_err(), "تعذّر الفحص: خطأ: خيار غير معروف: --bogus");
+            assert_eq!(parse_json(&out, "Could not check").unwrap_err(), "Could not check: error: an unknown option: --bogus");
         }
         // ملف ليس UTF-8: سطر الخطأ لا سطر التلميح
-        let file = "\n[خطأ في الملف] سطر 1 - الملف س.م ليس بترميز UTF-8 (بايت غير صالح 0xff عند الموضع 10)\n  تلميح: احفظ الملف بترميز UTF-8\n";
-        assert!(parse_json(&output("", file), "تعذّر البناء").unwrap_err().starts_with("تعذّر البناء: [خطأ في الملف] سطر 1"));
+        let file = "\n[file error] line 1 - the file x.me is not UTF-8 (an invalid byte 0xff at position 10)\n  hint: save the file as UTF-8\n";
+        assert!(parse_json(&output("", file), "Could not build").unwrap_err().starts_with("Could not build: [file error] line 1"));
         // نص بلا سطر خطأ: آخر سطر؛ ولا شيء: رسالة ثابتة
         assert_eq!(parse_json(&output("أول\n", "أخير\n"), "س").unwrap_err(), "س: أخير");
-        assert_eq!(parse_json(&output("", ""), "س").unwrap_err(), "س: المجمّع لم يُرجع نتيجة");
+        assert_eq!(parse_json(&output("", ""), "س").unwrap_err(), "س: the compiler returned no result");
         // JSON على stdout يُقبل ولو طُبع تحذير على stderr
         assert_eq!(parse_json(&output("{\"ok\": true}", "تحذير\n"), "س").unwrap()["ok"], true);
     }
@@ -666,7 +667,7 @@ mod tests {
     fn only_a_standard_module_file_described_by_the_compiler_is_read() {
         let dir = std::env::temp_dir().join(format!("mce-stdlib-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("وحدة_تجربة.م");
+        let file = dir.join("وحدة_تجربة.me");
         std::fs::write(&file, "داله جذر(س كسر) كسر:\n    ارجع س\n").unwrap();
         let path = file.to_string_lossy().to_string();
         let info = |standard: bool, file: &str| serde_json::json!({ "module": "وحدة_تجربة", "file": file, "standard": standard });
@@ -678,11 +679,11 @@ mod tests {
         // ليس ملف ميم، أو مسار نسبي، أو غير موجود
         std::fs::write(dir.join("سر.txt"), "x").unwrap();
         assert!(standard_source(&info(true, &dir.join("سر.txt").to_string_lossy())).is_err());
-        assert!(standard_source(&info(true, "وحدة_تجربة.م")).is_err());
-        assert!(standard_source(&info(true, &dir.join("غائب.م").to_string_lossy())).is_err());
+        assert!(standard_source(&info(true, "وحدة_تجربة.me")).is_err());
+        assert!(standard_source(&info(true, &dir.join("غائب.me").to_string_lossy())).is_err());
         // ليس UTF-8
-        std::fs::write(dir.join("ثنائي.م"), [0xff, 0xfe, 0x00]).unwrap();
-        assert!(standard_source(&info(true, &dir.join("ثنائي.م").to_string_lossy())).unwrap_err().contains("UTF-8"));
+        std::fs::write(dir.join("ثنائي.me"), [0xff, 0xfe, 0x00]).unwrap();
+        assert!(standard_source(&info(true, &dir.join("ثنائي.me").to_string_lossy())).unwrap_err().contains("UTF-8"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -690,24 +691,24 @@ mod tests {
     fn unsaved_buffers_become_overlay_arguments_outside_the_project() {
         let project = std::env::temp_dir().join(format!("mce-project-{}", std::process::id()));
         let buffers = vec![
-            Buffer { name: "مكتبه.م".into(), content: "محتوى غير محفوظ".into() },
-            Buffer { name: "ادوات/قياس.م".into(), content: "آخر".into() },
+            Buffer { name: "مكتبه.me".into(), content: "محتوى غير محفوظ".into() },
+            Buffer { name: "ادوات/قياس.me".into(), content: "آخر".into() },
         ];
         let overlay = overlays(&project, &buffers).unwrap();
         assert_eq!(overlay.args.len(), 4);
         assert_eq!(overlay.args[0], "--overlay");
         let (target, file) = overlay.args[1].split_once('=').unwrap();
-        assert_eq!(Path::new(target), project.join("مكتبه.م"));
+        assert_eq!(Path::new(target), project.join("مكتبه.me"));
         assert_eq!(std::fs::read_to_string(file).unwrap(), "محتوى غير محفوظ");
         assert!(!Path::new(file).starts_with(&project), "الملف المؤقت خارج المشروع");
-        assert!(overlay.args[3].starts_with(&format!("{}=", project.join("ادوات/قياس.م").display())));
+        assert!(overlay.args[3].starts_with(&format!("{}=", project.join("ادوات/قياس.me").display())));
         // لا شيء كُتب في المشروع، والمؤقت يُحذف مع زوال القيمة
         assert!(!project.exists());
         let file = file.to_string();
         drop(overlay);
         assert!(!Path::new(&file).exists());
         assert!(overlays(&project, &[]).unwrap().args.is_empty());
-        assert!(overlays(&project, &[Buffer { name: "../خارج.م".into(), content: String::new() }]).is_err());
+        assert!(overlays(&project, &[Buffer { name: "../خارج.me".into(), content: String::new() }]).is_err());
     }
 
     /// مجمّع زائف: يجيب عن --list-keywords بالميزات المعطاة، وعن --list-options و--help بما يُعطى، ويسجّل ما طُلب منه.
@@ -718,7 +719,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("listing.json"), listing).unwrap();
-        let help = "خيارات التشغيل:\n  --strict   من المساعدة\n  --debug-mem   ذاكرة\nخيارات البناء:\n  -O   تحسين\n  --static   ساكن\n";
+        let help = "Run options:\n  --strict   من المساعدة\n  --debug-mem   ذاكرة\nBuild options:\n  -O   تحسين\n  --static   ساكن\n";
         std::fs::write(dir.join("help.txt"), help).unwrap();
         let body = format!(
             "#!/bin/sh\nhere=\"$(dirname \"$0\")\"\necho \"$1\" >> \"$here/calls.log\"\ncase \"$1\" in\n  --list-keywords) echo '{{\"features\": [{features}]}}' ;;\n  --list-options) cat \"$here/listing.json\" ;;\n  --help) cat \"$here/help.txt\" ;;\nesac\n"
@@ -790,19 +791,19 @@ mod tests {
 
     #[test]
     fn build_arguments_and_output_stay_inside_the_project() {
-        let options = options::parse_options("خيارات التشغيل:\n  --strict   خطأ\n  --debug-mem   ذاكرة\nخيارات البناء:\n  --static   ساكن\n  --target هدف   هدف\n");
+        let options = options::parse_options("Run options:\n  --strict   خطأ\n  --debug-mem   ذاكرة\nBuild options:\n  --static   ساكن\n  --target هدف   هدف\n");
         let supported = Discovered { options, features: vec!["build".into()], source: "help" };
         let mut settings = Settings::default();
         let args = |output: Option<&Path>, flags: &[&str], settings: &Settings| {
-            build_args("ادوات/س.م", output, &flags.iter().map(|f| f.to_string()).collect::<Vec<_>>(), settings, &supported)
+            build_args("ادوات/س.me", output, &flags.iter().map(|f| f.to_string()).collect::<Vec<_>>(), settings, &supported)
         };
-        assert_eq!(args(None, &[], &settings).unwrap(), ["build", "ادوات/س.م", "--json"]);
+        assert_eq!(args(None, &[], &settings).unwrap(), ["build", "ادوات/س.me", "--json"]);
         settings.run_flags.insert("--strict".into(), true);
         settings.run_flags.insert("--debug-mem".into(), true);
         // خيارات التطوير لا تدخل ملفاً تنفيذياً، وخيار البناء يُقبل إن أعلنه المجمّع بلا قيمة
         assert_eq!(
             args(Some(Path::new("/مشروع/ناتج")), &["--static"], &settings).unwrap(),
-            ["build", "ادوات/س.م", "-o", "/مشروع/ناتج", "--static", "--strict", "--json"]
+            ["build", "ادوات/س.me", "-o", "/مشروع/ناتج", "--static", "--strict", "--json"]
         );
         assert!(args(None, &["--target"], &settings).is_err(), "خيار يأخذ قيمة");
         assert!(args(None, &["--strict"], &settings).is_err(), "خيار تشغيل ليس خيار بناء");
@@ -811,31 +812,31 @@ mod tests {
         assert!(args(None, &["-O"], &settings).unwrap_err().contains("-O"));
         let optimizing = Discovered { features: vec!["build".into(), "build-opt".into()], ..supported.clone() };
         assert_eq!(
-            build_args("س.م", None, &["-O".to_string(), "--static".to_string()], &settings, &optimizing).unwrap(),
-            ["build", "س.م", "-O", "--static", "--strict", "--json"]
+            build_args("س.me", None, &["-O".to_string(), "--static".to_string()], &settings, &optimizing).unwrap(),
+            ["build", "س.me", "-O", "--static", "--strict", "--json"]
         );
         // 0.6.0: ‎-O0‎ مع build-o0 وحدها؛ و‎--cpu=native‎ من الإعدادات إن أعلنه المجمّع، ولا يُقبل في flags
-        assert!(build_args("س.م", None, &["-O0".to_string()], &settings, &optimizing).unwrap_err().contains("-O0"));
+        assert!(build_args("س.me", None, &["-O0".to_string()], &settings, &optimizing).unwrap_err().contains("-O0"));
         let mut listed = supported.options.clone();
         listed.push(CompilerOption { flag: "--cpu=native".into(), description: String::new(), dev_only: false, default_on: false, scope: "build", takes_value: false });
         let current = Discovered { options: listed, features: vec!["build".into(), "build-o0".into(), "cpu-native".into()], source: "list-options" };
-        assert_eq!(build_args("س.م", None, &["-O0".to_string()], &settings, &current).unwrap(), ["build", "س.م", "-O0", "--strict", "--json"]);
-        assert!(build_args("س.م", None, &["--cpu=native".to_string()], &settings, &current).is_err());
+        assert_eq!(build_args("س.me", None, &["-O0".to_string()], &settings, &current).unwrap(), ["build", "س.me", "-O0", "--strict", "--json"]);
+        assert!(build_args("س.me", None, &["--cpu=native".to_string()], &settings, &current).is_err());
         let mut native = settings.clone();
         native.run_flags.insert("--cpu=native".into(), true);
-        assert_eq!(build_args("س.م", None, &[], &native, &current).unwrap(), ["build", "س.م", "--cpu=native", "--strict", "--json"]);
+        assert_eq!(build_args("س.me", None, &[], &native, &current).unwrap(), ["build", "س.me", "--cpu=native", "--strict", "--json"]);
         // المجمّع لا يعلن cpu-native: لا يُمرَّر ولو بقي مفعّلاً في إعدادات قديمة
-        assert_eq!(build_args("س.م", None, &[], &native, &optimizing).unwrap(), ["build", "س.م", "--strict", "--json"]);
+        assert_eq!(build_args("س.me", None, &[], &native, &optimizing).unwrap(), ["build", "س.me", "--strict", "--json"]);
         // ولا يدخل التشغيل أبداً (خيار بناء)
         assert!(!options::effective_flags(&native, &current.options).contains(&"--cpu=native".to_string()));
 
         let dir = std::env::temp_dir().join(format!("mce-build-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("ادوات")).unwrap();
-        let ok = build_output(&dir, "س.م", "ادوات/برنامج").unwrap();
+        let ok = build_output(&dir, "س.me", "ادوات/برنامج").unwrap();
         assert!(ok.ends_with("ادوات/برنامج") && ok.starts_with(dir.canonicalize().unwrap()));
-        for bad in ["", "  ", "../خارج", "/tmp/خارج", "س.م", "ادوات/آخر.م", "ادوات", "غائب/برنامج", "-o", "ا:ب"] {
-            assert!(build_output(&dir, "س.م", bad).is_err(), "{bad:?}");
+        for bad in ["", "  ", "../خارج", "/tmp/خارج", "س.me", "ادوات/آخر.me", "ادوات", "غائب/برنامج", "-o", "ا:ب"] {
+            assert!(build_output(&dir, "س.me", bad).is_err(), "{bad:?}");
         }
         let _ = std::fs::remove_dir_all(dir);
     }

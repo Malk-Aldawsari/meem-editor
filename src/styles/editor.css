@@ -15,7 +15,7 @@ body, #root {
   background-color: #1e1e1e;
   color: #ffffff;
   overflow: hidden;
-  direction: rtl;
+  direction: ltr;
 }
 
 /* الهيكل الرئيسي للتطبيق */
@@ -102,7 +102,7 @@ body, #root {
 
 /* تنسيقات المحرر (CodeMirror) */
 .cm-editor {
-  direction: rtl !important;
+  direction: ltr !important;
   height: 100% !important;
   font-family: 'Cairo', monospace !important;
   font-size: 15px;
@@ -115,8 +115,8 @@ body, #root {
 }
 
 .cm-content, .cm-line {
-  direction: rtl !important;
-  text-align: right !important;
+  direction: ltr !important;
+  text-align: left !important;
 }
 
 /* شاشة المخرجات */
@@ -159,7 +159,7 @@ body, #root {
   gap: 8px;
   padding: 0 10px;
   border-bottom: 1px solid #3c3c3c;
-  direction: rtl;
+  direction: ltr;
 }
 .header-spacer { flex: 1; }
 .header-file {
@@ -243,7 +243,7 @@ body, #root {
   background-color: #007acc;
   color: #ffffff;
   font-size: 12px;
-  direction: rtl;
+  direction: ltr;
   white-space: nowrap;
   overflow: hidden;
 }
@@ -275,7 +275,7 @@ body, #root {
   border: 1px solid #454545;
   border-radius: 6px;
   padding: 16px 20px;
-  direction: rtl;
+  direction: ltr;
   color: #e0e0e0;
   font-size: 14px;
 }
@@ -294,10 +294,9 @@ body, #root {
 .problems-clean { background-color: rgba(0, 0, 0, 0.25); }
 .problems-warnings { background-color: #9a6700; }
 .problems-errors { background-color: #b23b3b; }
-/* تلميحات المحرر (أخطاء، إكمال، صيغ الدوال) بالاتجاه العربي */
-.cm-tooltip { direction: rtl; font-family: 'Cairo', sans-serif; }
-.cm-diagnostic { white-space: pre-wrap; text-align: right; }
-.cm-tooltip-autocomplete ul li { direction: rtl; text-align: right; }
+/* تلميحات المحرر (أخطاء، إكمال، صيغ الدوال) */
+.cm-tooltip { font-family: 'Cairo', sans-serif; }
+.cm-diagnostic { white-space: pre-wrap; }
 
 /* أشرطة التمرير بلون الواجهة الداكن (كانت تظهر شريطاً أبيض بجانب المحرر) */
 .cm-scroller::-webkit-scrollbar,
@@ -358,7 +357,7 @@ select.field-input {
 
 /* قائمة المشاكل المضغوطة: سطر واحد لكل مشكلة، والتفاصيل عند النقر. تنكمش هي لا المحرر. */
 .editor-area { min-height: 140px; }
-.problems-panel { flex: 0 1 auto; min-height: 27px; display: flex; flex-direction: column; background-color: #181818; border-top: 1px solid #333333; direction: rtl; position: relative; overflow: hidden; }
+.problems-panel { flex: 0 1 auto; min-height: 27px; display: flex; flex-direction: column; background-color: #181818; border-top: 1px solid #333333; position: relative; overflow: hidden; }
 .problems-panel.collapsed { flex: 0 0 auto; }
 .problems-splitter { position: absolute; top: -2px; inset-inline: 0; height: 5px; cursor: row-resize; z-index: 2; }
 .problems-splitter:hover { background: #007acc; }
@@ -459,9 +458,8 @@ select.field-input {
 /* شريط نجاح البناء */
 .notice-built { background-color: #12331f; color: #c9f0d6; }
 
-/* اتجاه الشيفرة كما في موقع ميم: كل قطعة معزولة عن جاراتها، فترتيب القطع من اليمين دائماً (src/language/bidi.ts) */
-.cm-bidi-token { unicode-bidi: isolate; direction: rtl; }
-.cm-bidi-token.cm-bidi-ltr { direction: ltr; }
+/* نص يميني داخل الشيفرة (src/language/bidi.ts): معزول باتجاه تلقائي (dir=auto) */
+.cm-bidi-text { unicode-bidi: isolate; }
 /* معرّف رسالة المجمّع (E0138) وزر نسخه في قائمة المشاكل */
 .problem-id { flex-shrink: 0; display: inline-flex; align-items: center; gap: 2px; }
 .problem-id code { font-size: 11px; color: #9cdcfe; border: 1px solid #3c5a73; border-radius: 3px; padding: 0 4px; line-height: 15px; }

@@ -18,25 +18,25 @@ use crate::AppState;
 /// اسم عنصر واحد (ملف أو مجلد) صالح للإنشاء أو إعادة التسمية.
 pub fn check_entry_name(name: &str) -> Result<(), String> {
     if name.trim().is_empty() {
-        return Err("اكتب اسماً".into());
+        return Err("Type a name".into());
     }
     if name == "." || name == ".." {
-        return Err("الاسم '.' و '..' محجوزان".into());
+        return Err("The names '.' and '..' are reserved".into());
     }
     if name != name.trim() {
-        return Err("الاسم لا يبدأ ولا ينتهي بفراغ".into());
+        return Err("A name cannot start or end with a space".into());
     }
     if name.starts_with('-') {
-        return Err("الاسم لا يبدأ بـ '-' (كي لا يُفهم خياراً في سطر الأوامر)".into());
+        return Err("A name cannot start with '-' (it would read as a command-line option)".into());
     }
     if name.ends_with('.') {
-        return Err("الاسم لا ينتهي بنقطة".into());
+        return Err("A name cannot end with a dot".into());
     }
     if let Some(bad) = name.chars().find(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')) {
-        return Err(if bad.is_control() { "في الاسم رمز تحكم غير مسموح".into() } else { format!("الرمز '{bad}' غير مسموح في الأسماء") });
+        return Err(if bad.is_control() { "The name has a control character, which is not allowed".into() } else { format!("The character '{bad}' is not allowed in names") });
     }
     if name.len() > 255 {
-        return Err("الاسم أطول من المسموح (255 بايت)".into());
+        return Err("The name is too long (the limit is 255 bytes)".into());
     }
     Ok(())
 }
@@ -47,11 +47,11 @@ pub fn check_relative(rel: &str) -> Result<(), String> {
         return Ok(());
     }
     if rel.starts_with('/') || rel.contains('\\') || rel.chars().any(|c| c.is_control()) {
-        return Err(format!("مسار غير صالح داخل المشروع: {rel:?}"));
+        return Err(format!("Not a valid path inside the project: {rel:?}"));
     }
     for part in rel.split('/') {
         if part.is_empty() || part == "." || part == ".." {
-            return Err(format!("مسار غير صالح داخل المشروع: {rel:?}"));
+            return Err(format!("Not a valid path inside the project: {rel:?}"));
         }
     }
     Ok(())
@@ -62,11 +62,11 @@ pub fn check_relative(rel: &str) -> Result<(), String> {
 /// (قراءة محتوى أو سرد مجلد) ويجب أن يبقى هدفه داخل الجذر؛ وإلا يُعامل الرابط كعنصر (تسمية، نقل، حذف).
 pub fn resolve(root: &Path, rel: &str, follow: bool) -> Result<PathBuf, String> {
     check_relative(rel)?;
-    let root = root.canonicalize().map_err(|e| format!("مجلد المشروع غير موجود: {e}"))?;
+    let root = root.canonicalize().map_err(|e| format!("The project folder does not exist: {e}"))?;
     if rel.is_empty() {
         return Ok(root);
     }
-    let outside = || format!("المسار '{rel}' يخرج من مجلد المشروع (رابط رمزي؟)");
+    let outside = || format!("The path '{rel}' leads outside the project folder (a symbolic link?)");
     let parts: Vec<&str> = rel.split('/').collect();
     let (last, parents) = parts.split_last().unwrap();
     let mut base = root.clone();
@@ -113,7 +113,7 @@ const MAX_ENTRIES: usize = 50_000;
 /// محتويات مجلد واحد (غير مرتبة: الواجهة ترتّب بقواعد اللغة). hidden: هل تُعرض الأسماء البادئة بنقطة.
 pub fn list_dir(root: &Path, dir: &str, hidden: bool) -> Result<Vec<TreeEntry>, String> {
     let path = resolve(root, dir, true)?;
-    let entries = fs::read_dir(&path).map_err(|e| format!("تعذّرت قراءة المجلد '{dir}': {e}"))?;
+    let entries = fs::read_dir(&path).map_err(|e| format!("Could not read the folder '{dir}': {e}"))?;
     let mut out = Vec::new();
     for entry in entries.flatten() {
         let Ok(name) = entry.file_name().into_string() else { continue };
@@ -132,47 +132,47 @@ pub fn list_dir(root: &Path, dir: &str, hidden: bool) -> Result<Vec<TreeEntry>, 
 
 pub fn create(root: &Path, rel: &str, dir: bool) -> Result<(), String> {
     if rel.is_empty() {
-        return Err("اكتب اسماً".into());
+        return Err("Type a name".into());
     }
     check_entry_name(last_name(rel))?;
     let path = resolve(root, rel, false)?;
     if exists(&path) {
-        return Err(format!("يوجد عنصر باسم '{}' في هذا المجلد", last_name(rel)));
+        return Err(format!("This folder already has an item named '{}'", last_name(rel)));
     }
     if !path.parent().map(Path::is_dir).unwrap_or(false) {
-        return Err("المجلد الأب غير موجود".into());
+        return Err("The parent folder does not exist".into());
     }
     if dir {
-        fs::create_dir(&path).map_err(|e| format!("تعذّر إنشاء المجلد: {e}"))
+        fs::create_dir(&path).map_err(|e| format!("Could not create the folder: {e}"))
     } else {
-        fs::OpenOptions::new().write(true).create_new(true).open(&path).map(|_| ()).map_err(|e| format!("تعذّر إنشاء الملف: {e}"))
+        fs::OpenOptions::new().write(true).create_new(true).open(&path).map(|_| ()).map_err(|e| format!("Could not create the file: {e}"))
     }
 }
 
 /// إعادة تسمية أو نقل داخل المشروع. لا يُكتب فوق عنصر موجود، ولا يُنقل مجلد إلى داخل نفسه.
 pub fn rename(root: &Path, from: &str, to: &str) -> Result<(), String> {
     if from.is_empty() || to.is_empty() {
-        return Err("جذر المشروع لا يُنقل ولا يُعاد تسميته".into());
+        return Err("The project root cannot be moved or renamed".into());
     }
     check_entry_name(last_name(to))?;
     if to == from {
         return Ok(());
     }
     if to.starts_with(&format!("{from}/")) {
-        return Err("لا يُنقل مجلد إلى داخل نفسه".into());
+        return Err("A folder cannot be moved into itself".into());
     }
     let source = resolve(root, from, false)?;
     let target = resolve(root, to, false)?;
     if !exists(&source) {
-        return Err(format!("'{from}' لم يعد موجوداً"));
+        return Err(format!("'{from}' no longer exists"));
     }
     if exists(&target) {
-        return Err(format!("يوجد عنصر باسم '{}' في المجلد الهدف", last_name(to)));
+        return Err(format!("The target folder already has an item named '{}'", last_name(to)));
     }
     if !target.parent().map(Path::is_dir).unwrap_or(false) {
-        return Err("المجلد الهدف غير موجود".into());
+        return Err("The target folder does not exist".into());
     }
-    fs::rename(&source, &target).map_err(|e| format!("تعذّر النقل: {e}"))
+    fs::rename(&source, &target).map_err(|e| format!("Could not move: {e}"))
 }
 
 /// اسم النسخة رقم n من name: «س - نسخة.م»، «س - نسخة 2.م».
@@ -181,7 +181,7 @@ pub fn copy_name(name: &str, n: usize) -> String {
         Some(i) if i > 0 => name.split_at(i),
         _ => (name, ""),
     };
-    if n <= 1 { format!("{stem} - نسخة{ext}") } else { format!("{stem} - نسخة {n}{ext}") }
+    if n <= 1 { format!("{stem} - copy{ext}") } else { format!("{stem} - copy {n}{ext}") }
 }
 
 fn copy_tree(source: &Path, target: &Path) -> std::io::Result<()> {
@@ -206,18 +206,18 @@ fn copy_tree(source: &Path, target: &Path) -> std::io::Result<()> {
 /// ينسخ from إلى داخل المجلد to_dir. إن وُجد اسمه هناك أخذت النسخة اسماً جديداً. يرجع مسار النسخة.
 pub fn copy(root: &Path, from: &str, to_dir: &str) -> Result<String, String> {
     if from.is_empty() {
-        return Err("جذر المشروع لا يُنسخ".into());
+        return Err("The project root cannot be copied".into());
     }
     if to_dir == from || to_dir.starts_with(&format!("{from}/")) {
-        return Err("لا يُنسخ مجلد إلى داخل نفسه".into());
+        return Err("A folder cannot be copied into itself".into());
     }
     let source = resolve(root, from, false)?;
     if !exists(&source) {
-        return Err(format!("'{from}' لم يعد موجوداً"));
+        return Err(format!("'{from}' no longer exists"));
     }
     let dir = resolve(root, to_dir, true)?;
     if !dir.is_dir() {
-        return Err("المجلد الهدف غير موجود".into());
+        return Err("The target folder does not exist".into());
     }
     let name = last_name(from);
     let mut candidate = name.to_string();
@@ -228,7 +228,7 @@ pub fn copy(root: &Path, from: &str, to_dir: &str) -> Result<String, String> {
     }
     let rel = if to_dir.is_empty() { candidate.clone() } else { format!("{to_dir}/{candidate}") };
     let target = resolve(root, &rel, false)?;
-    copy_tree(&source, &target).map_err(|e| format!("تعذّر النسخ: {e}"))?;
+    copy_tree(&source, &target).map_err(|e| format!("Could not copy: {e}"))?;
     Ok(rel)
 }
 
@@ -241,7 +241,7 @@ fn targets(root: &Path, paths: &[String]) -> Result<Vec<PathBuf>, String> {
     let mut out = Vec::new();
     for rel in top_level(paths) {
         if rel.is_empty() {
-            return Err("جذر المشروع لا يُحذف".into());
+            return Err("The project root cannot be deleted".into());
         }
         let path = resolve(root, rel, false)?;
         if exists(&path) && !out.contains(&path) {
@@ -256,7 +256,7 @@ pub fn delete(root: &Path, paths: &[String]) -> Result<(), String> {
     for path in targets(root, paths)? {
         let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
         let done = if meta.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
-        done.map_err(|e| format!("تعذّر حذف '{}': {e}", path.display()))?;
+        done.map_err(|e| format!("Could not delete '{}': {e}", path.display()))?;
     }
     Ok(())
 }
@@ -339,7 +339,7 @@ fn start(app: AppHandle, root: PathBuf) -> Result<Watching, String> {
             }
         }
     })
-    .map_err(|e| format!("تعذّر بدء مراقبة الملفات: {e}"))?;
+    .map_err(|e| format!("Could not start watching the files: {e}"))?;
     let base = root.clone();
     // الأحداث تُجمع لحظات ثم تُبلَّغ الواجهة بالمجلدات التي تغيّر محتواها (مرة لكل دفعة)
     std::thread::spawn(move || {
@@ -427,12 +427,12 @@ pub fn tree_trash(state: State<AppState>, paths: Vec<String>) -> Result<(), Stri
         for (i, path) in targets(&root, &paths)?.into_iter().enumerate() {
             let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-            fs::rename(&path, Path::new(&dir).join(format!("{stamp}-{i}-{name}"))).map_err(|e| format!("تعذّر النقل إلى السلة: {e}"))?;
+            fs::rename(&path, Path::new(&dir).join(format!("{stamp}-{i}-{name}"))).map_err(|e| format!("Could not move to the trash: {e}"))?;
         }
         return Ok(());
     }
     for path in targets(&root, &paths)? {
-        trash::delete(&path).map_err(|e| format!("تعذّر النقل إلى سلة المهملات: {e}"))?;
+        trash::delete(&path).map_err(|e| format!("Could not move to the trash: {e}"))?;
     }
     Ok(())
 }
@@ -451,7 +451,7 @@ pub fn tree_find(state: State<AppState>, query: String, hidden: bool) -> Result<
 #[tauri::command(async)]
 pub fn tree_reveal(state: State<AppState>, path: String) -> Result<(), String> {
     let target = resolve(&project(&state)?, &path, false)?;
-    tauri_plugin_opener::reveal_item_in_dir(&target).map_err(|e| format!("تعذّر فتح مدير الملفات: {e}"))
+    tauri_plugin_opener::reveal_item_in_dir(&target).map_err(|e| format!("Could not open the file manager: {e}"))
 }
 
 #[cfg(test)]
@@ -464,14 +464,14 @@ mod tests {
         fs::create_dir_all(dir.join("مشروع/ادوات")).unwrap();
         fs::create_dir_all(dir.join("خارج")).unwrap();
         fs::write(dir.join("خارج/سر.txt"), "سر").unwrap();
-        fs::write(dir.join("مشروع/ا.م"), "ا").unwrap();
-        fs::write(dir.join("مشروع/ادوات/قياس.م"), "ق").unwrap();
+        fs::write(dir.join("مشروع/ا.me"), "ا").unwrap();
+        fs::write(dir.join("مشروع/ادوات/قياس.me"), "ق").unwrap();
         dir
     }
 
     #[test]
     fn entry_names_are_validated() {
-        for good in ["س.م", "ملف بفراغ.م", ".مخفي", "main.م", "مجلد", "a(1)+b,c.txt"] {
+        for good in ["س.me", "ملف بفراغ.me", ".مخفي", "main.me", "مجلد", "a(1)+b,c.txt"] {
             assert!(check_entry_name(good).is_ok(), "{good}");
         }
         for bad in ["", "  ", ".", "..", "ا/ب", "ا\\ب", "س:ص", "س*", "س?", "\"س\"", "<س>", "س|ص", "-خيار", " س", "س ", "س.", "سطر\nجديد", &"س".repeat(200)] {
@@ -483,11 +483,11 @@ mod tests {
     fn nothing_escapes_the_project_root() {
         let dir = temp("escape");
         let root = dir.join("مشروع");
-        for bad in ["../خارج/سر.txt", "ادوات/../../خارج", "/etc/passwd", "ادوات//قياس.م", "./ا.م", "ا\\ب", "ادوات/.."] {
+        for bad in ["../خارج/سر.txt", "ادوات/../../خارج", "/etc/passwd", "ادوات//قياس.me", "./ا.me", "ا\\ب", "ادوات/.."] {
             assert!(resolve(&root, bad, true).is_err(), "{bad}");
             assert!(create(&root, bad, false).is_err(), "{bad}");
-            assert!(rename(&root, "ا.م", bad).is_err(), "{bad}");
-            assert!(rename(&root, bad, "جديد.م").is_err(), "{bad}");
+            assert!(rename(&root, "ا.me", bad).is_err(), "{bad}");
+            assert!(rename(&root, bad, "جديد.me").is_err(), "{bad}");
             assert!(copy(&root, bad, "").is_err(), "{bad}");
             assert!(delete(&root, &[bad.to_string()]).is_err(), "{bad}");
         }
@@ -510,14 +510,14 @@ mod tests {
         assert!(resolve(&root, "رابط", true).is_err(), "سرد مجلد خارجي");
         assert!(resolve(&root, "ملف_رابط", true).is_err(), "قراءة ملف خارجي");
         assert!(list_dir(&root, "رابط", true).is_err());
-        assert!(create(&root, "رابط/جديد.م", false).is_err());
-        assert!(rename(&root, "ا.م", "رابط/ا.م").is_err());
+        assert!(create(&root, "رابط/جديد.me", false).is_err());
+        assert!(rename(&root, "ا.me", "رابط/ا.me").is_err());
         assert!(rename(&root, "رابط/سر.txt", "سر.txt").is_err());
-        assert!(copy(&root, "ا.م", "رابط").is_err());
+        assert!(copy(&root, "ا.me", "رابط").is_err());
         assert!(delete(&root, &["رابط/سر.txt".into()]).is_err());
-        assert!(dir.join("خارج/سر.txt").is_file() && !dir.join("خارج/جديد.م").exists() && !dir.join("خارج/ا.م").exists());
+        assert!(dir.join("خارج/سر.txt").is_file() && !dir.join("خارج/جديد.me").exists() && !dir.join("خارج/ا.me").exists());
         // رابط إلى داخل المشروع يعمل
-        assert_eq!(list_dir(&root, "داخلي", false).unwrap(), [TreeEntry { name: "قياس.م".into(), dir: false, link: false }]);
+        assert_eq!(list_dir(&root, "داخلي", false).unwrap(), [TreeEntry { name: "قياس.me".into(), dir: false, link: false }]);
         // الرابط نفسه عنصر: يُسرد، يُعاد تسميته، ويُحذف هو لا هدفه
         let listed = list_dir(&root, "", false).unwrap();
         assert!(listed.contains(&TreeEntry { name: "رابط".into(), dir: true, link: true }));
@@ -535,34 +535,34 @@ mod tests {
     fn create_rename_move_copy_delete() {
         let dir = temp("ops");
         let root = dir.join("مشروع");
-        create(&root, "جديد.م", false).unwrap();
+        create(&root, "جديد.me", false).unwrap();
         create(&root, "مجلد", true).unwrap();
-        create(&root, "مجلد/داخل.م", false).unwrap();
-        assert!(create(&root, "جديد.م", false).unwrap_err().contains("يوجد عنصر"));
+        create(&root, "مجلد/داخل.me", false).unwrap();
+        assert!(create(&root, "جديد.me", false).unwrap_err().contains("already has an item"));
         assert!(create(&root, "مجلد", true).is_err());
-        assert!(create(&root, "غائب/س.م", false).is_err(), "الأب غير موجود");
-        assert!(create(&root, "س:ص.م", false).is_err());
+        assert!(create(&root, "غائب/س.me", false).is_err(), "الأب غير موجود");
+        assert!(create(&root, "س:ص.me", false).is_err());
         // إعادة تسمية ونقل، بلا كتابة فوق موجود ولا نقل مجلد إلى داخله
-        fs::write(root.join("جديد.م"), "محتوى").unwrap();
-        rename(&root, "جديد.م", "مجلد/منقول.م").unwrap();
-        assert_eq!(fs::read_to_string(root.join("مجلد/منقول.م")).unwrap(), "محتوى");
-        assert!(rename(&root, "ا.م", "مجلد/منقول.م").unwrap_err().contains("يوجد عنصر"));
-        assert!(rename(&root, "مجلد", "مجلد/داخله").unwrap_err().contains("داخل نفسه"));
-        assert!(rename(&root, "غير_موجود.م", "س.م").is_err());
+        fs::write(root.join("جديد.me"), "محتوى").unwrap();
+        rename(&root, "جديد.me", "مجلد/منقول.me").unwrap();
+        assert_eq!(fs::read_to_string(root.join("مجلد/منقول.me")).unwrap(), "محتوى");
+        assert!(rename(&root, "ا.me", "مجلد/منقول.me").unwrap_err().contains("already has an item"));
+        assert!(rename(&root, "مجلد", "مجلد/داخله").unwrap_err().contains("into itself"));
+        assert!(rename(&root, "غير_موجود.me", "س.me").is_err());
         rename(&root, "مجلد", "ادوات/مجلد").unwrap();
-        assert!(root.join("ادوات/مجلد/داخل.م").is_file());
+        assert!(root.join("ادوات/مجلد/داخل.me").is_file());
         // النسخ: اسم جديد عند التعارض، ومجلد كامل
-        assert_eq!(copy(&root, "ا.م", "").unwrap(), "ا - نسخة.م");
-        assert_eq!(copy(&root, "ا.م", "").unwrap(), "ا - نسخة 2.م");
-        assert_eq!(copy(&root, "ا.م", "ادوات").unwrap(), "ادوات/ا.م");
-        assert_eq!(copy(&root, "ادوات", "").unwrap(), "ادوات - نسخة");
-        assert!(root.join("ادوات - نسخة/مجلد/منقول.م").is_file());
-        assert!(copy(&root, "ادوات", "ادوات/مجلد").unwrap_err().contains("داخل نفسه"));
-        assert_eq!(copy_name(".مخفي", 1), ".مخفي - نسخة");
-        assert_eq!(copy_name("ارشيف.tar.gz", 3), "ارشيف.tar - نسخة 3.gz");
+        assert_eq!(copy(&root, "ا.me", "").unwrap(), "ا - copy.me");
+        assert_eq!(copy(&root, "ا.me", "").unwrap(), "ا - copy 2.me");
+        assert_eq!(copy(&root, "ا.me", "ادوات").unwrap(), "ادوات/ا.me");
+        assert_eq!(copy(&root, "ادوات", "").unwrap(), "ادوات - copy");
+        assert!(root.join("ادوات - copy/مجلد/منقول.me").is_file());
+        assert!(copy(&root, "ادوات", "ادوات/مجلد").unwrap_err().contains("into itself"));
+        assert_eq!(copy_name(".مخفي", 1), ".مخفي - copy");
+        assert_eq!(copy_name("ارشيف.tar.gz", 3), "ارشيف.tar - copy 3.gz");
         // الحذف: المجلد يغني عما فيه
-        delete(&root, &["ادوات/مجلد/داخل.م".into(), "ادوات/مجلد".into(), "ا - نسخة.م".into()]).unwrap();
-        assert!(!root.join("ادوات/مجلد").exists() && !root.join("ا - نسخة.م").exists() && root.join("ادوات/قياس.م").is_file());
+        delete(&root, &["ادوات/مجلد/داخل.me".into(), "ادوات/مجلد".into(), "ا - copy.me".into()]).unwrap();
+        assert!(!root.join("ادوات/مجلد").exists() && !root.join("ا - copy.me").exists() && root.join("ادوات/قياس.me").is_file());
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -578,17 +578,17 @@ mod tests {
             n.sort();
             n
         };
-        assert_eq!(names(false), ["node_modules", "ا.م", "ادوات"]);
-        assert_eq!(names(true), [".مخفي", "node_modules", "ا.م", "ادوات"]);
+        assert_eq!(names(false), ["node_modules", "ا.me", "ادوات"]);
+        assert_eq!(names(true), [".مخفي", "node_modules", "ا.me", "ادوات"]);
         let found: Vec<String> = find(&root, "قيا", false).unwrap().items.into_iter().map(|f| f.path).collect();
-        assert_eq!(found, ["ادوات/قياس.م"]);
+        assert_eq!(found, ["ادوات/قياس.me"]);
         assert!(find(&root, "مخفي", false).unwrap().items.is_empty());
         assert_eq!(find(&root, "مخفي", true).unwrap().items.len(), 1);
         assert!(find(&root, "  ", true).unwrap().items.is_empty());
         // مجلد بآلاف الملفات يُسرد كاملاً
         fs::create_dir(root.join("كبير")).unwrap();
         for i in 0..3000 {
-            fs::write(root.join(format!("كبير/ملف_{i}.م")), "").unwrap();
+            fs::write(root.join(format!("كبير/ملف_{i}.me")), "").unwrap();
         }
         assert_eq!(list_dir(&root, "كبير", false).unwrap().len(), 3000);
         assert!(find(&root, "ملف_", false).unwrap().truncated);

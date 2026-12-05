@@ -39,66 +39,66 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenFolder, onNewFile, onSave, onRun, onStop, onSettings, onAbout, onShortcuts, onPreset, hasPreset, isSource, runTarget, fastRun, onToggleFastRun, canBuild, onBuild, terminalHidden, onToggleTerminal,
 }) => (
   <header className="app-header">
-    <button className="btn" onClick={onOpenFolder} data-testid="open-folder">📂 فتح مجلد</button>
-    <button className="btn" onClick={onNewFile} disabled={!hasProject} data-testid="new-file">📄 ملف جديد</button>
+    <button className="btn" onClick={onOpenFolder} data-testid="open-folder">📂 Open folder</button>
+    <button className="btn" onClick={onNewFile} disabled={!hasProject} data-testid="new-file">📄 New file</button>
     <button className="btn" onClick={onSave} disabled={!fileName || !dirty} title="Ctrl+S" data-testid="save">
-      💾 حفظ
+      💾 Save
     </button>
     {isRunning ? (
-      <button className="btn btn-stop" onClick={onStop} data-testid="stop">■ إيقاف</button>
+      <button className="btn btn-stop" onClick={onStop} data-testid="stop">■ Stop</button>
     ) : (
       <button
         className="btn btn-run" onClick={onRun} disabled={!runTarget} data-testid="run"
-        title={runTarget ? `يحفظ ثم يشغّل: ${runTarget}` : "افتح ملف .م أو عيّن ملفاً رئيسياً للمشروع"}
-      >▶ تشغيل</button>
+        title={runTarget ? `Saves, then runs: ${runTarget}` : "Open a .me file or set a main file for the project"}
+      >▶ Run</button>
     )}
     {fastRun !== null && (
       <label
         className={`fast-run ${fastRun ? "on" : ""}`} data-testid="fast-run"
-        title={"تشغيل سريع للقياس: يمرّر --release، أي بلا كاشف الذاكرة. أسرع وأخف، لكن الاستعمال بعد التحرير يصير سلوكاً غير معرَّف" +
-          " (ناتج خاطئ أو سقوط) بدل خطأ واضح. الافتراضي (غير مفعّل) يشغّل كما يفعل meem: بالكاشف."}
+        title={"Fast run for measuring: passes --release, that is, without the memory checker. Faster and lighter, but a use after free becomes undefined behaviour" +
+          " (a wrong result or a crash) instead of a clear error. The default (off) runs as meem does: with the checker."}
       >
         <input type="checkbox" checked={fastRun} onChange={onToggleFastRun} disabled={isRunning} data-testid="fast-run-toggle" />
-        تشغيل سريع (<span dir="ltr">--release</span>)
+        Fast run (<span>--release</span>)
       </label>
     )}
     {canBuild && (
       <button
         className="btn btn-quiet" onClick={onBuild} disabled={!runTarget || isRunning} data-testid="build"
-        title={runTarget ? `يبني ملفاً تنفيذياً مستقلاً من: ${runTarget} (يعمل بلا ميم)` : "افتح ملف .م أو عيّن ملفاً رئيسياً للمشروع"}
-      >🔨 بناء</button>
+        title={runTarget ? `Builds a standalone executable from: ${runTarget} (runs without Meem)` : "Open a .me file or set a main file for the project"}
+      >🔨 Build</button>
     )}
     {canFix && (
       <button
         className={`btn ${warnings > 0 ? "btn-fix" : "btn-quiet"}`}
         onClick={onFix}
         disabled={!isSource || fixing}
-        title="يحوّل الصيغ القديمة إلى الجديدة في المحرر (المجمّع --fix على نسخة مؤقتة). لا يُكتب شيء على القرص، و Ctrl+Z يتراجع."
+        title="Turns old forms into the new ones in the editor (the compiler's --fix on a temporary copy). Nothing is written to disk, and Ctrl+Z undoes it."
         data-testid="fix"
       >
-        🛠 {fixing ? "جارٍ الإصلاح…" : "إصلاح الصيغة القديمة"}
+        🛠 {fixing ? "Fixing…" : "Fix old syntax"}
       </button>
     )}
     <span className="header-file" data-testid="header-file">
       {fileName ? (
         <>
-          {dirty && <span className="dirty-dot" title="تعديلات غير محفوظة">● </span>}
+          {dirty && <span className="dirty-dot" title="Unsaved changes">● </span>}
           {fileName}
-          {dirty && <span className="dirty-label"> (غير محفوظ)</span>}
+          {dirty && <span className="dirty-label"> (unsaved)</span>}
         </>
       ) : (
-        "لا يوجد ملف محدد"
+        "No file selected"
       )}
     </span>
-    <button className="btn btn-quiet" onClick={onPreset} disabled={!isSource} title="إدخال جاهز يُوجَّه إلى البرنامج عند التشغيل" data-testid="preset-toggle">
-      ⌨ إدخال جاهز{hasPreset ? " ●" : ""}
+    <button className="btn btn-quiet" onClick={onPreset} disabled={!isSource} title="Preset input fed to the program when it runs" data-testid="preset-toggle">
+      ⌨ Preset input{hasPreset ? " ●" : ""}
     </button>
     <button
       className={`btn ${terminalHidden ? "" : "btn-quiet"}`} onClick={onToggleTerminal} disabled={!hasProject}
-      title="إظهار الطرفية أو إخفاؤها (Ctrl+`)" data-testid="toggle-terminal"
-    >{terminalHidden ? "⌨ إظهار الطرفية" : "⌨"}</button>
-    <button className="btn btn-quiet" onClick={onSettings} title="الإعدادات" data-testid="settings">⚙</button>
-    <button className="btn btn-quiet" onClick={onShortcuts} title="اختصارات لوحة المفاتيح (F1)" data-testid="shortcuts">⌘</button>
-    <button className="btn btn-quiet" onClick={onAbout} title="حول المحرر: الإصدارات ورخص المكوّنات" data-testid="about">ℹ</button>
+      title="Show or hide the terminal (Ctrl+`)" data-testid="toggle-terminal"
+    >{terminalHidden ? "⌨ Show terminal" : "⌨"}</button>
+    <button className="btn btn-quiet" onClick={onSettings} title="Settings" data-testid="settings">⚙</button>
+    <button className="btn btn-quiet" onClick={onShortcuts} title="Keyboard shortcuts (F1)" data-testid="shortcuts">⌘</button>
+    <button className="btn btn-quiet" onClick={onAbout} title="About the editor: versions and component licenses" data-testid="about">ℹ</button>
   </header>
 );

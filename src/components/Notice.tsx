@@ -23,7 +23,7 @@ export const Notice: React.FC<NoticeProps> = ({ text, kind = "", testId, startOp
       <span className="notice-text" title={long && !open ? text : undefined} onClick={() => long && setOpen((v) => !v)}>{text}</span>
       {long && (
         <button className="btn btn-quiet notice-more" onClick={() => setOpen((v) => !v)} data-testid={`${testId}-more`}>
-          {open ? "أقل" : "المزيد"}
+          {open ? "Less" : "More"}
         </button>
       )}
       {children}

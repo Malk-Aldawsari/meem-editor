@@ -436,7 +436,7 @@ pub fn default_shell() -> String {
 impl Session {
     pub fn spawn(id: u64, options: SpawnOptions, sink: impl Fn(SessionEvent) + Send + Sync + 'static) -> Result<Session, String> {
         let size = PtySize { rows: options.rows.max(2), cols: options.cols.max(2), pixel_width: 0, pixel_height: 0 };
-        let pair = native_pty_system().openpty(size).map_err(|e| format!("تعذّر فتح PTY: {e}"))?;
+        let pair = native_pty_system().openpty(size).map_err(|e| format!("Could not open a PTY: {e}"))?;
         let mut cmd = CommandBuilder::new(&options.shell);
         cmd.args(&options.args);
         cmd.env("TERM", "xterm-256color");
@@ -459,12 +459,12 @@ impl Session {
         let mut child = pair
             .slave
             .spawn_command(cmd)
-            .map_err(|e| format!("تعذّر تشغيل الصدفة «{}»: {e}", options.shell))?;
+            .map_err(|e| format!("Could not start the shell \"{}\": {e}", options.shell))?;
         drop(pair.slave);
         let pid = child.process_id();
         let killer = child.clone_killer();
-        let mut reader = pair.master.try_clone_reader().map_err(|e| format!("تعذّرت قراءة PTY: {e}"))?;
-        let writer = Arc::new(Mutex::new(pair.master.take_writer().map_err(|e| format!("تعذّرت الكتابة إلى PTY: {e}"))?));
+        let mut reader = pair.master.try_clone_reader().map_err(|e| format!("Could not read the PTY: {e}"))?;
+        let writer = Arc::new(Mutex::new(pair.master.take_writer().map_err(|e| format!("Could not write to the PTY: {e}"))?));
 
         let screen = Arc::new(Mutex::new(Screen::new(size.rows, size.cols)));
         let dirty = Arc::new(AtomicBool::new(true));
@@ -522,7 +522,7 @@ impl Session {
     pub fn write(&self, data: &[u8]) -> Result<(), String> {
         self.screen.lock().unwrap().scroll_to_bottom();        // الكتابة تعيد العرض إلى آخر الشاشة
         let mut w = self.writer.lock().unwrap();
-        w.write_all(data).and_then(|_| w.flush()).map_err(|e| format!("تعذّرت الكتابة إلى الطرفية: {e}"))
+        w.write_all(data).and_then(|_| w.flush()).map_err(|e| format!("Could not write to the terminal: {e}"))
     }
 
     /// تغيير الحجم: الـ PTY (فتصل SIGWINCH للبرنامج الجاري) وحالة الشاشة معاً.
@@ -530,7 +530,7 @@ impl Session {
         let (rows, cols) = (rows.max(2), cols.max(2));
         self.master
             .resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
-            .map_err(|e| format!("تعذّر تغيير حجم PTY: {e}"))?;
+            .map_err(|e| format!("Could not resize the PTY: {e}"))?;
         self.screen.lock().unwrap().resize(rows, cols);
         self.redraw();
         Ok(())
@@ -671,7 +671,7 @@ pub fn term_open(app: AppHandle, state: State<AppState>, cols: u16, rows: u16, c
 }
 
 fn with_session<T>(state: &State<AppState>, id: u64, f: impl FnOnce(&Session) -> Result<T, String>) -> Result<T, String> {
-    f(state.terminals.map.lock().unwrap().get(&id).ok_or("الطرفية أُغلقت")?)
+    f(state.terminals.map.lock().unwrap().get(&id).ok_or("The terminal was closed")?)
 }
 
 /// هل PATH هذه الطرفية يشير إلى مجلد المجمّع dir؟ (طرفية فُتحت قبل تغيير المجمّع المخصص تشير إلى غيره.)

@@ -46,7 +46,7 @@ fn set_dirty(state: State<AppState>, dirty: bool) {
 #[tauri::command]
 fn confirm_close(window: tauri::Window, state: State<AppState>) -> Result<(), String> {
     state.allow_close.store(true, Ordering::SeqCst);
-    window.close().map_err(|e| format!("تعذّر إغلاق النافذة: {e}"))
+    window.close().map_err(|e| format!("Could not close the window: {e}"))
 }
 
 /// سجل اختبارات التشغيل الآلي: لا يعمل إلا إذا حُدِّد ملف السجل بمتغير البيئة MCE_E2E_LOG.
@@ -65,7 +65,7 @@ fn e2e_report(line: String) {
 #[tauri::command(async)]
 fn e2e_launch_second(paths: Vec<String>) -> Result<Option<i32>, String> {
     if std::env::var_os("MCE_E2E_LOG").is_none() {
-        return Err("لاختبارات التشغيل الآلي وحدها".into());
+        return Err("for automated tests only".into());
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut child = std::process::Command::new(exe).args(paths).spawn().map_err(|e| e.to_string())?;
@@ -76,7 +76,7 @@ fn e2e_launch_second(paths: Vec<String>) -> Result<Option<i32>, String> {
         }
         if start.elapsed() > std::time::Duration::from_secs(20) {
             let _ = child.kill();
-            return Err("التشغيل الثاني لم يخرج خلال 20 ثانية (فتح نافذة ثانية؟)".into());
+            return Err("the second launch did not exit within 20 seconds (did it open a second window?)".into());
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
@@ -167,7 +167,7 @@ pub fn open_external(target: &str, is_url: bool) -> Result<(), String> {
 }
 
 fn main() {
-    // مثيل واحد: إن كان المحرر يعمل فالملفات الممرَّرة (النقر المزدوج على ملف .م) تُفتح فيه، وهذا التشغيل يخرج
+    // مثيل واحد: إن كان المحرر يعمل فالملفات الممرَّرة (النقر المزدوج على ملف .me) تُفتح فيه، وهذا التشغيل يخرج
     let socket = instance::socket_path();
     let cwd = std::env::current_dir().unwrap_or_default();
     let files = instance::path_args(std::env::args().skip(1), &cwd);
@@ -204,7 +204,7 @@ fn main() {
             // النافذة من هنا لا من tauri.conf.json: بيانات الواجهة (التخزين، ذاكرة WebKit المؤقتة) في مجلد باسم المحرر
             // التقني ‎~/.local/share/meem-editor‎ لا باسم معرّفه (dataDirectory في الإعدادات لا يُطبَّق على لينكس)
             let mut window = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
-                .title("محرر ميم")
+                .title("Meem Editor")
                 .inner_size(800.0, 600.0);
             if let Some(dir) = crashlog::data_dir_for(app.handle()) {
                 window = window.data_directory(dir);

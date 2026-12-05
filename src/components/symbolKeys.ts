@@ -80,7 +80,7 @@ export function symbolKeys(tables: LanguageTables, services?: ModuleServices): E
   const startRename = (view: EditorView) => {
     const head = view.state.selection.main.head;
     if (view.state.readOnly) {
-      view.dispatch({ effects: setRename.of({ pos: head, word: null, message: "هذا الملف للقراءة فقط: لا تُعاد فيه تسمية." }) });
+      view.dispatch({ effects: setRename.of({ pos: head, word: null, message: "This file is read-only: nothing can be renamed in it." }) });
       return true;
     }
     const target = renameTargetAt(view.state.doc.toString(), head, tables);
@@ -93,7 +93,6 @@ export function symbolKeys(tables: LanguageTables, services?: ModuleServices): E
   function renamePanel(view: EditorView, state: RenameState): Panel {
     const dom = document.createElement("div");
     dom.className = "cm-rename-panel";
-    dom.dir = "rtl";
     dom.dataset.testid = "rename-panel";
     const message = document.createElement("span");
     message.className = "cm-rename-message";
@@ -109,17 +108,17 @@ export function symbolKeys(tables: LanguageTables, services?: ModuleServices): E
       return b;
     };
     if (state.word === null) {
-      dom.append(message, button("close", "إغلاق", () => close(view)));
+      dom.append(message, button("close", "Close", () => close(view)));
       dom.onkeydown = (e) => { if (e.key === "Escape") { e.preventDefault(); close(view); } };
       return { dom, top: false, mount: () => (dom.querySelector("button") as HTMLButtonElement).focus() };
     }
     const label = document.createElement("label");
-    label.textContent = `إعادة تسمية «${state.word}» في هذا الملف إلى:`;
+    label.textContent = `Rename "${state.word}" in this file to:`;
     const input = document.createElement("input");
     input.name = "rename";
     input.className = "cm-textfield";
     input.value = state.word;
-    input.setAttribute("aria-label", "الاسم الجديد");
+    input.setAttribute("aria-label", "New name");
     label.append(" ", input);
     const apply = () => {
       const current = view.state.field(renameField);
@@ -138,7 +137,7 @@ export function symbolKeys(tables: LanguageTables, services?: ModuleServices): E
       if (e.key === "Enter") { e.preventDefault(); apply(); }
       else if (e.key === "Escape") { e.preventDefault(); close(view); }
     };
-    dom.append(label, button("apply", "إعادة التسمية", apply), button("cancel", "إلغاء", () => close(view)), message);
+    dom.append(label, button("apply", "Rename", apply), button("cancel", "Cancel", () => close(view)), message);
     return { dom, top: false, mount: () => { input.focus(); input.select(); } };
   }
 

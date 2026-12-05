@@ -11,6 +11,7 @@ import {
   sortEntries, stemLength, topLevel, validateName, windowOf,
 } from "./tree";
 import "./explorer.css";
+import meemLogo from "../assets/meem-logo.svg";
 
 const ROW = 24;
 const INDENT = 14;
@@ -58,7 +59,6 @@ interface Found { items: { path: string; dir: boolean }[]; truncated: boolean }
 const ICONS: Record<string, React.ReactNode> = {
   folder: <path d="M1.5 3.5h4.2l1.4 1.6h7.4v8.4h-13z" fill="#c09553" />,
   "folder-open": <><path d="M1.5 3.5h4.2l1.4 1.6h7.4v2h-13z" fill="#a47c3f" /><path d="M2.6 7.1h12.6l-1.7 6.4h-12z" fill="#dcb67a" /></>,
-  meem: <><rect x="1.5" y="1.5" width="13" height="13" rx="3" fill="#0e8a7d" /><text x="8" y="11.6" textAnchor="middle" fontSize="10" fontWeight="700" fill="#ffffff" fontFamily="Cairo, sans-serif">م</text></>,
   input: <><path d="M3.5 1.5h6l3 3v10h-9z" fill="none" stroke="#8fa3b5" /><path d="M5.5 9h5m-2-2 2 2-2 2" fill="none" stroke="#e2b93d" strokeWidth="1.2" /></>,
   text: <><path d="M3.5 1.5h6l3 3v10h-9z" fill="none" stroke="#8fa3b5" /><path d="M5.5 7h5M5.5 9.5h5M5.5 12h3" stroke="#8fa3b5" /></>,
   config: <><path d="M3.5 1.5h6l3 3v10h-9z" fill="none" stroke="#8fa3b5" /><circle cx="8" cy="9.5" r="1.8" fill="none" stroke="#c586c0" strokeWidth="1.2" /></>,
@@ -66,7 +66,11 @@ const ICONS: Record<string, React.ReactNode> = {
   image: <><rect x="2.5" y="3" width="11" height="10" fill="none" stroke="#8fa3b5" /><path d="m3.5 11.5 3-3.2 2.2 2.2 1.6-1.4 2.2 2.4z" fill="#73c991" /></>,
   file: <path d="M3.5 1.5h6l3 3v10h-9zM9.5 1.5v3h3" fill="none" stroke="#8fa3b5" />,
 };
-const Icon = ({ kind }: { kind: string }) => (
+// ملف ميم (.me): شعار اللغة نفسه (src/assets/meem-logo.svg، وهو أيقونة نوع الملف text/x-meem في النظام أيضاً)
+export const MeemIcon = ({ className = "tree-icon" }: { className?: string }) => (
+  <img className={className} src={meemLogo} width="16" height="16" alt="" aria-hidden="true" data-icon="meem" />
+);
+const Icon = ({ kind }: { kind: string }) => kind === "meem" ? <MeemIcon /> : (
   <svg className="tree-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">{ICONS[kind] ?? ICONS.file}</svg>
 );
 const TOOL: Record<string, React.ReactNode> = {
@@ -628,30 +632,30 @@ export const Explorer = forwardRef<ExplorerHandle, ExplorerProps>((props, handle
     const source = row !== null && !row.dir && row.name.endsWith(sourceExt);
     const absolute = (p: string) => (p ? `${projectDir}/${p}` : projectDir ?? "");
     const items: (MenuItem | null)[] = [
-      { id: "new-file", label: "ملف جديد", run: () => void startCreate("file", path) },
-      { id: "new-folder", label: "مجلد جديد", run: () => void startCreate("dir", path) },
+      { id: "new-file", label: "New file", run: () => void startCreate("file", path) },
+      { id: "new-folder", label: "New folder", run: () => void startCreate("dir", path) },
       null,
     ];
-    if (row && !row.dir) items.push({ id: "open", label: "فتح", hint: "Enter", disabled: !single, run: () => props.onOpen(row.path, true) });
+    if (row && !row.dir) items.push({ id: "open", label: "Open", hint: "Enter", disabled: !single, run: () => props.onOpen(row.path, true) });
     if (source) {
-      items.push({ id: "run", label: "تشغيل هذا الملف", disabled: !single, run: () => props.onRun(row!.path) });
+      items.push({ id: "run", label: "Run this file", disabled: !single, run: () => props.onRun(row!.path) });
       items.push(mainFile === row!.path
-        ? { id: "unset-main", label: "إلغاء كونه الملف الرئيسي", run: () => props.onSetMain(null) }
-        : { id: "set-main", label: "تعيين ملفاً رئيسياً للمشروع", disabled: !single, run: () => props.onSetMain(row!.path) });
+        ? { id: "unset-main", label: "Unset as the main file", run: () => props.onSetMain(null) }
+        : { id: "set-main", label: "Set as the project's main file", disabled: !single, run: () => props.onSetMain(row!.path) });
     }
     if (row && !row.dir) items.push(null);
     items.push(
-      { id: "cut", label: "قص", hint: "Ctrl+X", disabled: !row, run: () => setClip({ mode: "cut", paths: picked }) },
-      { id: "copy", label: "نسخ", hint: "Ctrl+C", disabled: !row, run: () => setClip({ mode: "copy", paths: picked }) },
-      { id: "paste", label: "لصق", hint: "Ctrl+V", disabled: !clip, run: () => void paste(path) },
-      { id: "duplicate", label: "تكرار", disabled: !single, run: () => void duplicate(row!.path) },
+      { id: "cut", label: "Cut", hint: "Ctrl+X", disabled: !row, run: () => setClip({ mode: "cut", paths: picked }) },
+      { id: "copy", label: "Copy", hint: "Ctrl+C", disabled: !row, run: () => setClip({ mode: "copy", paths: picked }) },
+      { id: "paste", label: "Paste", hint: "Ctrl+V", disabled: !clip, run: () => void paste(path) },
+      { id: "duplicate", label: "Duplicate", disabled: !single, run: () => void duplicate(row!.path) },
       null,
-      { id: "copy-path", label: "نسخ المسار", run: () => copyText(absolute(path ?? "")) },
-      { id: "copy-relative", label: "نسخ المسار النسبي", disabled: !row, run: () => copyText(path ?? "") },
-      { id: "reveal", label: "إظهار في مدير الملفات", run: () => void invoke("tree_reveal", { path: path ?? "" }).catch(fail) },
+      { id: "copy-path", label: "Copy path", run: () => copyText(absolute(path ?? "")) },
+      { id: "copy-relative", label: "Copy relative path", disabled: !row, run: () => copyText(path ?? "") },
+      { id: "reveal", label: "Show in file manager", run: () => void invoke("tree_reveal", { path: path ?? "" }).catch(fail) },
       null,
-      { id: "rename", label: "إعادة تسمية", hint: "F2", disabled: !single, run: () => setEdit({ type: "rename", path: row!.path }) },
-      { id: "delete", label: "حذف", hint: "Delete", disabled: !row, run: () => askDelete(picked) },
+      { id: "rename", label: "Rename", hint: "F2", disabled: !single, run: () => setEdit({ type: "rename", path: row!.path }) },
+      { id: "delete", label: "Delete", hint: "Delete", disabled: !row, run: () => askDelete(picked) },
     );
     return items;
   };
@@ -702,7 +706,7 @@ export const Explorer = forwardRef<ExplorerHandle, ExplorerProps>((props, handle
             initial={row.draft === "file" ? sourceExt : row.draft ? "" : row.name}
             select={row.draft ? [0, 0] : [0, stemLength(row.name)]}
             check={(value) => (row.draft === "file" && value.trim() === sourceExt
-              ? "اكتب اسماً قبل الامتداد"
+              ? "Type a name before the extension"
               : validateName(value, siblings(row.draft ? (edit as { dir: string }).dir : parentOf(row.path)), row.draft ? undefined : row.name))}
             onCommit={(value) => void commitEdit(value)}
             onCancel={() => { setEdit(null); listRef.current?.focus(); }}
@@ -710,13 +714,13 @@ export const Explorer = forwardRef<ExplorerHandle, ExplorerProps>((props, handle
         ) : (
           <>
             <span className="tree-name">
-              {dirty.has(row.path) && <span className="dirty-dot" title="تعديلات غير محفوظة">● </span>}
+              {dirty.has(row.path) && <span className="dirty-dot" title="Unsaved changes">● </span>}
               <bdi>{row.name}</bdi>
             </span>
             {row.loading && <span className="tree-badge">…</span>}
-            {row.link && <span className="tree-badge" title="رابط رمزي">↗</span>}
-            {mainFile === row.path && <span className="tree-main" title="الملف الرئيسي للمشروع: زر التشغيل يشغّله" data-testid="tree-main">▶ رئيسي</span>}
-            {row.hasInput && <span className="tree-badge" title="له ملف إدخال محفوظ (.in)">⌨</span>}
+            {row.link && <span className="tree-badge" title="Symbolic link">↗</span>}
+            {mainFile === row.path && <span className="tree-main" title="The project's main file: the Run button runs it" data-testid="tree-main">▶ main</span>}
+            {row.hasInput && <span className="tree-badge" title="Has a saved input file (.in)">⌨</span>}
           </>
         )}
       </div>
@@ -728,15 +732,15 @@ export const Explorer = forwardRef<ExplorerHandle, ExplorerProps>((props, handle
   return (
     <div className="sidebar explorer" data-testid="explorer">
       <div className="sidebar-header">
-        <span className="explorer-title" title={projectDir ?? undefined}><bdi>{projectDir ? baseOf(projectDir.replace(/\/+$/, "")) : "مستكشف الملفات"}</bdi></span>
+        <span className="explorer-title" title={projectDir ?? undefined}><bdi>{projectDir ? baseOf(projectDir.replace(/\/+$/, "")) : "Explorer"}</bdi></span>
         <div className="explorer-tools">
-          <button className="tool-btn" disabled={!hasProject} title="ملف جديد" data-testid="tree-new-file" onClick={() => void startCreate("file")}><ToolIcon kind="new-file" /></button>
-          <button className="tool-btn" disabled={!hasProject} title="مجلد جديد" data-testid="tree-new-folder" onClick={() => void startCreate("dir")}><ToolIcon kind="new-folder" /></button>
-          <button className="tool-btn" disabled={!hasProject} title="تحديث" data-testid="tree-refresh" onClick={() => void refresh()}><ToolIcon kind="refresh" /></button>
-          <button className="tool-btn" disabled={!hasProject} title="طيّ الكل" data-testid="tree-collapse" onClick={() => setExpanded(new Set())}><ToolIcon kind="collapse" /></button>
+          <button className="tool-btn" disabled={!hasProject} title="New file" data-testid="tree-new-file" onClick={() => void startCreate("file")}><ToolIcon kind="new-file" /></button>
+          <button className="tool-btn" disabled={!hasProject} title="New folder" data-testid="tree-new-folder" onClick={() => void startCreate("dir")}><ToolIcon kind="new-folder" /></button>
+          <button className="tool-btn" disabled={!hasProject} title="Refresh" data-testid="tree-refresh" onClick={() => void refresh()}><ToolIcon kind="refresh" /></button>
+          <button className="tool-btn" disabled={!hasProject} title="Collapse all" data-testid="tree-collapse" onClick={() => setExpanded(new Set())}><ToolIcon kind="collapse" /></button>
           <button
             className={`tool-btn ${showHidden ? "on" : ""}`} disabled={!hasProject} aria-pressed={showHidden} data-testid="tree-hidden"
-            title={showHidden ? "إخفاء الملفات المخفية" : "إظهار الملفات المخفية"}
+            title={showHidden ? "Hide hidden files" : "Show hidden files"}
             onClick={() => { live.current.showHidden = !showHidden; setShowHidden(!showHidden); void refresh(); }}
           ><ToolIcon kind="hidden" /></button>
         </div>
@@ -744,11 +748,11 @@ export const Explorer = forwardRef<ExplorerHandle, ExplorerProps>((props, handle
       {hasProject && (
         <div className="explorer-filter">
           <input
-            className="field-input" dir="auto" value={filter} placeholder="ابحث باسم ملف…" data-testid="tree-filter" spellCheck={false}
+            className="field-input" dir="auto" value={filter} placeholder="Search by file name…" data-testid="tree-filter" spellCheck={false}
             onChange={(e) => setFilter(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Escape") setFilter(""); }}
           />
-          {filter && <button className="tool-btn" title="مسح البحث" onClick={() => setFilter("")}>✕</button>}
+          {filter && <button className="tool-btn" title="Clear search" onClick={() => setFilter("")}>✕</button>}
         </div>
       )}
 
@@ -766,8 +770,8 @@ export const Explorer = forwardRef<ExplorerHandle, ExplorerProps>((props, handle
               {parentOf(item.path) && <span className="tree-where"><bdi>{parentOf(item.path)}</bdi></span>}
             </div>
           ))}
-          {found && found.items.length === 0 && <div className="sidebar-empty">لا عنصر باسم يطابق البحث</div>}
-          {found?.truncated && <div className="sidebar-empty">النتائج أكثر مما يُعرض؛ ضيّق البحث</div>}
+          {found && found.items.length === 0 && <div className="sidebar-empty">No item matches the search</div>}
+          {found?.truncated && <div className="sidebar-empty">More results than shown; narrow the search</div>}
         </div>
       ) : (
         <div
@@ -782,7 +786,7 @@ export const Explorer = forwardRef<ExplorerHandle, ExplorerProps>((props, handle
           </div>
           {rows.length === 0 && (
             <div className="sidebar-empty">
-              {!hasProject ? "افتح مجلد مشروع للبدء (📂 فتح مجلد)" : children.has("") ? "المجلد فارغ، أنشئ ملفاً للبدء" : "…"}
+              {!hasProject ? "Open a project folder to start (📂 Open folder)" : children.has("") ? "The folder is empty; create a file to start" : "…"}
             </div>
           )}
         </div>
@@ -792,49 +796,49 @@ export const Explorer = forwardRef<ExplorerHandle, ExplorerProps>((props, handle
 
       {drag && (
         <div className={`tree-drag ${drag.problem || drag.target === null ? "bad" : ""}`} style={{ left: drag.x + 12, top: drag.y + 12 }} data-testid="tree-drag">
-          <bdi>{drag.paths.length === 1 ? baseOf(drag.paths[0]) : `${drag.paths.length} عناصر`}</bdi>
+          <bdi>{drag.paths.length === 1 ? baseOf(drag.paths[0]) : `${drag.paths.length} items`}</bdi>
           {drag.problem && <span> — {drag.problem}</span>}
         </div>
       )}
 
       {confirm?.type === "move" && (
         <Modal
-          title="نقل" testId="move-modal" onCancel={() => setConfirm(null)}
+          title="Move" testId="move-modal" onCancel={() => setConfirm(null)}
           actions={[
-            { label: "نقل", kind: "primary", testId: "move-confirm", onClick: () => { const c = confirm; setConfirm(null); void move(c.paths, c.target); } },
-            { label: "إلغاء", onClick: () => setConfirm(null) },
+            { label: "Move", kind: "primary", testId: "move-confirm", onClick: () => { const c = confirm; setConfirm(null); void move(c.paths, c.target); } },
+            { label: "Cancel", onClick: () => setConfirm(null) },
           ]}
         >
           <p>
-            نقل {confirm.paths.length === 1 ? <>«<bdi>{baseOf(confirm.paths[0])}</bdi>»</> : `${confirm.paths.length} عناصر`} إلى{" "}
-            {confirm.target ? <>المجلد «<bdi>{confirm.target}</bdi>»</> : "جذر المشروع"}؟
+            Move {confirm.paths.length === 1 ? <>"<bdi>{baseOf(confirm.paths[0])}</bdi>"</> : `${confirm.paths.length} items`} to{" "}
+            {confirm.target ? <>the folder "<bdi>{confirm.target}</bdi>"</> : "the project root"}?
           </p>
         </Modal>
       )}
 
       {confirm?.type === "delete" && (
         <Modal
-          title="حذف" testId="delete-modal" onCancel={() => setConfirm(null)}
+          title="Delete" testId="delete-modal" onCancel={() => setConfirm(null)}
           actions={[
             confirm.error
-              ? { label: "حذف نهائي", kind: "danger", testId: "delete-permanent", onClick: () => void remove(confirm.paths, true) }
-              : { label: "نقل إلى سلة المهملات", kind: "danger", testId: "delete-confirm", onClick: () => void remove(confirm.paths, false) },
-            { label: "إلغاء", testId: "delete-cancel", onClick: () => setConfirm(null) },
+              ? { label: "Delete permanently", kind: "danger", testId: "delete-permanent", onClick: () => void remove(confirm.paths, true) }
+              : { label: "Move to trash", kind: "danger", testId: "delete-confirm", onClick: () => void remove(confirm.paths, false) },
+            { label: "Cancel", testId: "delete-cancel", onClick: () => setConfirm(null) },
           ]}
         >
-          <p>{confirm.paths.length === 1 ? "حذف هذا العنصر؟" : `حذف هذه العناصر (${confirm.paths.length})؟`}</p>
+          <p>{confirm.paths.length === 1 ? "Delete this item?" : `Delete these items (${confirm.paths.length})?`}</p>
           <ul className="delete-list">
             {confirm.paths.slice(0, 8).map((p) => <li key={p}><bdi>{p}</bdi></li>)}
-            {confirm.paths.length > 8 && <li>… و{confirm.paths.length - 8} غيرها</li>}
+            {confirm.paths.length > 8 && <li>… and {confirm.paths.length - 8} more</li>}
           </ul>
           {dirtyIn.length > 0 && (
             <p className="field-error" data-testid="delete-dirty">
-              فيها ملفات مفتوحة بتعديلات غير محفوظة ستضيع: {dirtyIn.map((d, i) => <span key={d}>{i > 0 && "، "}<bdi>{d}</bdi></span>)}
+              These include open files with unsaved changes that will be lost: {dirtyIn.map((d, i) => <span key={d}>{i > 0 && ", "}<bdi>{d}</bdi></span>)}
             </p>
           )}
           {confirm.error
-            ? <p className="field-error" data-testid="delete-error">{confirm.error}. يمكن الحذف نهائياً (لا يُستعاد).</p>
-            : <p className="field-hint">تُنقل إلى سلة مهملات النظام ويمكن استعادتها منها.</p>}
+            ? <p className="field-error" data-testid="delete-error">{confirm.error}. You can delete permanently (it cannot be recovered).</p>
+            : <p className="field-hint">Moved to the system trash, where they can be restored.</p>}
         </Modal>
       )}
     </div>

@@ -99,7 +99,7 @@ pub fn clear(dir: &Path) {
 }
 
 fn recovery_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(crate::crashlog::data_dir_for(app).ok_or("لا مجلد بيانات")?.join("recovery"))
+    Ok(crate::crashlog::data_dir_for(app).ok_or("no data folder")?.join("recovery"))
 }
 
 fn project(state: &State<AppState>) -> Result<String, String> {
@@ -154,7 +154,7 @@ pub struct Restored {
 pub fn recovery_read(app: AppHandle, state: State<AppState>, name: String) -> Result<Restored, String> {
     read(&recovery_dir(&app)?, &project(&state)?, &name)
         .map(|c| Restored { content: c.content, input: c.input })
-        .ok_or_else(|| format!("لا نسخة لـ {name}"))
+        .ok_or_else(|| format!("no copy of {name}"))
 }
 
 /// الإغلاق السليم: يُفرَّغ المجلد كله.
@@ -178,22 +178,22 @@ mod tests {
     fn copies_round_trip_with_arabic_paths_and_are_per_project() {
         let dir = temp("arabic");
         let (p1, p2) = ("/مشاريع/الأول", "/مشاريع/الثاني");
-        save(&dir, p1, "مجلد فرعي/ملف عربي.م", "اطبع(\"سلام\")\n", Some("أحمد\n٣\n")).unwrap();
-        save(&dir, p1, "ا.م", "١", None).unwrap();
-        save(&dir, p2, "ا.م", "٢", None).unwrap();
+        save(&dir, p1, "مجلد فرعي/ملف عربي.me", "اطبع(\"سلام\")\n", Some("أحمد\n٣\n")).unwrap();
+        save(&dir, p1, "ا.me", "١", None).unwrap();
+        save(&dir, p2, "ا.me", "٢", None).unwrap();
         let names: Vec<String> = list(&dir, p1).into_iter().map(|c| c.name).collect();
-        assert_eq!(names, ["ا.م", "مجلد فرعي/ملف عربي.م"]);
-        let arabic = read(&dir, p1, "مجلد فرعي/ملف عربي.م").unwrap();
+        assert_eq!(names, ["ا.me", "مجلد فرعي/ملف عربي.me"]);
+        let arabic = read(&dir, p1, "مجلد فرعي/ملف عربي.me").unwrap();
         assert_eq!(arabic.content, "اطبع(\"سلام\")\n");
         assert_eq!(arabic.input.as_deref(), Some("أحمد\n٣\n"), "الإدخال الجاهز يُنسخ معه");
-        assert_eq!(read(&dir, p1, "ا.م").unwrap().input, None);
-        assert_eq!(read(&dir, p2, "ا.م").unwrap().content, "٢", "مشروعان باسم ملف واحد لا يتداخلان");
+        assert_eq!(read(&dir, p1, "ا.me").unwrap().input, None);
+        assert_eq!(read(&dir, p2, "ا.me").unwrap().content, "٢", "مشروعان باسم ملف واحد لا يتداخلان");
         // نسخة أحدث تحل محل الأقدم
-        save(&dir, p1, "ا.م", "١ معدّل", None).unwrap();
-        assert_eq!(read(&dir, p1, "ا.م").unwrap().content, "١ معدّل");
+        save(&dir, p1, "ا.me", "١ معدّل", None).unwrap();
+        assert_eq!(read(&dir, p1, "ا.me").unwrap().content, "١ معدّل");
         assert_eq!(list(&dir, p1).len(), 2);
-        drop_copy(&dir, p1, "ا.م");
-        assert!(read(&dir, p1, "ا.م").is_none() && read(&dir, p2, "ا.م").is_some());
+        drop_copy(&dir, p1, "ا.me");
+        assert!(read(&dir, p1, "ا.me").is_none() && read(&dir, p2, "ا.me").is_some());
         clear(&dir);
         assert!(list(&dir, p1).is_empty() && list(&dir, p2).is_empty());
         assert!(fs::read_dir(&dir).unwrap().next().is_none(), "لا ملف مؤقت يبقى");
@@ -204,8 +204,8 @@ mod tests {
     fn a_large_file_is_copied_whole() {
         let dir = temp("large");
         let big: String = "س = 1 # تعليق طويل بالعربية\n".repeat(200_000); // نحو 6 ميغابايت
-        save(&dir, "/مشروع", "كبير.م", &big, None).unwrap();
-        let back = read(&dir, "/مشروع", "كبير.م").unwrap();
+        save(&dir, "/مشروع", "كبير.me", &big, None).unwrap();
+        let back = read(&dir, "/مشروع", "كبير.me").unwrap();
         assert_eq!(back.content.len(), big.len());
         assert!(back.content == big);
         let _ = fs::remove_dir_all(dir);
@@ -215,9 +215,9 @@ mod tests {
     fn copies_written_before_the_input_field_still_read() {
         let dir = temp("old");
         fs::create_dir_all(&dir).unwrap();
-        let old = r#"{"project":"/م","name":"ا.م","content":"١","saved_at":1,"saved_at_text":"1970-01-01T00:00:01Z"}"#;
-        fs::write(dir.join(key("/م", "ا.م")), old).unwrap();
-        let copy = read(&dir, "/م", "ا.م").unwrap();
+        let old = r#"{"project":"/م","name":"ا.me","content":"١","saved_at":1,"saved_at_text":"1970-01-01T00:00:01Z"}"#;
+        fs::write(dir.join(key("/م", "ا.me")), old).unwrap();
+        let copy = read(&dir, "/م", "ا.me").unwrap();
         assert_eq!((copy.content.as_str(), copy.input), ("١", None));
         let _ = fs::remove_dir_all(dir);
     }

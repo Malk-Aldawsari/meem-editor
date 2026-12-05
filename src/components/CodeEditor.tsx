@@ -92,7 +92,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         highlighting(),
         indentation(tables),
         assistance(tables),
-        bidiIsolation(tables),
+        bidiIsolation(),
         // linter(null): حالة العلامات جزء ثابت من الإعداد، فلا تُمحى حين يعيد المكوّن تهيئة إضافاته
         linter(null),
         lintGutter(),
@@ -124,7 +124,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         style={{
           fontSize: "16px",
           height: "100%",
-          textAlign: "right",
+          textAlign: "left",
         }}
       />
     );

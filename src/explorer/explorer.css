@@ -41,7 +41,7 @@
 .tree-input-error { position: absolute; top: 100%; inset-inline: 0; z-index: 5; background: #5a1d1d; border: 1px solid #be1100; border-top: none; color: #ffffff;
   font-size: 12px; padding: 3px 6px; white-space: normal; line-height: 1.5; }
 
-.tree-menu { position: fixed; z-index: 60; min-width: 230px; background: #252526; border: 1px solid #454545; border-radius: 5px; padding: 4px; box-shadow: 0 4px 16px #000000aa; direction: rtl; }
+.tree-menu { position: fixed; z-index: 60; min-width: 230px; background: #252526; border: 1px solid #454545; border-radius: 5px; padding: 4px; box-shadow: 0 4px 16px #000000aa; }
 .tree-menu-item { display: flex; justify-content: space-between; gap: 18px; width: 100%; background: transparent; border: none; color: #cccccc; font: inherit; font-size: 13px;
   padding: 3px 10px; border-radius: 3px; cursor: pointer; text-align: start; }
 .tree-menu-item:hover:not(:disabled) { background: #04395e; color: #ffffff; }
@@ -63,6 +63,7 @@
 .editor-tab.preview .editor-tab-name { font-style: italic; }
 .editor-tab.missing .editor-tab-name { text-decoration: line-through; color: #c74e39; }
 .editor-tab-dir { font-size: 11px; color: #8b949e; }
+.editor-tab-icon { width: 14px; height: 14px; flex-shrink: 0; }
 .editor-tab-readonly { font-size: 10px; color: #c5c5c5; background: #3a3d41; border-radius: 3px; padding: 1px 5px; }
 /* شريط فوق المحرر لملف للقراءة فقط (المكتبة القياسية) */
 .readonly-bar { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font-size: 12px; color: #c5c5c5; background: #2b2d30;
