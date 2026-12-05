@@ -1,6 +1,6 @@
 [package]
 name = "meem-editor"
-version = "0.5.0"
+version = "0.6.0"
 description = "محرر ميم: محرر للغة ميم العربية، ومعه مجمّعها"
 authors = ["you"]
 edition = "2021"
