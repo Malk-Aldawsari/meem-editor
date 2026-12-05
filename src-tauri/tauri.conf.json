@@ -37,8 +37,8 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "shortDescription": "محرر ميم: محرر للغة ميم العربية، ومعه مجمّعها",
-    "longDescription": "محرر ميم: محرر للغة البرمجة العربية ميم، فيه مجمّعها مضمَّناً (تشغيل وبناء ملفات تنفيذية مستقلة بلا بايثون ولا مجمّع C)، وتلوين وإكمال وتشخيص من المجمّع نفسه، وطرفية عربية.",
+    "shortDescription": "Meem Editor: an editor for the Meem language, with its compiler",
+    "longDescription": "Meem Editor: an editor for the Meem programming language, with its compiler bundled (run programs and build standalone executables without Python or a C compiler), and highlighting, completion and diagnostics from the compiler itself, and a terminal.",
     "category": "DeveloperTool",
     "linux": {
       "deb": {

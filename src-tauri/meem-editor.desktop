@@ -1,9 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=محرر ميم
-Name[ar]=محرر ميم
-GenericName=محرر لغة ميم
-Comment={{#if comment}}{{comment}}{{else}}محرر للغة ميم العربية{{/if}}
+Name=Meem Editor
+GenericName=Meem language editor
+Comment={{#if comment}}{{comment}}{{else}}An editor for the Meem language{{/if}}
 Exec={{exec}} %F
 Icon={{icon}}
 Terminal=false

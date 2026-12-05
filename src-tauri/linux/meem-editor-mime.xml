@@ -1,14 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- نوع ملفات مصدر ميم (.م): يُثبَّت في /usr/share/mime/packages/ من حزمة deb، وأيقونته text-x-meem في hicolor. -->
+<!-- نوع ملفات مصدر ميم (.me، منذ ميم 0.18.1): يُثبَّت في /usr/share/mime/packages/ من حزمة deb، وأيقونته text-x-meem
+     (شعار اللغة) في hicolor. -->
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="text/x-meem">
     <comment>Meem source code</comment>
-    <comment xml:lang="ar">ملف مصدر بلغة ميم</comment>
     <sub-class-of type="text/plain"/>
     <icon name="text-x-meem"/>
-    <glob pattern="*.م"/>
-    <!-- GLib (‏2.72–2.84 على الأقل) يقارن لاحقة mime.cache بايتاً ببايت فلا يطابق «*.م» أبداً؛ نمطٌ فيه «?» لا يدخل شجرة
-         اللواحق بل قائمة fnmatch التي تقارن البايتات صحيحة. ويبقى «*.م» لـ globs2 وKDE. -->
-    <glob pattern="*?.م"/>
+    <!-- ‎*.me‎ لـ text/x-troff-me أيضاً في قاعدة النظام (وزنه 50): وزن أعلى كي يُعرف ملف ميم ملفَ ميم -->
+    <glob pattern="*.me" weight="80"/>
   </mime-type>
 </mime-info>
