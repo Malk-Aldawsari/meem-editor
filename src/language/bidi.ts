@@ -25,10 +25,17 @@ export function isolatesOf(tokens: BidiToken[]): { from: number; to: number }[] 
     if (run?.rtl) out.push({ from: run.from, to: run.to });
     run = null;
   };
-  for (const token of tokens) {
+  for (let token of tokens) {
     if (!isText(token.kind)) {
       flush();
       continue;
+    }
+    // التعليق: علامته (// أو /// أو /* أو #!) جزء من الشيفرة اليسارية، والمعزول نصه بعدها فقط
+    if (/Comment/.test(token.kind)) {
+      const marker = /^(?:\/\/\/?|\/\*+|#!)?\s*/.exec(token.text)![0].length;
+      const end = /\s*\*+\/$/.exec(token.text.slice(marker))?.[0].length ?? 0;
+      if (marker || end) token = { ...token, from: token.from + marker, to: token.to - end, text: token.text.slice(marker, token.text.length - end) };
+      if (token.from >= token.to) continue;
     }
     if (run && run.to === token.from) {
       run.to = token.to;

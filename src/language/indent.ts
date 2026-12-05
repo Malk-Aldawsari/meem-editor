@@ -28,15 +28,16 @@ export function endsWithColon(text: string, comment: string): boolean {
 export function indentation(tables: LanguageTables): Extension {
   const unit = " ".repeat(tables.indentUnit);
   const comment = tables.info.comment;
-  const dedentWords = tables.info.compound_keywords.filter((c) => c.dedent).map((c) => c.words.split(" ").slice(0, 2));
-  const dedentLine = dedentWords.length
-    ? new RegExp(`^(?:${dedentWords.map(([a, b]) => `${a}[ \\t]+${b}`).join("|")})$`)
-    : null;
-  // الأسطر التي يتبعها "غير ذلك": شرط اذا (بصيغتيه) أو فرع "غير ذلك اذا"
-  // كلمة الشرط تُعرف بدورها عند المجمّع (role = "if") لا باسمها
-  const ifWords = tables.info.keywords.filter((k) => k.role === "if").flatMap((k) => [k.word, ...k.aliases]);
+  // كلمات تُرجع السطر إلى مستوى الشرط: كلمة مفردة بدورها عند المجمّع (else و else_if منذ 0.18: else و elif)،
+  // أو كلمة مركبة معلَّمة dedent (الصيغة العربية حتى 0.17: «غير ذلك»)
+  const wordsOf = (role: string) => tables.info.keywords.filter((k) => k.role === role).flatMap((k) => [k.word, ...k.aliases]);
+  const compound = tables.info.compound_keywords.filter((c) => c.dedent).map((c) => c.words.split(" ").slice(0, 2).join("[ \\t]+"));
+  const dedentWords = [...wordsOf("else"), ...wordsOf("else_if"), ...compound];
+  const dedentLine = dedentWords.length ? new RegExp(`^(?:${dedentWords.join("|")})$`) : null;
+  // الأسطر التي يتبعها «else»: شرط (role = "if") أو فرع else_if، تُعرف بدورها عند المجمّع لا باسمها
+  const ifWords = wordsOf("if");
   const opensIf = ifWords.length
-    ? new RegExp(`^[ \\t]*(?:${[...ifWords, ...dedentWords.map(([a, b]) => `${a}[ \\t]+${b}`)].join("|")})(?![^\\s(:])`)
+    ? new RegExp(`^[ \\t]*(?:${[...ifWords, ...wordsOf("else_if"), ...compound].join("|")})(?![^\\s(:])`)
     : null;
 
   const newlineAndIndent = ({ state, dispatch }: EditorView): boolean => {
