@@ -168,3 +168,9 @@ tests/e2e/run.sh --stdlib مجلد_عمل   # الوحدات القياسية و
 و xclip. **القواعد الملزمة لأي وكيل أو مطوّر في [docs/agent-rules.md](docs/agent-rules.md).**
 
 بناء الإصدار وقياساته (LTO، الذاكرة، التحقق في بيئة نظيفة): [docs/release-build.md](docs/release-build.md).
+
+## License
+
+Meem Editor is licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Malk Aldawsari (see [NOTICE](NOTICE)).
+The license does not cover the Meem name and logo: see [TRADEMARKS.md](TRADEMARKS.md). The bundled compiler and the
+third-party components keep their own licenses, which the editor's About window shows.

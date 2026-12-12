@@ -109,7 +109,7 @@ if [ -z "${APPIMAGE:-}" ]; then
   say "mime-default: $(podman exec mce-distro-run sh -c 'grep -h "text/x-meem" /usr/share/applications/mimeinfo.cache 2>/dev/null || echo "لا mimeinfo.cache (desktop-file-utils غير مثبَّت)"; grep -h "^MimeType" /usr/share/applications/meem-editor.desktop' 2>&1 | tr '\n' ' ')"
   # بلا سطح مكتب يستعمل xdg-mime الأداة file (لا تعرف shared-mime-info)، وفي GNOME يستعمل gio (يقرأ قاعدة MIME)
   say "xdg-mime: filetype=$(podman exec -w /proj mce-distro-run sh -c 'xdg-mime query filetype /proj/enum.me 2>&1')، وفي GNOME=$(podman exec -w /proj -e XDG_CURRENT_DESKTOP=GNOME mce-distro-run sh -c 'xdg-mime query filetype /proj/enum.me 2>&1')، default=$(podman exec mce-distro-run sh -c 'xdg-mime query default text/x-meem 2>&1')"
-  say "license-doc: $(podman exec mce-distro-run sh -c 'ls /usr/share/doc/meem-editor/ | tr "\n" " "; head -1 /usr/share/doc/meem-editor/LICENSE' 2>&1 | tr '\n' ' ')"
+  say "license-doc: $(podman exec mce-distro-run sh -c 'ls /usr/share/doc/meem-editor/ | tr "\n" " "; sed -n 2p /usr/share/doc/meem-editor/LICENSE' 2>&1 | tr '\n' ' ')"
 else
   say "license-doc: $(podman exec mce-distro-run sh -c 'ls /tmp/.mount_*/usr/share/doc/meem-editor/ | tr "\n" " "' 2>&1)"
   # نوع ملفات .me وأيقونته (شعار اللغة) داخل AppImage، لأدوات دمجه في النظام (appimaged وAppImageLauncher)

@@ -1137,10 +1137,10 @@ const stdlibTests: Test[] = [
     const text = await waitFor("str alrkhsa", () => q("about-component-license")?.textContent, 3000);
     check(text.includes("SIL Open Font License") && text.includes("Cairo Project Authors"), text.slice(0, 200));
     await shot("f1-about-cairo-license");
-    // ورخصة ميم بنصها العربي من الحزمة المضمَّنة (LICENSE)، منذ 0.9.1
+    // ورخصة المحرر: Apache-2.0 (LICENSE في جذر المستودع)
     const meemLicense = q("about-meem-license")?.textContent ?? "";
     const bundled = (await invoke<{ license: string | null }>("about_info")).license;
-    if (bundled) check(meemLicense === bundled && meemLicense.startsWith("This file is an English translation of the Meem License"), `str rkhsa mym in «convert»: ${meemLicense.slice(0, 80)}`);
+    check(!!bundled && meemLicense === bundled && meemLicense.includes("Apache License") && meemLicense.includes("Version 2.0, January 2004"), `Apache license in About: ${meemLicense.slice(0, 80)}`);
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await waitFor("ighlaq «convert»", () => !q("about-modal"), 3000);
     await click("settings");

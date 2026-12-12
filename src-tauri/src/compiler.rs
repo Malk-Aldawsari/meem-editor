@@ -441,6 +441,9 @@ pub fn recheck_compiler(app: AppHandle) {
     Compiler::start_check(&app);
 }
 
+/// نص رخصة Apache-2.0 كما في جذر المستودع.
+const EDITOR_LICENSE: &str = include_str!("../../LICENSE");
+
 #[derive(Serialize)]
 pub struct About {
     pub editor_version: String,
@@ -450,8 +453,7 @@ pub struct About {
     /// نص ملف NOTICE الذي تسلّمه حزمة المجمّع، وأسماء ملفات الرخص بجواره (licenses/).
     pub notice: Option<String>,
     pub licenses: Vec<String>,
-    /// رخصة ميم (نصها العربي، LICENSE في جذر الحزمة المضمَّنة): تشمل المجمّع والمحرر. من المضمَّنة دائماً، ولو
-    /// استُعمل مجمّع مخصص.
+    /// رخصة المحرر (Apache-2.0، ملف LICENSE في جذر المستودع، مضمَّن في البرنامج عند البناء).
     pub license: Option<String>,
 }
 
@@ -477,8 +479,7 @@ pub fn about_info(app: AppHandle, state: State<AppState>) -> About {
         bundle: read("bundle-info.json").and_then(|text| serde_json::from_str(&text).ok()),
         notice: read("NOTICE"),
         licenses,
-        // الترجمة الإنجليزية (LICENSE.en) للعرض في الواجهة الإنجليزية، والعربي (LICENSE، النص المعتمد) إن غابت
-        license: bundled(&app).dir.and_then(|d| std::fs::read_to_string(d.join("LICENSE.en")).or_else(|_| std::fs::read_to_string(d.join("LICENSE"))).ok()),
+        license: Some(EDITOR_LICENSE.to_string()),
     }
 }
 

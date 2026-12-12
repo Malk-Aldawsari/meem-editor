@@ -40,6 +40,8 @@
     "shortDescription": "Meem Editor: an editor for the Meem language, with its compiler",
     "longDescription": "Meem Editor: an editor for the Meem programming language, with its compiler bundled (run programs and build standalone executables without Python or a C compiler), and highlighting, completion and diagnostics from the compiler itself, and a terminal.",
     "category": "DeveloperTool",
+    "license": "Apache-2.0",
+    "copyright": "Copyright 2026 Malk Aldawsari",
     "linux": {
       "deb": {
         "desktopTemplate": "meem-editor.desktop",
@@ -55,8 +57,10 @@
           "/usr/share/icons/hicolor/128x128/mimetypes/text-x-meem.png": "linux/mime-icons/text-x-meem-128.png",
           "/usr/share/icons/hicolor/256x256/mimetypes/text-x-meem.png": "linux/mime-icons/text-x-meem-256.png",
           "/usr/share/icons/hicolor/512x512/mimetypes/text-x-meem.png": "linux/mime-icons/text-x-meem-512.png",
-          "/usr/share/doc/meem-editor/LICENSE": "resources/meem/LICENSE",
-          "/usr/share/doc/meem-editor/LICENSE.en": "resources/meem/LICENSE.en"
+          "/usr/share/doc/meem-editor/copyright": "linux/copyright",
+          "/usr/share/doc/meem-editor/LICENSE": "../LICENSE",
+          "/usr/share/doc/meem-editor/NOTICE": "../NOTICE",
+          "/usr/share/doc/meem-editor/TRADEMARKS.md": "../TRADEMARKS.md"
         },
         "postInstallScript": "linux/postinst.sh",
         "postRemoveScript": "linux/postrm.sh"
@@ -74,8 +78,10 @@
           "/usr/share/icons/hicolor/128x128/mimetypes/text-x-meem.png": "linux/mime-icons/text-x-meem-128.png",
           "/usr/share/icons/hicolor/256x256/mimetypes/text-x-meem.png": "linux/mime-icons/text-x-meem-256.png",
           "/usr/share/icons/hicolor/512x512/mimetypes/text-x-meem.png": "linux/mime-icons/text-x-meem-512.png",
-          "/usr/share/doc/meem-editor/LICENSE": "resources/meem/LICENSE",
-          "/usr/share/doc/meem-editor/LICENSE.en": "resources/meem/LICENSE.en"
+          "/usr/share/doc/meem-editor/copyright": "linux/copyright",
+          "/usr/share/doc/meem-editor/LICENSE": "../LICENSE",
+          "/usr/share/doc/meem-editor/NOTICE": "../NOTICE",
+          "/usr/share/doc/meem-editor/TRADEMARKS.md": "../TRADEMARKS.md"
         }
       }
     }

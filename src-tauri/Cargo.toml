@@ -3,6 +3,7 @@ name = "meem-editor"
 version = "0.6.0"
 description = "محرر ميم: محرر للغة ميم العربية، ومعه مجمّعها"
 authors = ["you"]
+license = "Apache-2.0"
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

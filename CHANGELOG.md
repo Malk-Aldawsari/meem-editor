@@ -2,6 +2,15 @@
 
 (Entries before 0.6.0 are kept as they were written, in Arabic.)
 
+## Unreleased
+
+- **License: Apache-2.0.** Meem Editor is open source under the Apache License 2.0, replacing the Meem License.
+  `LICENSE` holds the full official text, `NOTICE` the copyright line (Copyright 2026 Malk Aldawsari), and
+  `TRADEMARKS.md` the policy for the Meem name and logo, which the license does not cover.
+- The About window shows the Apache License 2.0 (no longer the Meem License and its note about the Arabic text).
+- Packages: the deb and the AppImage declare `Apache-2.0` and install `LICENSE`, `NOTICE`, `TRADEMARKS.md` and a
+  Debian `copyright` file in `/usr/share/doc/meem-editor/`.
+
 ## 0.6.0 — Meem Editor, with Meem 0.18.1+fdbbcf3 (Linux x86_64)
 
 Meem became an English language in 0.18. The editor follows it and is now **Meem Editor**, in English throughout.
