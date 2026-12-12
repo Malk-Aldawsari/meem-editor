@@ -2,7 +2,7 @@
 name = "meem-editor"
 version = "0.6.0"
 description = "محرر ميم: محرر للغة ميم العربية، ومعه مجمّعها"
-authors = ["you"]
+authors = ["Malk Aldawsari <meemlang@outlook.sa>"]
 license = "Apache-2.0"
 edition = "2021"
 

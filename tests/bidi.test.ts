@@ -33,8 +33,8 @@ test("العربي يُترك لخوارزمية BiDi، واللاتيني بي�
 
 test("سطر باروت: الصناديق قطع تُقلب، واسم المستخدم والمسار جزيرتان سليمتان", () => {
   // المقاطع اللونية كما تأتي من الصدفة
-  const first = ["┌─[", "geef", "@", "parrot", "]─[", "/tmp/ميم", "]"];
-  assert.equal(show(first), "<┌─>|[[geef@parrot]]|<─>|[[/tmp/ميم]]");
+  const first = ["┌─[", "user", "@", "host", "]─[", "/tmp/ميم", "]"];
+  assert.equal(show(first), "<┌─>|[[user@host]]|<─>|[[/tmp/ميم]]");
   const second = ["└──╼ ", "$", "echo hello world; ls -la /usr"];
   assert.equal(show(second), "<└──╼>| |$|[echo hello world; ls -la /usr]");
   // علامة المحث مقطع لوني مستقل: تبقى في مكانها ولا تنزلق مع ما يُكتب
@@ -42,7 +42,7 @@ test("سطر باروت: الصناديق قطع تُقلب، واسم المس�
   assert.equal(show(["└──╼ ", "$", "echo مرحبا"]), "<└──╼>| |$|[echo]| مرحبا");
   // القطع تحفظ حدود المقاطع اللونية (لتُلوَّن) ومواضعها في السطر
   const island = layoutRow(first)[1];
-  assert.deepEqual(island.spans, [{ run: 0, from: 2, to: 3 }, { run: 1, from: 0, to: 4 }, { run: 2, from: 0, to: 1 }, { run: 3, from: 0, to: 6 }, { run: 4, from: 0, to: 1 }]);
+  assert.deepEqual(island.spans, [{ run: 0, from: 2, to: 3 }, { run: 1, from: 0, to: 4 }, { run: 2, from: 0, to: 1 }, { run: 3, from: 0, to: 4 }, { run: 4, from: 0, to: 1 }]);
   assert.equal(island.start, 2);
   const all = layoutRow(second);
   assert.equal(all.map((p) => p.text).join(""), second.join(""), "لا حرف يضيع ولا يتكرر");
